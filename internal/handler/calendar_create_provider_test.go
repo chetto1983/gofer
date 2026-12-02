@@ -221,7 +221,9 @@ func TestCalDAVCreationIsConditionalEscapedAndRetryable(t *testing.T) {
 					t.Fatalf("created=%#v, err=%v", remote, err)
 				}
 			}
-			if puts != 2 || gets != 1 {
+			// The first creation reads back what was stored; the retry finds the
+			// event already there and reads it instead of creating it again.
+			if puts != 2 || gets != 2 {
 				t.Errorf("puts=%d gets=%d", puts, gets)
 			}
 		})
