@@ -316,6 +316,8 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 	writes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(true)}
 
+	h.addMCPCalendarUpdateTool(server)
+
 	mcp.AddTool(server, &mcp.Tool{Name: "list_events", Title: "List calendar events", Annotations: reads,
 		Description: "The events on the user's calendars between two days, as Gofer last synced them."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpListEventsIn) (*mcp.CallToolResult, mcpEventsOut, error) {

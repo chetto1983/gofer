@@ -7443,7 +7443,7 @@
   "settings.mcp.scope.calendar.read": "Read calendars",
   "settings.mcp.scope.calendar.read.description": "Events on your calendars, with their guests and meeting links.",
   "settings.mcp.scope.calendar.manage": "Manage calendars",
-  "settings.mcp.scope.calendar.manage.description": "Create and delete events and answer invitations. Guests and organizers get an email.",
+  "settings.mcp.scope.calendar.manage.description": "Create, change and delete events and answer invitations. Guests and organizers get an email.",
   "settings.mcp.scope.accounts.manage": "Manage accounts",
   "settings.mcp.scope.accounts.manage.description": "Add, change and remove accounts, turn their contacts and calendars on or off, and sync them.",
   "settings.mcp.scope.settings.manage": "Manage folders and settings",
