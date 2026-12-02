@@ -391,3 +391,59 @@ func TestManagedMCPTurnsOffASharedMailboxIdentity(t *testing.T) {
 		return err
 	})
 }
+
+// managedMCPAddAccount adds a mailbox for the session's user through
+// add_account, with args added to the call, and returns the tool's answer.
+// The hosts are under .invalid, so nothing a test reaches can answer.
+func managedMCPAddAccount(t *testing.T, session *mcp.ClientSession, args map[string]any) mcpAddAccountOut {
+	t.Helper()
+	call := map[string]any{"email": "alex@example.invalid", "name": "Alex", "password": "synthetic",
+		"imap_host": "imap.example.invalid", "smtp_host": "smtp.example.invalid", "skip_test": true}
+	for key, value := range args {
+		call[key] = value
+	}
+	added, result := mcpCall[mcpAddAccountOut](t, session, "add_account", call)
+	if result.IsError || added.Account.ID == "" {
+		t.Fatalf("add_account = %+v (%s)", added, mcpResultText(result))
+	}
+	return added
+}
+
+// add_account with calendar on reads the new account's settings from the
+// user's own store once the calendars are looked for; none are found, and
+// the account is still added.
+func TestManagedMCPAddAccountWithCalendarReadsTheUsersStore(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	added := managedMCPAddAccount(t, f.session(t, managedMCPAlex), map[string]any{"calendar": true})
+	if len(added.Notes) != 1 || !strings.HasPrefix(added.Notes[0], "calendar: ") {
+		t.Fatalf("notes = %q", added.Notes)
+	}
+}
+
+// update_account starts from the account's settings in the user's own store.
+func TestManagedMCPUpdateAccountReadsTheUsersStore(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	added := managedMCPAddAccount(t, alex, nil)
+	out, result := mcpCall[mcpAccount](t, alex, "update_account", map[string]any{"account_id": added.Account.ID, "name": "Alex at work"})
+	if result.IsError || out.Name != "Alex at work" {
+		t.Fatalf("update_account = %+v (%s)", out, mcpResultText(result))
+	}
+}
+
+// Turning contacts or calendars on reads the account's settings from the
+// user's own store before looking for them; the servers given do not
+// exist, so the tool says which service failed.
+func TestManagedMCPSetAccountServicesReadsTheUsersStore(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	added := managedMCPAddAccount(t, alex, nil)
+	for _, service := range [][2]string{{"contacts", "carddav_url"}, {"calendar", "caldav_url"}} {
+		t.Run(service[0], func(t *testing.T) {
+			_, result := mcpCall[mcpAccount](t, alex, "set_account_services", map[string]any{"account_id": added.Account.ID, service[0]: true, service[1]: "https://dav.example.invalid/"})
+			if !result.IsError || !strings.HasPrefix(mcpResultText(result), service[0]+": ") {
+				t.Errorf("%s on: %s", service[0], mcpResultText(result))
+			}
+		})
+	}
+}

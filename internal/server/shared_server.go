@@ -199,11 +199,11 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailExports(ctx)
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
-	h.RegisterRoutes(mux)
+	var outlookWebhooks http.Handler
 	if httpConfig.OutlookWebhooks {
-		mux.Handle("POST "+httpguard.OutlookWebhookPath, mail.OutlookWebhookHandler(syncer))
+		outlookWebhooks = mail.OutlookWebhookHandler(syncer)
 	}
-	h.SetMCPDispatch(mux)
+	registerSharedRoutes(mux, h, outlookWebhooks)
 	log.Printf("boot: HTTP routes registered")
 	h.StartAccountDeletionCleanup(ctx)
 
@@ -270,6 +270,17 @@ func RunShared(rootCtx context.Context) error {
 		err = errors.Join(err, serveErr)
 	}
 	return err
+}
+
+// registerSharedRoutes mounts the open and personal modes' routes, with
+// Outlook's notifications when outlookWebhooks is set, and runs MCP tools
+// through them.
+func registerSharedRoutes(mux *http.ServeMux, h *handler.Handler, outlookWebhooks http.Handler) {
+	h.RegisterRoutes(mux)
+	if outlookWebhooks != nil {
+		mux.Handle("POST "+httpguard.OutlookWebhookPath, outlookWebhooks)
+	}
+	h.SetMCPDispatch(mux)
 }
 
 func loadOrGenerateVAPIDKeys(privatePath, publicPath string) (string, string) {
