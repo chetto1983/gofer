@@ -72,6 +72,8 @@ The image differs from a plain binary in a few defaults: it runs in `personal` m
 
 The example publishes the port on `127.0.0.1` only, for an HTTPS reverse proxy on the same machine. That proxy reaches Gofer through the Docker network gateway, so set `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12` to pass on the real client address. To reach Gofer from other machines without a proxy, publish `"8090:8090"` instead, and see [private network access](./lan-access.md).
 
+Gofer refuses requests addressed to a host other than `GOFER_BASE_URL`'s (or `localhost` on its port). When other services on the same Docker network reach Gofer by its service name, list that name and port in `GOFER_TRUSTED_HOSTS`, separated by commas, such as `GOFER_TRUSTED_HOSTS: gofer:8090`. Those names pass the host check only: pages and sign-in still go through `GOFER_BASE_URL`, and a browser request signed with the sign-in cookie must still come from it.
+
 If the setup token is lost or expired, rotate it while Gofer is running:
 
 ```sh

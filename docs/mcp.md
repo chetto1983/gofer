@@ -126,9 +126,27 @@ the `mcp:tools` scope. Its subject (`sub`), which must be a UUID, is the Gofer
 user: the first token for a subject creates a regular user with that ID, never
 an administrator. A token for a user an administrator has disabled or is
 deleting is refused, and no new user takes its place. The token reaches all of
-its user's mailboxes, with every tool; the issuer decides who gets a token.
+its user's mailboxes, and the issuer decides who gets a token. For now only
+`list_accounts` reads the user's own mail in managed mode; the other tools are
+listed but do not yet reach it.
 
 Gofer fetches the keys on the first token and again when a token names a key it
 has not seen, so it can start before the issuer and follows the issuer's key
 changes. `/.well-known/oauth-protected-resource/mcp` names the issuer as the
 authorization server.
+
+For example, an assistant running as the `assistant` service next to Gofer's
+`gofer` service on one Docker network, with Gofer's port published on the
+machine's loopback as 8097, reaches Gofer at `http://gofer:8090/mcp`, and
+people open it at `http://127.0.0.1:8097`:
+
+```yaml
+GOFER_AUTH_MODE: managed
+GOFER_ADDR: 0.0.0.0:8090
+GOFER_BASE_URL: http://127.0.0.1:8097
+# The assistant's name for Gofer passes the host check (docs/setup.md).
+GOFER_TRUSTED_HOSTS: gofer:8090
+GOFER_MCP_ISSUER: http://127.0.0.1:9080
+GOFER_MCP_JWKS_URL: http://assistant:9080/oauth/jwks
+GOFER_MCP_AUDIENCES: http://127.0.0.1:8097/mcp,http://gofer:8090/mcp
+```

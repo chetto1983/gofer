@@ -63,6 +63,8 @@ docker compose logs gofer   # 显示首次运行的设置令牌
 
 示例只在 `127.0.0.1` 上发布端口，供同一台机器上的 HTTPS 反向代理使用。该代理通过 Docker 网络网关访问 Gofer，因此请设置 `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12`，以传递真实的客户端地址。如果要在不使用代理的情况下从其他机器访问 Gofer，请改为发布 `"8090:8090"`，并参阅上文关于普通 HTTP 的说明。
 
+Gofer 会拒绝发往 `GOFER_BASE_URL` 之外主机（或其端口上的 `localhost`）的请求。如果同一 Docker 网络中的其他服务通过服务名访问 Gofer，请在 `GOFER_TRUSTED_HOSTS` 中列出该名称和端口，用逗号分隔，例如 `GOFER_TRUSTED_HOSTS: gofer:8090`。这些名称只通过主机检查：页面和登录仍然使用 `GOFER_BASE_URL`，带有登录 Cookie 的浏览器请求也仍然必须来自该地址。
+
 如果设置令牌丢失或已过期，请在 Gofer 运行时轮换它：
 
 ```sh

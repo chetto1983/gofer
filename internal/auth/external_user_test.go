@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -112,18 +113,35 @@ func TestEnsureExternalUserRejectsNonUUIDSubject(t *testing.T) {
 }
 
 func TestEnsureExternalUserRefusesInactiveUser(t *testing.T) {
-	for name, update := range map[string]string{
-		"disabled":         `UPDATE users SET status = 'disabled' WHERE id = ?`,
-		"pending":          `UPDATE users SET status = 'pending' WHERE id = ?`,
-		"deletion pending": `UPDATE users SET status = 'disabled', deletion_pending = 1 WHERE id = ?`,
+	// The schema's triggers already keep a user with a sign-in identity from
+	// becoming an administrator or a management user; those cases drop the
+	// triggers to check that EnsureExternalUser refuses such a user too.
+	for name, update := range map[string][]string{
+		"disabled":         {`UPDATE users SET status = 'disabled' WHERE id = ?`},
+		"pending":          {`UPDATE users SET status = 'pending' WHERE id = ?`},
+		"deletion pending": {`UPDATE users SET status = 'disabled', deletion_pending = 1 WHERE id = ?`},
+		"administrator": {
+			`DROP TRIGGER users_management_type_update`,
+			`UPDATE users SET is_admin = 1 WHERE id = ?`,
+		},
+		"management user": {
+			`DROP TRIGGER users_management_identity_update`,
+			`UPDATE users SET user_type = 'management', is_admin = 1 WHERE id = ?`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newUserLifecycleManager(t)
 			if _, err := m.EnsureExternalUser(t.Context(), externalTestIssuer, externalTestSubject); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := m.db.Write().Exec(update, externalTestSubject); err != nil {
-				t.Fatal(err)
+			for _, statement := range update {
+				var args []any
+				if strings.Contains(statement, "?") {
+					args = []any{externalTestSubject}
+				}
+				if _, err := m.db.Write().Exec(statement, args...); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if user, err := m.EnsureExternalUser(t.Context(), externalTestIssuer, externalTestSubject); !errors.Is(err, ErrUserNotActive) || user != nil {
 				t.Fatalf("inactive user = %#v, %v; want ErrUserNotActive", user, err)

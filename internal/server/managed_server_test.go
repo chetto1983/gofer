@@ -35,6 +35,7 @@ func managedTestEnvironment(t *testing.T) {
 	t.Setenv("GOFER_TRUSTED_PROXY_CIDRS", "")
 	t.Setenv("GOFER_ALLOW_UNAUTHENTICATED_REMOTE", "")
 	t.Setenv("GOFER_USER_DB_MAX_OPEN", "")
+	t.Setenv("GOFER_TRUSTED_HOSTS", "")
 }
 
 func managedRequest(app *managedApplication, method, path, token, body string) *httptest.ResponseRecorder {

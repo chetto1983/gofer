@@ -25,13 +25,13 @@ func TestExternalMCPTokenAudiences(t *testing.T) {
 		"http://127.0.0.1:8097/mcp", "http://127.0.0.1:8097/mcp/",
 		"http://aura-gofer:8090/mcp", "http://aura-gofer:8090/mcp/",
 	} {
-		info, err := f.verify(t, f.issuer.token(t, managedMCPAlex, audience))
+		info, err := f.verify(t, f.issuer.Token(t, managedMCPAlex, audience))
 		if err != nil || info.UserID != managedMCPAlex {
 			t.Errorf("audience %q = %+v, %v", audience, info, err)
 		}
 	}
 	for _, audience := range []string{"http://evil.example/mcp", "http://aura-gofer:8090/", "http://aura-gofer:8090/mcp/x", ""} {
-		if info, err := f.verify(t, f.issuer.token(t, managedMCPSam, audience)); !errors.Is(err, auth.ErrInvalidToken) || info != nil {
+		if info, err := f.verify(t, f.issuer.Token(t, managedMCPSam, audience)); !errors.Is(err, auth.ErrInvalidToken) || info != nil {
 			t.Errorf("audience %q = %+v, %v; want ErrInvalidToken", audience, info, err)
 		}
 	}
@@ -42,7 +42,7 @@ func TestExternalMCPTokenAudiences(t *testing.T) {
 
 func TestExternalMCPTokenGrantsEveryToolToItsSubject(t *testing.T) {
 	f := newManagedMCPFixture(t)
-	info, err := f.verify(t, f.issuer.token(t, managedMCPAlex, "http://127.0.0.1:8097/mcp"))
+	info, err := f.verify(t, f.issuer.Token(t, managedMCPAlex, "http://127.0.0.1:8097/mcp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,29 +63,29 @@ func TestExternalMCPTokenRefusals(t *testing.T) {
 	}
 	const audience = "http://aura-gofer:8090/mcp"
 	mutated := func(change func(jwt.MapClaims)) jwt.MapClaims {
-		claims := f.issuer.claims(managedMCPAlex, audience)
+		claims := f.issuer.Claims(managedMCPAlex, audience)
 		change(claims)
 		return claims
 	}
 	signWith := func(method jwt.SigningMethod, key any, claims jwt.MapClaims) string {
 		token := jwt.NewWithClaims(method, claims)
-		token.Header["kid"] = f.issuer.kid
+		token.Header["kid"] = f.issuer.KID
 		raw, err := token.SignedString(key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return raw
 	}
-	valid := f.issuer.claims(managedMCPAlex, audience)
+	valid := f.issuer.Claims(managedMCPAlex, audience)
 	for name, raw := range map[string]string{
-		"expired":         f.issuer.sign(t, mutated(func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Minute).Unix() })),
-		"no expiry":       f.issuer.sign(t, mutated(func(c jwt.MapClaims) { delete(c, "exp") })),
-		"other issuer":    f.issuer.sign(t, mutated(func(c jwt.MapClaims) { c["iss"] = "https://other.example" })),
-		"no audience":     f.issuer.sign(t, mutated(func(c jwt.MapClaims) { delete(c, "aud") })),
-		"no scope":        f.issuer.sign(t, mutated(func(c jwt.MapClaims) { delete(c, "scope") })),
-		"other scope":     f.issuer.sign(t, mutated(func(c jwt.MapClaims) { c["scope"] = "openid mcp:tools.read" })),
-		"subject no UUID": f.issuer.sign(t, mutated(func(c jwt.MapClaims) { c["sub"] = "alex" })),
-		"no subject":      f.issuer.sign(t, mutated(func(c jwt.MapClaims) { delete(c, "sub") })),
+		"expired":         f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Minute).Unix() })),
+		"no expiry":       f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { delete(c, "exp") })),
+		"other issuer":    f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { c["iss"] = "https://other.example" })),
+		"no audience":     f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { delete(c, "aud") })),
+		"no scope":        f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { delete(c, "scope") })),
+		"other scope":     f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { c["scope"] = "openid mcp:tools.read" })),
+		"subject no UUID": f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { c["sub"] = "alex" })),
+		"no subject":      f.issuer.Sign(t, mutated(func(c jwt.MapClaims) { delete(c, "sub") })),
 		"other key":       signWith(jwt.SigningMethodEdDSA, otherKey, valid),
 		"HS256":           signWith(jwt.SigningMethodHS256, []byte("0123456789abcdef0123456789abcdef"), valid),
 		"alg none":        signWith(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, valid),
@@ -102,7 +102,7 @@ func TestExternalMCPTokenRefusals(t *testing.T) {
 		t.Fatalf("%d users and %d identities created", users, identities)
 	}
 	// The valid claims themselves pass, so each refusal above is its change.
-	if _, err := f.verify(t, f.issuer.sign(t, valid)); err != nil {
+	if _, err := f.verify(t, f.issuer.Sign(t, valid)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,7 +114,7 @@ func TestExternalMCPTokenRefusesInactiveUser(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newManagedMCPFixture(t)
-			token := f.issuer.token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")
+			token := f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")
 			if _, err := f.verify(t, token); err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ func TestExternalMCPTokenRefusesInactiveUser(t *testing.T) {
 // each is answered.
 func TestExternalMCPTokenConcurrentFirstCalls(t *testing.T) {
 	f := newManagedMCPFixture(t)
-	token := f.issuer.token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")
+	token := f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")
 	const calls = 8
 	statuses := make([]int, calls)
 	var start, done sync.WaitGroup

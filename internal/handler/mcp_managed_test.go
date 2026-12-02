@@ -2,9 +2,6 @@ package handler
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/handler/mcptest"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -40,68 +37,12 @@ var managedMCPAudiences = []string{
 	"http://aura-gofer:8090/mcp", "http://aura-gofer:8090/mcp/",
 }
 
-// mcpTestIssuer signs tokens with an Ed25519 key it publishes as a JWKS.
-type mcpTestIssuer struct {
-	key     ed25519.PrivateKey
-	kid     string
-	jwksURL string
-}
-
-func newMCPTestIssuer(t *testing.T) *mcpTestIssuer {
-	t.Helper()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuer := &mcpTestIssuer{key: private, kid: "test-key"}
-	jwks, err := json.Marshal(map[string]any{"keys": []map[string]string{{
-		"kty": "OKP", "crv": "Ed25519", "use": "sig", "alg": "EdDSA", "kid": issuer.kid,
-		"x": base64.RawURLEncoding.EncodeToString(public),
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(jwks)
-	}))
-	t.Cleanup(srv.Close)
-	issuer.jwksURL = srv.URL + "/oauth/jwks"
-	return issuer
-}
-
-// claims are a valid token's claims for subject and audience.
-func (i *mcpTestIssuer) claims(subject, audience string) jwt.MapClaims {
-	now := time.Now()
-	return jwt.MapClaims{
-		"iss": managedMCPIssuer, "sub": subject, "aud": audience, "scope": mcpExternalScope,
-		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-	}
-}
-
-// sign signs claims with the issuer's key.
-func (i *mcpTestIssuer) sign(t *testing.T, claims jwt.MapClaims) string {
-	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
-	token.Header["kid"] = i.kid
-	raw, err := token.SignedString(i.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
-
-// token is a valid token for subject, naming audience.
-func (i *mcpTestIssuer) token(t *testing.T, subject, audience string) string {
-	return i.sign(t, i.claims(subject, audience))
-}
-
 type managedMCPFixture struct {
 	h        *Handler
 	system   *storage.DB
 	accounts *config.UserAccountStore
 	server   *httptest.Server
-	issuer   *mcpTestIssuer
+	issuer   *mcptest.Issuer
 }
 
 // newManagedMCPFixture serves a managed Gofer's routes, MCP included, for a
@@ -109,11 +50,11 @@ type managedMCPFixture struct {
 // none are given).
 func newManagedMCPFixture(t *testing.T, audiences ...string) *managedMCPFixture {
 	t.Helper()
-	issuer := newMCPTestIssuer(t)
+	issuer := mcptest.NewIssuer(t, managedMCPIssuer)
 	if len(audiences) == 0 {
 		audiences = managedMCPAudiences
 	}
-	f := newManagedMCPServer(t, &MCPExternalIssuer{Issuer: managedMCPIssuer, JWKSURL: issuer.jwksURL, Audiences: audiences})
+	f := newManagedMCPServer(t, &MCPExternalIssuer{Issuer: managedMCPIssuer, JWKSURL: issuer.JWKSURL, Audiences: audiences})
 	f.issuer = issuer
 	return f
 }
@@ -189,7 +130,7 @@ func (f *managedMCPFixture) connect(t *testing.T, token string) *mcp.ClientSessi
 // in-network address.
 func (f *managedMCPFixture) session(t *testing.T, subject string) *mcp.ClientSession {
 	t.Helper()
-	return f.connect(t, f.issuer.token(t, subject, "http://aura-gofer:8090/mcp"))
+	return f.connect(t, f.issuer.Token(t, subject, "http://aura-gofer:8090/mcp"))
 }
 
 // postMCP sends a tools/list request with bearer and returns its status. It
@@ -275,7 +216,7 @@ func TestManagedMCPRefusesAGoferToken(t *testing.T) {
 	if users, _ := f.userCount(t); users != 0 {
 		t.Fatalf("%d users created", users)
 	}
-	if _, err := f.verify(t, f.issuer.token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")); err != nil {
+	if _, err := f.verify(t, f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")); err != nil {
 		t.Fatal(err)
 	}
 	_, secret, err := f.system.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: managedMCPAlex, Name: "Before managed mode", Scopes: []string{MCPScopeMailRead}})

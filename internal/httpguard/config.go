@@ -43,6 +43,9 @@ type Config struct {
 	listenLoopback bool
 	baseLoopback   bool
 	trustedOrigins map[requestOrigin]struct{}
+	// trustedHosts (GOFER_TRUSTED_HOSTS) pass the Host check only: they are
+	// never trusted as the origin of a request signed with the session cookie.
+	trustedHosts map[requestOrigin]struct{}
 }
 
 func LoadConfig() (*Config, error) {
@@ -77,6 +80,10 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	cfg.trustedProxyCIDRs, err = parseCIDRs("GOFER_TRUSTED_PROXY_CIDRS", os.Getenv("GOFER_TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.trustedHosts, err = parseTrustedHosts(os.Getenv("GOFER_TRUSTED_HOSTS"), cfg.baseOrigin.scheme)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +175,9 @@ func (c *Config) trustsHost(rawHost string) bool {
 	origin, err := originFromHost(rawHost, c.baseOrigin.scheme)
 	if err != nil {
 		return false
+	}
+	if _, ok := c.trustedHosts[origin]; ok {
+		return true
 	}
 	_, ok := c.trustedOrigins[origin]
 	return ok

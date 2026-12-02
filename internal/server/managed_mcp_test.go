@@ -1,23 +1,23 @@
 package server
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/cristianadrielbraun/gofer/internal/handler/mcptest"
 )
 
 // mcpRequest posts a JSON-RPC request to the MCP server with bearer.
 func mcpRequest(app *managedApplication, bearer, body string) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8090/mcp", strings.NewReader(body))
+	return mcpRequestTo(app, "127.0.0.1:8090", bearer, body)
+}
+
+// mcpRequestTo is mcpRequest addressed to host.
+func mcpRequestTo(app http.Handler, host, bearer, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
 	if bearer != "" {
@@ -48,15 +48,9 @@ func TestManagedApplicationServesMCPForATrustedIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwks, _ := json.Marshal(map[string]any{"keys": []map[string]string{{"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "kid": "k", "x": base64.RawURLEncoding.EncodeToString(public)}}})
-	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(jwks) }))
-	t.Cleanup(keys.Close)
-	t.Setenv("GOFER_MCP_ISSUER", "http://127.0.0.1:9080")
-	t.Setenv("GOFER_MCP_JWKS_URL", keys.URL)
+	issuer := mcptest.NewIssuer(t, "http://127.0.0.1:9080")
+	t.Setenv("GOFER_MCP_ISSUER", issuer.Issuer)
+	t.Setenv("GOFER_MCP_JWKS_URL", issuer.JWKSURL)
 	t.Setenv("GOFER_MCP_AUDIENCES", "http://127.0.0.1:8090/mcp")
 	app, err = newManagedApplication(t.Context(), path, 1)
 	if err != nil {
@@ -72,20 +66,53 @@ func TestManagedApplicationServesMCPForATrustedIssuer(t *testing.T) {
 		t.Fatal("MCP server without a token", response.Code, response.Header())
 	}
 	const subject = "5c1f0e7a-0000-4000-8000-000000000001"
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
-		"iss": "http://127.0.0.1:9080", "sub": subject, "aud": "http://127.0.0.1:8090/mcp", "scope": "mcp:tools",
-		"exp": time.Now().Add(5 * time.Minute).Unix(),
-	})
-	token.Header["kid"] = "k"
-	raw, err := token.SignedString(private)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := issuer.Token(t, subject, "http://127.0.0.1:8090/mcp")
 	if response := mcpRequest(app, raw, managedMCPInitialize); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"serverInfo"`) {
 		t.Fatal("MCP server with a token", response.Code, response.Body.String())
 	}
 	user, err := app.auth.GetUserByID(t.Context(), subject)
 	if err != nil || user == nil || user.IsAdmin {
 		t.Fatalf("token's user = %#v, %v", user, err)
+	}
+}
+
+// A service next to Gofer reaches it by a name of its own, which the
+// administrator lists in GOFER_TRUSTED_HOSTS: its requests reach the MCP
+// server's token check, with no plain-HTTP LAN exception, while the base
+// URL stays the address on the machine itself.
+func TestManagedApplicationTrustsTheHostsTheAdministratorNames(t *testing.T) {
+	managedTestEnvironment(t)
+	t.Setenv("GOFER_SECRET_KEY", "")
+	t.Setenv("GOFER_ADDR", "0.0.0.0:8090")
+	t.Setenv("GOFER_BASE_URL", "http://127.0.0.1:8097")
+	t.Setenv("GOFER_ALLOW_INSECURE_LAN", "")
+	t.Setenv("GOFER_TRUSTED_HOSTS", "aura-gofer:8090")
+	t.Setenv("GOFER_MCP_ISSUER", "http://127.0.0.1:9080")
+	t.Setenv("GOFER_MCP_JWKS_URL", "http://aura:9080/oauth/jwks")
+	t.Setenv("GOFER_MCP_AUDIENCES", "http://aura-gofer:8090/mcp,http://127.0.0.1:8097/mcp")
+	app, err := newManagedApplication(t.Context(), filepath.Join(t.TempDir(), "central.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	served := withHealth(app, app.ready)
+	for host, want := range map[string]int{
+		"aura-gofer:8090":   http.StatusUnauthorized,
+		"127.0.0.1:8097":    http.StatusUnauthorized,
+		"aura-gofer:8091":   http.StatusMisdirectedRequest,
+		"evil.example:8090": http.StatusMisdirectedRequest,
+	} {
+		if response := mcpRequestTo(served, host, "", managedMCPInitialize); response.Code != want {
+			t.Errorf("Host %s: status %d, want %d (%s)", host, response.Code, want, strings.TrimSpace(response.Body.String()))
+		}
+	}
+	probe := httptest.NewRecorder()
+	served.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/healthz", nil))
+	if probe.Code != http.StatusOK {
+		t.Fatalf("health probe: status %d", probe.Code)
 	}
 }
