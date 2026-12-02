@@ -24,17 +24,19 @@ const (
 	MCPScopeMailRead     = "mail.read"
 	MCPScopeMailOrganize = "mail.organize"
 	MCPScopeMailSend     = "mail.send"
-	// Calendars read and change apart from mail, so a client can see the
-	// user's day without being able to move it.
+	// Calendars and contacts read and change apart from mail, so a client
+	// can see the user's day without being able to move it.
 	MCPScopeCalendarRead   = "calendar.read"
 	MCPScopeCalendarManage = "calendar.manage"
+	MCPScopeContactsRead   = "contacts.read"
+	MCPScopeContactsManage = "contacts.manage"
 	MCPScopeAccounts       = "accounts.manage"
 	MCPScopeSettings       = "settings.manage"
 )
 
 // MCPScopes are every scope, in the order Settings lists them.
 var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeCalendarRead, MCPScopeCalendarManage,
-	MCPScopeAccounts, MCPScopeSettings}
+	MCPScopeContactsRead, MCPScopeContactsManage, MCPScopeAccounts, MCPScopeSettings}
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
 func validMCPScopes(scopes []string) []string {
@@ -116,6 +118,17 @@ func (h *Handler) verifyMCPToken(ctx context.Context, secret string, r *http.Req
 	return info, nil
 }
 
+// mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
+// mailboxes: accounts, settings, and contacts, which one address book
+// gathers from every account.
+func mcpScopeReachesEveryMailbox(scope string) bool {
+	switch scope {
+	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
+		return true
+	}
+	return false
+}
+
 // errMCPScope is a tool the caller's token does not allow.
 type errMCPScope struct{ scope string }
 
@@ -136,7 +149,7 @@ func (h *Handler) mcpBegin(ctx context.Context, req *mcp.CallToolRequest, scope 
 	}
 	mailboxes, _ := info.Extra["mailboxes"].([]string)
 	policy := mcpPolicyFrom(mailboxes)
-	if policy.Limited() && (scope == MCPScopeAccounts || scope == MCPScopeSettings) {
+	if policy.Limited() && mcpScopeReachesEveryMailbox(scope) {
 		return ctx, "", errMCPLimitedToken
 	}
 	ctx = withMCPPolicy(ctx, policy)
@@ -167,6 +180,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
+	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
 	return server
