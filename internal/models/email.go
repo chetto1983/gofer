@@ -3,6 +3,7 @@ package models
 import (
 	"html/template"
 	"strings"
+	"time"
 )
 
 type Account struct {
@@ -171,9 +172,12 @@ type Email struct {
 	Date             string
 	DateWithTime     string
 	DateFull         string
-	IsRead           bool
-	IsStarred        bool
-	HasAttachment    bool
+	// ReceivedAt is when the message arrived, in the user's time zone; zero when
+	// unknown. The Date fields above are the same moment worded for people.
+	ReceivedAt    time.Time
+	IsRead        bool
+	IsStarred     bool
+	HasAttachment bool
 	// AttachmentCount counts this message's attachments, not inline images.
 	AttachmentCount   int
 	Labels            []Label
