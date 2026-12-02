@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -468,4 +469,38 @@ func allowLocalDAVServers(t *testing.T) {
 	previous := davPlaintextPolicy.Load()
 	setDAVPlaintextPolicy(func(context.Context, string, int) bool { return true })
 	t.Cleanup(func() { davPlaintextPolicy.Store(previous) })
+}
+
+// A server that files a new card under a name of its own, as Aruba files it
+// by its UID: the card is found again by its UID and kept with that name.
+func TestCardDAVCreatedCardFollowsAServerChosenName(t *testing.T) {
+	allowLocalDAVServers(t)
+	const uid = "urn:uuid:5c1f0e7a-0000-4000-8000-000000000001"
+	relocated := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.WriteHeader(http.StatusMultiStatus)
+		switch {
+		case strings.Contains(string(body), "addressbook-multiget") && relocated:
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/book/sent.vcf</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response></d:multistatus>`)
+		case strings.Contains(string(body), "addressbook-multiget"):
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/book/sent.vcf</d:href><d:propstat><d:prop><d:getetag>"put"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+		case strings.Contains(string(body), `prop-filter name="UID"`) && strings.Contains(string(body), uid):
+			fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:"><d:response><d:href>/book/`+uid+`</d:href><d:propstat><d:prop><d:getetag>"stored"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+		default:
+			t.Fatalf("unexpected %s %s", r.Method, body)
+		}
+	}))
+	defer server.Close()
+	cfg := models.ContactSyncConfig{AddressBookURL: server.URL + "/book/", Username: "user"}
+
+	if href, etag := cardDAVCreatedCard(davTestContext(t), cfg, "pass", server.URL+"/book/sent.vcf", `"put"`, uid); href != server.URL+"/book/sent.vcf" || etag != `"put"` {
+		t.Fatalf("a card where it was sent moved to %s %s", href, etag)
+	}
+	relocated = true
+	href, etag := cardDAVCreatedCard(davTestContext(t), cfg, "pass", server.URL+"/book/sent.vcf", `"put"`, uid)
+	if href != server.URL+"/book/"+uid || etag != `"stored"` {
+		t.Fatalf("relocated card = %s %s, want the server's name and version", href, etag)
+	}
 }
