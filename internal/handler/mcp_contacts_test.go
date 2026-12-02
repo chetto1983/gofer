@@ -107,3 +107,18 @@ func TestMCPContactFormKeepsSyncPlaces(t *testing.T) {
 		t.Fatalf("form with Gofer Sync off = %v", form)
 	}
 }
+
+// sync_contacts_and_calendars syncs the account's address books, so an
+// account without contact sync is told so, not answered 404.
+func TestMCPSyncContactsReachesTheAccountsAddressBooks(t *testing.T) {
+	_, db, srv := mcpTestServer(t)
+	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, r := mcpCall[mcpChangeOut](t, mcpConnect(t, srv, secret), "sync_contacts_and_calendars", map[string]any{"account_id": "victim-account"})
+	text, _ := out.Result["contacts_error"].(string)
+	if r.IsError || !strings.Contains(text, "contact sync") || strings.Contains(text, "404") {
+		t.Fatalf("contacts = %+v %s", out.Result, mcpResultText(r))
+	}
+}

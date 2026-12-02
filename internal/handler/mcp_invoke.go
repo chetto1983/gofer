@@ -57,7 +57,8 @@ var htmlTags = regexp.MustCompile(`<[^>]*>`)
 // Err is the handler's refusal as an error a client can read: its JSON
 // "error", or its text without markup.
 func (r mcpResponse) Err() error {
-	if r.OK() {
+	// htmlStatus answers a refusal with 200 for HTMX, and says so in a header.
+	if r.OK() && r.Header.Get("X-Gofer-Status") != "error" {
 		return nil
 	}
 	var payload struct {
@@ -69,15 +70,22 @@ func (r mcpResponse) Err() error {
 		text = strings.TrimSpace(payload.Error + " " + payload.Message)
 	}
 	if text == "" {
-		text = strings.Join(strings.Fields(htmlTags.ReplaceAllString(string(r.Body), " ")), " ")
+		text = r.Text()
 	}
 	if text == "" {
 		text = http.StatusText(r.Status)
 	}
+	return errors.New(text)
+}
+
+// Text is the handler's answer without markup, for handlers that answer a page
+// with a message rather than JSON.
+func (r mcpResponse) Text() string {
+	text := strings.Join(strings.Fields(htmlTags.ReplaceAllString(string(r.Body), " ")), " ")
 	if len(text) > 600 {
 		text = text[:600] + "…"
 	}
-	return errors.New(text)
+	return text
 }
 
 func (h *Handler) mcpInvoke(ctx context.Context, handler http.HandlerFunc, in mcpRequest) (mcpResponse, error) {

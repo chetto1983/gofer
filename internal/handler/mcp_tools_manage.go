@@ -689,11 +689,17 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				contacts, err := h.mcpSimple(ctx, h.handleSyncContactNow, mcpRequest{Path: "/api/contacts/" + in.AccountID + "/sync-now", PathValues: map[string]string{"id": in.AccountID}})
+				// The account's own address books, as Settings > Contacts syncs them;
+				// /api/contacts/{id}/sync-now is one contact's, and took this
+				// account's ID for a contact's.
+				resp, err := h.mcpInvoke(ctx, h.handleSyncAccountContacts, mcpRequest{Path: "/api/settings/contacts/accounts/sync", Form: url.Values{"account_id": {in.AccountID}}})
+				if err == nil {
+					err = resp.Err()
+				}
 				if err != nil {
 					out["contacts_error"] = err.Error()
 				} else {
-					out["contacts"] = contacts
+					out["contacts"] = resp.Text()
 				}
 			}
 			resp, err := h.mcpInvoke(ctx, h.handleCalendarSync, mcpRequest{Path: "/api/calendar/sync"})
