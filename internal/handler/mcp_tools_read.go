@@ -148,7 +148,12 @@ func mcpFlattenFolders(accountID string, folders []models.Folder, parentID, pare
 // mcpAccounts returns the user's accounts, or one of them when accountID is
 // set (an unknown one is an error).
 func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]models.Account, error) {
-	accounts, err := h.db.GetAccounts(ctx, userID)
+	var accounts []models.Account
+	err := h.withUserDB(ctx, userID, func(db *storage.DB) error {
+		var err error
+		accounts, err = db.GetAccounts(ctx, userID)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +543,12 @@ func (h *Handler) mcpAccountDetails(ctx context.Context, a models.Account) mcpAc
 		}
 	}
 	if !policy.Limited() {
-		if off, err := h.db.DisabledSharedMailboxes(ctx, a.ID); err == nil {
+		var off map[string]bool
+		if err := h.withUserDB(ctx, h.userID(ctx), func(db *storage.DB) error {
+			var err error
+			off, err = db.DisabledSharedMailboxes(ctx, a.ID)
+			return err
+		}); err == nil {
 			for address := range off {
 				view.SharedMailboxesOff = append(view.SharedMailboxesOff, address)
 			}

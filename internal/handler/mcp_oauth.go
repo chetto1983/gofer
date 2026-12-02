@@ -39,17 +39,7 @@ func (h *Handler) registerMCPOAuthRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		return
 	}
-	resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource:               h.oauthResource(),
-		AuthorizationServers:   []string{h.oauthBaseURL()},
-		ScopesSupported:        MCPScopes,
-		BearerMethodsSupported: []string{"header"},
-		ResourceName:           "Gofer",
-	})
-	for _, path := range []string{httpguard.OAuthProtectedResourcePath, httpguard.OAuthProtectedResourcePath + httpguard.MCPPath} {
-		mux.Handle("GET "+path, oauthCORS(resource))
-		mux.Handle("OPTIONS "+path, oauthCORS(resource))
-	}
+	h.registerMCPResourceMetadata(mux, h.oauthBaseURL(), MCPScopes)
 	for _, path := range []string{httpguard.OAuthServerMetadataPath, httpguard.OAuthServerMetadataPath + httpguard.MCPPath} {
 		mux.Handle("GET "+path, oauthCORS(http.HandlerFunc(h.handleOAuthServerMetadata)))
 		mux.Handle("OPTIONS "+path, oauthCORS(http.HandlerFunc(h.handleOAuthServerMetadata)))
@@ -62,6 +52,22 @@ func (h *Handler) registerMCPOAuthRoutes(mux *http.ServeMux) {
 	mux.Handle("OPTIONS "+httpguard.OAuthRevokePath, oauthCORS(http.HandlerFunc(h.handleOAuthRevoke)))
 	mux.HandleFunc("GET "+httpguard.OAuthAuthorizePath, h.handleOAuthAuthorize)
 	mux.HandleFunc("POST "+httpguard.OAuthAuthorizePath, h.handleOAuthAuthorize)
+}
+
+// registerMCPResourceMetadata tells a client which authorization server
+// issues tokens for the MCP server, and with which scopes (RFC 9728).
+func (h *Handler) registerMCPResourceMetadata(mux *http.ServeMux, authorizationServer string, scopes []string) {
+	resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		Resource:               h.oauthResource(),
+		AuthorizationServers:   []string{authorizationServer},
+		ScopesSupported:        scopes,
+		BearerMethodsSupported: []string{"header"},
+		ResourceName:           "Gofer",
+	})
+	for _, path := range []string{httpguard.OAuthProtectedResourcePath, httpguard.OAuthProtectedResourcePath + httpguard.MCPPath} {
+		mux.Handle("GET "+path, oauthCORS(resource))
+		mux.Handle("OPTIONS "+path, oauthCORS(resource))
+	}
 }
 
 // oauthCORS lets a client running in a browser read these answers; they

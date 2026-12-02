@@ -49,15 +49,16 @@ func validMCPScopes(scopes []string) []string {
 	return out
 }
 
-// mcpEnabled reports whether this Gofer serves the MCP server: for now in
-// its personal and open modes, where one store holds the user's mail.
+// mcpEnabled reports whether this Gofer serves the MCP server: in its
+// personal and open modes, where one store holds the user's mail, and in
+// managed mode when it trusts an issuer's tokens (mcp_external.go).
 func (h *Handler) mcpEnabled() bool {
-	return h.userStorage == nil && h.auth != nil
+	return h.auth != nil && (h.userStorage == nil || h.mcpExternal != nil)
 }
 
 // registerMCPRoutes serves the MCP server at httpguard.MCPPath. A client
-// signs in with a bearer token (Settings > AI access) and may call the tools
-// its token's scopes allow.
+// signs in with a bearer token (Settings > AI access, or a trusted issuer's
+// in managed mode) and may call the tools its token's scopes allow.
 func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 	// Each method by name: a pattern for every method would clash with
 	// the pages' "GET /".
@@ -65,7 +66,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		for _, method := range methods {
 			mux.HandleFunc(method+" "+httpguard.MCPPath, func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, "The MCP server is available in personal and open mode.", http.StatusNotFound)
+				http.Error(w, "The MCP server is available in personal and open mode, and in managed mode with GOFER_MCP_ISSUER set.", http.StatusNotFound)
 			})
 		}
 		return
@@ -80,7 +81,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 		// a cross-site page has nothing to ride on.
 		DisableLocalhostProtection: true,
 	})
-	protected := auth.RequireBearerToken(h.verifyMCPToken, &auth.RequireBearerTokenOptions{
+	protected := auth.RequireBearerToken(h.verifyMCPBearer, &auth.RequireBearerTokenOptions{
 		AllowMissingExpiration: true,
 		ResourceMetadataURL:    h.mcpResourceMetadataURL(),
 	})(stream)

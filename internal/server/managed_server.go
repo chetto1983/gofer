@@ -64,6 +64,10 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if authConfig.AuthenticationMode() != auth.ModeManaged {
 		return nil, errors.New("per-user application requires managed authentication")
 	}
+	mcpIssuer, err := handler.MCPExternalIssuerFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	authConfig.SecureCookies = app.httpConfig.SecureCookies()
 	if err := app.httpConfig.ValidateExposure(authConfig.Enabled); err != nil {
 		return nil, err
@@ -148,6 +152,9 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 		Accounts: accounts, IMAP: app.imap, Credentials: app.credentials,
 		ContactSync: &handler.UserContactSyncOptions{}, CalendarSync: &handler.UserCalendarSyncOptions{},
 	}); err != nil {
+		return nil, err
+	}
+	if err := app.mailbox.RegisterManagedMCPRoutes(ctx, mux, mcpIssuer); err != nil {
 		return nil, err
 	}
 	app.mailbox.RegisterAuthenticationRoutes(mux)

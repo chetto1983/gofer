@@ -59,6 +59,7 @@ type Handler struct {
 	userStorage                *storage.AccountRouting
 	settingsRouting            *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
 	ownedMailbox               *Handler
+	mcpExternal                *mcpExternalVerifier // a trusted issuer's MCP tokens, in managed mode (mcp_external.go)
 	userIMAP                   *mail.UserIMAP
 	userCredentials            *mailauth.UserCredentials
 	userMutationState          *userMessageMutationState

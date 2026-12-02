@@ -6,7 +6,8 @@ manage your accounts, folders and settings, as you, with only what you allow.
 
 The server is at `https://your-gofer/mcp` (Streamable HTTP). It is available in
 personal and open mode. Settings → Advanced → AI access shows the address and
-everything let in.
+everything let in. In managed mode it is available when Gofer trusts another
+service's tokens ([below](#managed-mode-tokens-from-a-trusted-issuer)).
 
 ## Connecting a client
 
@@ -106,3 +107,28 @@ limited this way:
 
 A refreshed OAuth token keeps the mailboxes the user chose when allowing the
 client. Settings > AI access lists each token's and client's mailboxes.
+
+## Managed mode: tokens from a trusted issuer
+
+In managed mode Gofer makes no MCP tokens of its own. Instead, it can trust the
+access tokens of one other service that already knows its users, such as an
+assistant that hosts Gofer for the people it serves. Set:
+
+| Variable | |
+| --- | --- |
+| `GOFER_MCP_ISSUER` | The issuer, exactly as its tokens' `iss` claim says it. Unset, managed mode serves no MCP server. |
+| `GOFER_MCP_JWKS_URL` | Where the issuer publishes its signing keys (a JWKS). Required with `GOFER_MCP_ISSUER`. |
+| `GOFER_MCP_AUDIENCES` | The addresses the issuer's clients reach the MCP server at, separated by commas, such as `http://gofer:8090/mcp,http://127.0.0.1:8097/mcp`. A token's `aud` must name one of them; a trailing `/` does not matter. Required with `GOFER_MCP_ISSUER`. |
+
+A token is accepted when it is signed with EdDSA by one of the issuer's keys,
+comes from that issuer, has not expired, names one of the audiences, and holds
+the `mcp:tools` scope. Its subject (`sub`), which must be a UUID, is the Gofer
+user: the first token for a subject creates a regular user with that ID, never
+an administrator. A token for a user an administrator has disabled or is
+deleting is refused, and no new user takes its place. The token reaches all of
+its user's mailboxes, with every tool; the issuer decides who gets a token.
+
+Gofer fetches the keys on the first token and again when a token names a key it
+has not seen, so it can start before the issuer and follows the issuer's key
+changes. `/.well-known/oauth-protected-resource/mcp` names the issuer as the
+authorization server.
