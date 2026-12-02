@@ -74,6 +74,13 @@ func TestManagedApplicationServesMCPForATrustedIssuer(t *testing.T) {
 	if err != nil || user == nil || user.IsAdmin {
 		t.Fatalf("token's user = %#v, %v", user, err)
 	}
+	// A tool runs through the managed routes: the user's own store has no
+	// mailbox yet, and the route's refusal comes back as the tool's error.
+	const syncAccounts = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sync_accounts","arguments":{}}}`
+	if response := mcpRequest(app, raw, syncAccounts); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) ||
+		!strings.Contains(response.Body.String(), "Connect an email account before syncing mail.") {
+		t.Fatal("sync_accounts", response.Code, response.Body.String())
+	}
 }
 
 // A service next to Gofer reaches it by a name of its own, which the

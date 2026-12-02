@@ -215,7 +215,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			if strings.TrimSpace(form.Get("name")+form.Get("email")) == "" {
 				return nil, mcpChangeOut{}, errors.New("a contact needs a name or an email")
 			}
-			out, err := h.mcpSimple(ctx, h.handleSaveContact, mcpRequest{Path: path, Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: path, Form: form})
 			return nil, mcpChangeOut{Result: out}, err
 		})
 
@@ -233,7 +233,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("deleting a contact removes it from the accounts that hold it: ask the user, then call again with confirm: true")
 			}
-			resp, err := h.mcpInvoke(ctx, h.handleDeleteContact, mcpRequest{Path: "/api/contacts/" + url.PathEscape(contact.ID) + "/delete", PathValues: map[string]string{"id": contact.ID}})
+			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/contacts/{id}/delete", PathValues: map[string]string{"id": contact.ID}})
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/handler/mcptest"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 )
@@ -115,6 +117,7 @@ func newManagedMCPServer(t *testing.T, issuer *MCPExternalIssuer) *managedMCPFix
 	if err := f.h.RegisterManagedMCPRoutes(ctx, mux, issuer); err != nil {
 		t.Fatal(err)
 	}
+	f.h.SetMCPDispatch(mux)
 	f.server = httptest.NewServer(manager.Middleware(mux))
 	t.Cleanup(f.server.Close)
 	return f
@@ -264,4 +267,127 @@ func TestManagedMCPResourceMetadataNamesTheIssuer(t *testing.T) {
 		len(meta.ScopesSupported) != 1 || meta.ScopesSupported[0] != mcpExternalScope {
 		t.Fatalf("metadata = %+v", meta)
 	}
+}
+
+// add_account runs the managed route: the mailbox is saved in the token's
+// user's own store, never in the central database, and only that user
+// sees it.
+func TestManagedMCPAddAccountLandsInTheUsersStore(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	added, result := mcpCall[mcpAddAccountOut](t, alex, "add_account", map[string]any{
+		"email": "alex@example.com", "name": "Alex", "password": "synthetic",
+		"imap_host": "imap.example.com", "smtp_host": "smtp.example.com", "skip_test": true,
+	})
+	if result.IsError || added.Account.ID == "" || added.Account.Email != "alex@example.com" {
+		t.Fatalf("add_account = %+v (%s)", added, mcpResultText(result))
+	}
+	listed, result := mcpCall[mcpListAccountsOut](t, alex, "list_accounts", nil)
+	if result.IsError || len(listed.Accounts) != 1 || listed.Accounts[0].ID != added.Account.ID {
+		t.Fatalf("Alex's accounts = %+v (%s)", listed, mcpResultText(result))
+	}
+	listed, result = mcpCall[mcpListAccountsOut](t, f.session(t, managedMCPSam), "list_accounts", nil)
+	if result.IsError || len(listed.Accounts) != 0 {
+		t.Fatalf("Sam's accounts = %+v (%s)", listed, mcpResultText(result))
+	}
+	var stored []models.Account
+	if err := f.h.ownedMailbox.withUserDB(t.Context(), managedMCPAlex, func(db *storage.DB) error {
+		var err error
+		stored, err = db.GetAccounts(t.Context(), managedMCPAlex)
+		return err
+	}); err != nil || len(stored) != 1 || stored[0].ID != added.Account.ID {
+		t.Fatalf("Alex's store holds %+v, %v", stored, err)
+	}
+	var central int
+	if err := f.system.Read().QueryRow(`SELECT COUNT(*) FROM accounts`).Scan(&central); err != nil || central != 0 {
+		t.Fatalf("the central database holds %d accounts, %v", central, err)
+	}
+}
+
+// Two users' tool calls at once each run as their own user: each mailbox
+// lands in its owner's store, and neither sees the other's.
+func TestManagedMCPConcurrentCallsKeepTheirUsers(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	users := map[string]string{managedMCPAlex: "alex@example.com", managedMCPSam: "sam@example.com"}
+	sessions := map[string]*mcp.ClientSession{}
+	for subject := range users {
+		sessions[subject] = f.session(t, subject)
+	}
+	var wg sync.WaitGroup
+	for subject, email := range users {
+		wg.Go(func() {
+			result, err := sessions[subject].CallTool(t.Context(), &mcp.CallToolParams{Name: "add_account", Arguments: map[string]any{
+				"email": email, "password": "synthetic", "imap_host": "imap.example.com", "smtp_host": "smtp.example.com", "skip_test": true,
+			}})
+			if err != nil {
+				t.Errorf("add_account for %s: %v", email, err)
+			} else if result.IsError {
+				t.Errorf("add_account for %s: %s", email, mcpResultText(result))
+			}
+		})
+	}
+	wg.Wait()
+	for subject, email := range users {
+		out, result := mcpCall[mcpListAccountsOut](t, sessions[subject], "list_accounts", nil)
+		if result.IsError || len(out.Accounts) != 1 || out.Accounts[0].Email != email {
+			t.Errorf("%s's accounts = %+v (%s)", email, out, mcpResultText(result))
+		}
+	}
+}
+
+// The From address Gofer made for a shared mailbox turns off in the
+// user's own store, through the same managed route as the web app's
+// identities panel.
+func TestManagedMCPTurnsOffASharedMailboxIdentity(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	if _, result := mcpCall[mcpListAccountsOut](t, alex, "list_accounts", nil); result.IsError {
+		t.Fatal(mcpResultText(result))
+	}
+	ctx := t.Context()
+	account, err := f.accounts.CreateAccount(ctx, managedMCPAlex, &models.CreateAccountRequest{Provider: "imap", EmailAddress: "alex@example.com", DisplayName: "Alex",
+		IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Username: "alex", Password: "synthetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inAlexsStore := func(fn func(*storage.DB) error) {
+		t.Helper()
+		if err := f.h.ownedMailbox.withUserDB(ctx, managedMCPAlex, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var identityID string
+	inAlexsStore(func(db *storage.DB) error {
+		if err := db.MergeUISettings(ctx, managedMCPAlex, map[string]string{sharedmailbox.KeyAutoIdentities: "true"}); err != nil {
+			return err
+		}
+		if _, _, err := db.ApplySharedMailboxDiscovery(ctx, account.ID, []string{"support@example.com"}, true, time.Now()); err != nil {
+			return err
+		}
+		identities, err := db.ListSharedMailboxIdentities(ctx, account.ID)
+		if err == nil && len(identities) == 1 {
+			identityID = identities[0].IdentityID
+		}
+		return err
+	})
+	if identityID == "" {
+		t.Fatal("no identity was made for the shared mailbox")
+	}
+	out, result := mcpCall[mcpIdentitiesOut](t, alex, "set_shared_identity_enabled", map[string]any{"account_id": account.ID, "identity_id": identityID, "enabled": false})
+	if result.IsError {
+		t.Fatalf("set_shared_identity_enabled: %s", mcpResultText(result))
+	}
+	state := ""
+	for _, identity := range out.Identities {
+		if identity.ID == identityID {
+			state = identity.State
+		}
+	}
+	inAlexsStore(func(db *storage.DB) error {
+		identities, err := db.ListSharedMailboxIdentities(ctx, account.ID)
+		if err == nil && (len(identities) != 1 || identities[0].State != storage.SharedIdentityDisabled || state != storage.SharedIdentityDisabled) {
+			t.Errorf("after turning it off: stored %+v, tool said %q", identities, state)
+		}
+		return err
+	})
 }

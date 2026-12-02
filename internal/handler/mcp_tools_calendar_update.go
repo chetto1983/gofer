@@ -209,7 +209,7 @@ func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
 			if err := mcpApplyEventChanges(form, in); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleUpdateCalendarEvent, mcpRequest{Method: "PATCH", Path: "/api/calendar/events/" + url.PathEscape(data.EventID), PathValues: map[string]string{"id": data.EventID}, Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Method: "PATCH", Path: "/api/calendar/events/{id}", PathValues: map[string]string{"id": data.EventID}, Form: form})
 			return nil, mcpChangeOut{Result: out}, err
 		})
 }

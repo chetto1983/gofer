@@ -387,7 +387,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
-			out, err := h.mcpSimple(ctx, h.handleCreateCalendarEvent, mcpRequest{Path: "/api/calendar/events", Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/calendar/events", Form: form})
 			return nil, mcpCreateEventOut{RequestID: in.RequestID, Result: out}, err
 		})
 
@@ -412,7 +412,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 					query.Set("series_id", calendarSeriesID(event))
 				}
 			}
-			out, err := h.mcpSimple(ctx, h.handleDeleteCalendarEvent, mcpRequest{Method: "DELETE", Path: "/api/calendar/events/" + url.PathEscape(event.ID) + "?" + query.Encode(), PathValues: map[string]string{"id": event.ID}})
+			out, err := h.mcpSimple(ctx, mcpRequest{Method: "DELETE", Path: "/api/calendar/events/{id}?" + query.Encode(), PathValues: map[string]string{"id": event.ID}})
 			return nil, mcpChangeOut{Result: out}, err
 		})
 
@@ -445,7 +445,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 				version = target.Event.ETag
 			}
 			form := url.Values{"scope": {scope}, "response": {in.Response}, "version": {version}}
-			out, err := h.mcpSimple(ctx, h.handleCalendarResponse, mcpRequest{Path: "/api/calendar/events/" + url.PathEscape(event.ID) + "/response", PathValues: map[string]string{"id": event.ID}, Form: form})
+			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/calendar/events/{id}/response", PathValues: map[string]string{"id": event.ID}, Form: form})
 			return nil, mcpChangeOut{Result: out}, err
 		})
 }
