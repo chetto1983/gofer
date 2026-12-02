@@ -230,6 +230,42 @@ func TestCalDAVCreationIsConditionalEscapedAndRetryable(t *testing.T) {
 	}
 }
 
+// Aruba stores a created event in its own form: a UID without "@gofer", no
+// Gofer properties, and an ETag only on GET.
+func TestCalDAVCreationKeepsTheEventTheServerStored(t *testing.T) {
+	draft := calendarProviderDraft(t, false)
+	var stored string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("ETag", `"server-v1"`)
+			_, _ = io.WriteString(w, stored)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		rewritten := []string{}
+		for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+			if strings.HasPrefix(line, "X-GOFER-") {
+				continue
+			}
+			rewritten = append(rewritten, strings.Replace(line, "@gofer", "", 1))
+		}
+		stored = strings.Join(rewritten, "\n")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	prior := davHTTPTransport
+	davHTTPTransport = server.Client().Transport
+	defer func() { davHTTPTransport = prior }()
+	source := storage.CalendarSource{RemoteID: server.URL + "/calendar/"}
+	remote, err := createCalDAVCalendarEvent(davTestContext(t), source, "calendar-user", "calendar-password", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote.ICalUID != draft.RequestID || remote.ETag != `"server-v1"` || remote.Summary != "Planning" {
+		t.Fatalf("created=%#v", remote)
+	}
+}
+
 func TestCalendarCreationRejectsRedirectsAndMissingProviderIdentity(t *testing.T) {
 	var leaked int
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked++; w.WriteHeader(201) }))
