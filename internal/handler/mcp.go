@@ -177,6 +177,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "gofer", Title: "Gofer", Version: buildinfo.Get().String()}, &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 	})
+	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
