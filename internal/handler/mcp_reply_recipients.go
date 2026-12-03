@@ -3,7 +3,9 @@ package handler
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/mail"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,49 +54,88 @@ func mcpReplyRecipients(original *models.Email, own map[string]bool, replyAll bo
 }
 
 // mcpCheckReplyRecipients refuses a reply unless declared, the addresses the
-// caller says it goes to, names every address in to and cc, and nothing else
-// but the user's own addresses. Addresses compare without their names and
-// case. to and cc are read as the compose form reads them, so what is checked
-// is what is sent. An entry of declared holds one address.
-func mcpCheckReplyRecipients(declared, to, cc []string, own map[string]bool) error {
-	var computed []string
-	want := map[string]bool{}
-	for _, list := range [][]string{to, cc} {
+// caller says it goes to, names every address it goes to, and nothing else but
+// those and the user's own addresses. to and cc are the reply's To and Cc as
+// Gofer works them out, and callerCC the caller's own cc, which the caller
+// names in cc already. They are read as the compose form reads its to and cc,
+// so what is checked is what is sent.
+func mcpCheckReplyRecipients(declared, to, cc, callerCC []string, own map[string]bool) error {
+	inCC := map[string]bool{}
+	for _, entry := range callerCC {
+		addresses, err := message.ParseAddressList(entry)
+		if err != nil {
+			return fmt.Errorf("cc: %q is not an address", entry)
+		}
+		for _, a := range addresses {
+			inCC[mcpBareAddress(a.Address)] = true
+		}
+	}
+	var final []string
+	sent := map[string]bool{}
+	for _, list := range [][]string{to, append(slices.Clone(cc), callerCC...)} {
 		addresses, err := message.ParseAddressList(strings.Join(list, ", "))
 		if err != nil {
 			return fmt.Errorf("could not read the addresses this reply goes to: %w", err)
 		}
 		for _, a := range addresses {
-			address := strings.ToLower(strings.TrimSpace(a.Address))
-			if !want[address] {
-				want[address] = true
-				computed = append(computed, address)
+			if address := mcpBareAddress(a.Address); !sent[address] {
+				sent[address] = true
+				final = append(final, address)
 			}
 		}
 	}
-	if len(computed) == 0 {
+	if len(final) == 0 {
 		return errors.New("this message has no address to reply to")
 	}
-	mismatch := fmt.Errorf("recipients must be exactly the addresses this reply goes to: %s", strings.Join(computed, ", "))
-	if len(declared) == 0 {
-		return mismatch
+	var required []string
+	for _, address := range final {
+		if !inCC[address] {
+			required = append(required, address)
+		}
+	}
+	allowed := maps.Clone(own)
+	if allowed == nil {
+		allowed = map[string]bool{}
+	}
+	maps.Copy(allowed, sent)
+	return mcpMatchRecipients(declared, required, allowed, "this reply goes to")
+}
+
+// mcpMatchRecipients refuses declared, the addresses a caller says a call
+// writes to, unless it names every address in required and nothing outside
+// required and allowed. required and allowed hold bare, lower-cased
+// addresses; what says what the addresses are, for the refusal. An entry of
+// declared is one address: one of required or allowed, in any case, or else a
+// single address as net/mail reads one, compared without its name and case.
+func mcpMatchRecipients(declared, required []string, allowed map[string]bool, what string) error {
+	mismatch := fmt.Errorf("recipients must be exactly the addresses %s: %s", what, strings.Join(required, ", "))
+	want := map[string]bool{}
+	for _, address := range required {
+		want[address] = true
 	}
 	given := map[string]bool{}
 	for _, entry := range declared {
-		a, err := mail.ParseAddress(strings.TrimSpace(entry))
-		if err != nil {
-			return fmt.Errorf("recipients: %q is not one address", entry)
+		address := mcpBareAddress(entry)
+		if !want[address] && !allowed[address] {
+			a, err := mail.ParseAddress(strings.TrimSpace(entry))
+			if err != nil {
+				return fmt.Errorf("recipients: %q is not one address. %w", entry, mismatch)
+			}
+			address = mcpBareAddress(a.Address)
 		}
-		address := strings.ToLower(a.Address)
-		if !want[address] && !own[address] {
+		if !want[address] && !allowed[address] {
 			return mismatch
 		}
 		given[address] = true
 	}
-	for _, address := range computed {
+	for _, address := range required {
 		if !given[address] {
 			return mismatch
 		}
 	}
 	return nil
+}
+
+func mcpBareAddress(address string) string {
+	return strings.ToLower(strings.TrimSpace(address))
 }

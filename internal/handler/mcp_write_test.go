@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -208,7 +208,9 @@ func TestMCPSendToolsDeclareRecipientFields(t *testing.T) {
 		"forward_message":  {"to", "cc"},
 		"reply_to_message": {"recipients", "cc"},
 		"create_event":     {"guests"},
-		"update_event":     {"guests"},
+		"update_event":     {"recipients"},
+		"delete_event":     {"recipients"},
+		"respond_to_event": {"recipients"},
 	}
 	declared := 0
 	for _, tool := range mcpListTools(t, MCPScopeMailSend, MCPScopeCalendarManage) {
@@ -312,12 +314,76 @@ func TestMCPReplyRecipientsRequired(t *testing.T) {
 	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "body": "Sure."}); !isErr || !strings.Contains(text, "validating") || !strings.Contains(text, "recipients") {
 		t.Fatalf("reply without recipients: %v %s", isErr, text)
 	}
+	// null passes the schema; the tool refuses it as it does an empty list.
 	for _, recipients := range []any{nil, []string{}} {
-		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": recipients, "body": "Sure."}); !isErr || (!strings.Contains(text, "customer@example.net") && !strings.Contains(text, "validating")) {
+		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": recipients, "body": "Sure."}); !isErr || !strings.Contains(text, "recipients must be exactly the addresses this reply goes to: customer@example.net") {
 			t.Fatalf("reply with recipients %v: %v %s", recipients, isErr, text)
 		}
 	}
 	if after := mcpWritten(t, db); after != before {
 		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
+	}
+}
+
+func TestMCPReplyRecipientsLeaveOutTheCallersCc(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, []string{"dana@example.net"})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net"}, "cc": []string{"Dana <dana@example.net>", "eve@example.org"}, "body": "Sure."})
+	if isErr {
+		t.Fatalf("reply: %s", text)
+	}
+	// Dana, in the reply's Cc and the caller's cc, is in the envelope twice.
+	if got := slices.Compact(mcpQueuedTo(t, db, out)); !slices.Equal(got, []string{"alex@example.net", "dana@example.net", "eve@example.org"}) {
+		t.Fatalf("queued to %v", got)
+	}
+}
+
+// A draft waiting to be sent is not saved over: its send would go to the new
+// addresses, which only send_message may name.
+func TestMCPSaveDraftRefusesAQueuedDraft(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	// Gofer schedules on five-minute steps.
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
+	out, isErr, text := call("send_message", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at})
+	if isErr || out["status"] != "scheduled" {
+		t.Fatalf("send later: %+v %s", out, text)
+	}
+	// A scheduled send names its draft, not its send.
+	var sendID string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM outgoing_sends WHERE draft_id = ?`, out["draft_id"]).Scan(&sendID); err != nil {
+		t.Fatalf("the scheduled send of draft %v: %v", out["draft_id"], err)
+	}
+	out["send_id"] = sendID
+	send, err := db.GetOutgoingSend(t.Context(), sendID)
+	if err != nil || send.DraftID == "" {
+		t.Fatalf("scheduled send = %+v, %v", send, err)
+	}
+	if _, isErr, text := call("save_draft", map[string]any{"draft_id": send.DraftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"}); !isErr || !strings.Contains(text, "waiting to be sent") || !strings.Contains(text, sendID) {
+		t.Fatalf("save over a scheduled draft: %v %s", isErr, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the scheduled send now goes to %v", got)
+	}
+
+	// Once cancelled, it is an ordinary draft again.
+	if _, isErr, text := call("get_send_status", map[string]any{"send_id": sendID, "cancel": true}); isErr {
+		t.Fatalf("cancel: %s", text)
+	}
+	if saved, isErr, text := call("save_draft", map[string]any{"draft_id": send.DraftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"}); isErr || saved["draft_id"] != send.DraftID {
+		t.Fatalf("save the cancelled draft: %+v %s", saved, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the cancelled send now goes to %v", got)
+	}
+}
+
+func TestMCPSaveDraftUpdatesADraft(t *testing.T) {
+	_, _, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	draft, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch", "body": "first"})
+	if isErr {
+		t.Fatalf("save_draft: %s", text)
+	}
+	if again, isErr, text := call("save_draft", map[string]any{"draft_id": draft["draft_id"], "to": []string{"blake@example.net"}, "subject": "Lunch", "body": "second"}); isErr || again["draft_id"] != draft["draft_id"] {
+		t.Fatalf("update the draft: %+v %s", again, text)
 	}
 }

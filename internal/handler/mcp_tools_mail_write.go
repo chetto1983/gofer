@@ -383,7 +383,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			to, cc := mcpReplyRecipients(original, own, in.ReplyAll)
 			// Checked before anything is uploaded or queued, drafts included:
 			// sending a draft later uses the addresses it holds.
-			if err := mcpCheckReplyRecipients(in.Recipients, to, cc, own); err != nil {
+			if err := mcpCheckReplyRecipients(in.Recipients, to, cc, in.CC, own); err != nil {
 				return nil, mcpSendOut{}, err
 			}
 			compose := mcpComposeIn{
@@ -659,6 +659,11 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	}
 	if in.DraftID != "" {
 		form.Set("draft_id", in.DraftID)
+	}
+	if draft {
+		if err := h.mcpCheckDraftNotQueued(ctx, account.ID, in.DraftID); err != nil {
+			return mcpSendOut{}, err
+		}
 	}
 	for _, a := range in.Attachments {
 		id, err := h.mcpUploadAttachment(ctx, a)
