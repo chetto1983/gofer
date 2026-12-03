@@ -47,7 +47,7 @@ func TestMCPTokenLimitedToASharedMailbox(t *testing.T) {
 	if _, isErr, _ := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
 		t.Fatal("sent as an address outside the token's mailboxes")
 	}
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "body": "On it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."})
 	if isErr || out["from"] != "support@example.com" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
