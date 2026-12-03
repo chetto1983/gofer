@@ -10,9 +10,10 @@ import (
 // SidebarAccountFolders lists an account's own folders, then the shared
 // mailboxes it can open under one heading, each mailbox with its folders
 // under its own entry. Both levels fold like a folder with subfolders and
-// remember whether they were folded (sidebar_folder_collapsed).
+// remember whether they were folded (sidebar_folder_collapsed). Folders the
+// user hid from the sidebar are left out, as for any account.
 templ SidebarAccountFolders(account models.Account, activeFolder string, uiSettings map[string]string) {
-	{{ own, shared := sidebarSplitSharedFolders(account.Folders) }}
+	{{ own, shared := sidebarSplitSharedFolders(sidebarFoldersForAccount(account)) }}
 	for _, folder := range own {
 		@SidebarFolderItem(folder, activeFolder, account.ID, uiSettings)
 	}
@@ -98,7 +99,7 @@ templ sidebarSharedMailboxRow(mailbox sidebarSharedMailbox, groupID string, coll
 templ sidebarSharedUnreadBadge(unread int) {
 	<span
 		data-sidebar-shared-unread
-		class="min-w-5 h-5 px-1.5 flex items-center justify-center rounded-full bg-sidebar-accent text-[11px] font-semibold tabular-nums text-sidebar-foreground"
+		class="min-w-5 h-5 px-1.5 flex items-center justify-center rounded-md bg-sidebar-accent text-[11px] font-semibold tabular-nums text-sidebar-foreground"
 	>
 		{ fmt.Sprintf("%d", unread) }
 	</span>

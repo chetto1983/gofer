@@ -35,10 +35,16 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
 	UNIQUE (account_id, mailbox_email)
 );`
 
-// migrateV150ToV151 adds shared mailboxes: the shared mailbox a folder is in
+// migrateV155ToV156 adds shared mailboxes: the shared mailbox a folder is in
 // and its role there, and the shared_mailboxes and shared_mailbox_identities
 // tables. Both tables start empty; the next folder sync fills them.
-func migrateV150ToV151(db *sql.DB) error {
+//
+// Earlier builds of this fork added shared mailboxes as schema 151, which
+// upstream Gofer later took for the action columns of the mail queues
+// (mail_actions.go). A database those builds made is marked 151 without the
+// action columns, so upstream's migration skips it; this one adds them where
+// they are missing. Its shared mailbox objects are already there and are kept.
+func migrateV155ToV156(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -48,8 +54,11 @@ func migrateV150ToV151(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 151 {
+	if version >= 156 {
 		return nil
+	}
+	if err := addMailActionColumnsTx(tx); err != nil {
+		return fmt.Errorf("add mail action columns: %w", err)
 	}
 	// An older database being upgraded in parts may have no folders yet.
 	folders, err := tableExistsTx(tx, "folders")
@@ -87,7 +96,7 @@ func migrateV150ToV151(db *sql.DB) error {
 	if _, err := tx.Exec(sharedMailboxTablesSQL); err != nil {
 		return fmt.Errorf("create shared mailbox tables: %w", err)
 	}
-	if err := markSchemaVersion(tx, 151); err != nil {
+	if err := markSchemaVersion(tx, 156); err != nil {
 		return err
 	}
 	return tx.Commit()

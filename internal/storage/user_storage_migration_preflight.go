@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 151
+	return version >= 105 && version <= 156
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -438,9 +438,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	} else if table.Name == "account_identities" && version < 129 {
 		missing = []string{"smtp_host", "smtp_port", "smtp_tls_mode", "smtp_username", "encrypted_smtp_password"}
 	} else if table.Name == "folders" && version < 130 {
-		missing = []string{"role_choice", "shared_mailbox", "shared_role"}
-	} else if table.Name == "folders" && version < 151 {
-		missing = []string{"shared_mailbox", "shared_role"}
+		missing = []string{"role_choice"}
 	} else if table.Name == "messages" && version < 132 {
 		missing = []string{"list_id"}
 	} else if table.Name == "calendar_sources" && version < 133 {
@@ -463,6 +461,26 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 		missing = []string{"passkey_totp_required", "mfa_passkey_counts"}
 	} else if table.Name == "users" && version < 148 {
 		missing = []string{"mfa_passkey_counts"}
+	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 156 {
+		// Upstream adds them at 151, but this fork's earlier builds used 151
+		// for shared mailboxes, and their databases get them only at 156
+		// (migrateV155ToV156), so any version before 156 may lack them.
+		missing = mailActionColumns
+	}
+	if version < 154 {
+		switch table.Name {
+		case "folders":
+			missing = append(missing, "mailbox_attributes", "flags_metadata_synced")
+		case "message_folder_state":
+			missing = append(missing, "remote_keywords")
+		}
+	}
+	if version < 155 && table.Name == "calendar_sources" {
+		missing = append(missing, "chosen_color")
+	}
+	// Shared mailboxes come at 156, or at 151 in this fork's earlier builds.
+	if version < 156 && table.Name == "folders" {
+		missing = append(missing, "shared_mailbox", "shared_role")
 	}
 	for _, name := range missing {
 		if actual[name] {
@@ -548,6 +566,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if (name == "mail_rule_accounts" || name == "mail_rule_transfers") && version < 135 {
 				continue // Added by migrateV134ToV135.
 			}
+			if name == "mail_rule_tags" && version < 153 {
+				continue // Added empty by migrateV152ToV153.
+			}
 			if name == contactRemoteDeletionsTable && version < 139 {
 				continue // Added empty by migrateV138ToV139.
 			}
@@ -563,8 +584,11 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if (name == "directory_groups" || name == "directory_group_members" || name == "admin_revisions") && version < 150 {
 				continue // Added empty by migrateV149ToV150.
 			}
-			if (name == "shared_mailboxes" || name == "shared_mailbox_identities") && version < 151 {
-				continue // Added empty by migrateV150ToV151.
+			if (name == "message_provider_keywords" || name == "retired_keyword_labels") && version < 154 {
+				continue // Added empty by migrateV153ToV154.
+			}
+			if (name == "shared_mailboxes" || name == "shared_mailbox_identities") && version < 156 {
+				continue // Added empty by migrateV155ToV156, or at 151 by this fork's earlier builds.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}
