@@ -20,10 +20,10 @@ import (
 type mcpServerSettings struct {
 	IMAPHost     string `json:"imap_host,omitempty"`
 	IMAPPort     int    `json:"imap_port,omitempty" jsonschema:"993 by default"`
-	IMAPSecurity string `json:"imap_security,omitempty" jsonschema:"tls (SSL/TLS, the default) or starttls"`
+	IMAPSecurity string `json:"imap_security,omitempty" jsonschema:"tls (SSL/TLS, the default), starttls, or plaintext (no encryption, only for a server an administrator allowed it for)"`
 	SMTPHost     string `json:"smtp_host,omitempty"`
 	SMTPPort     int    `json:"smtp_port,omitempty" jsonschema:"465 by default"`
-	SMTPSecurity string `json:"smtp_security,omitempty" jsonschema:"tls (SSL/TLS, the default) or starttls"`
+	SMTPSecurity string `json:"smtp_security,omitempty" jsonschema:"tls (SSL/TLS, the default), starttls, or plaintext (no encryption, only for a server an administrator allowed it for)"`
 	Username     string `json:"username,omitempty" jsonschema:"the sign-in name; the address by default"`
 	Password     string `json:"password,omitempty"`
 	SMTPUsername string `json:"smtp_username,omitempty" jsonschema:"only when SMTP signs in with another name than IMAP"`

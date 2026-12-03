@@ -115,7 +115,12 @@ type mcpRespondEventIn struct {
 // mcpEventSources are the user's selected calendars the token may reach, by
 // ID: a calendar belongs to its account's own mailbox.
 func (h *Handler) mcpEventSources(ctx context.Context, userID string) (map[string]storage.CalendarSource, error) {
-	sources, err := h.db.ListSelectedCalendarSources(ctx, userID)
+	var sources []storage.CalendarSource
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		sources, err = db.ListSelectedCalendarSources(ctx, userID)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("load calendars: %w", err)
 	}
@@ -131,7 +136,12 @@ func (h *Handler) mcpEventSources(ctx context.Context, userID string) (map[strin
 // mcpCalendarEvent is one event the token may reach. Another user's event,
 // or one on a calendar the token can't reach, reads as not found.
 func (h *Handler) mcpCalendarEvent(ctx context.Context, userID, eventID string) (storage.CalendarEvent, storage.CalendarSource, error) {
-	event, err := h.db.GetCalendarEvent(ctx, userID, strings.TrimSpace(eventID))
+	var event storage.CalendarEvent
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		event, err = db.GetCalendarEvent(ctx, userID, strings.TrimSpace(eventID))
+		return err
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return event, storage.CalendarSource{}, errors.New("no such event: find its ID with list_events")
 	}
@@ -150,8 +160,13 @@ func (h *Handler) mcpCalendarEvent(ctx context.Context, userID, eventID string) 
 }
 
 // mcpUserLocation is the time zone the user's calendar shows.
-func (h *Handler) mcpUserLocation(ctx context.Context, userID string) *time.Location {
-	return viewsCalendarLocation(h.db.GetUISettings(ctx, userID))
+func (h *Handler) mcpUserLocation(ctx context.Context, userID string) (*time.Location, error) {
+	var settings map[string]string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		settings = db.GetUISettings(ctx, userID)
+		return nil
+	})
+	return viewsCalendarLocation(settings), err
 }
 
 func mcpEventFrom(event storage.CalendarEvent, source storage.CalendarSource, location *time.Location) mcpEvent {
@@ -327,7 +342,10 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpEventsOut{}, err
 			}
-			location := h.mcpUserLocation(ctx, userID)
+			location, err := h.mcpUserLocation(ctx, userID)
+			if err != nil {
+				return nil, mcpEventsOut{}, err
+			}
 			start, end, err := mcpEventWindow(in.From, in.To, location)
 			if err != nil {
 				return nil, mcpEventsOut{}, err
@@ -339,7 +357,12 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if _, ok := sources[in.CalendarID]; in.CalendarID != "" && !ok {
 				return nil, mcpEventsOut{}, errors.New("no such calendar: find its ID with list_calendars")
 			}
-			events, err := h.db.ListCalendarEvents(ctx, userID, start, end)
+			var events []storage.CalendarEvent
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				var err error
+				events, err = db.ListCalendarEvents(ctx, userID, start, end)
+				return err
+			})
 			if err != nil {
 				return nil, mcpEventsOut{}, fmt.Errorf("load events: %w", err)
 			}
@@ -365,7 +388,11 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpEvent{}, err
 			}
-			return nil, mcpEventDetails(ctx, event, source, h.mcpUserLocation(ctx, userID)), nil
+			location, err := h.mcpUserLocation(ctx, userID)
+			if err != nil {
+				return nil, mcpEvent{}, err
+			}
+			return nil, mcpEventDetails(ctx, event, source, location), nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "create_event", Title: "Create an event", Annotations: writes, Meta: mcpRecipientFields("guests"),
@@ -385,7 +412,11 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if in.RequestID == "" {
 				in.RequestID = uuid.NewString()
 			}
-			form, err := mcpEventForm(in, h.mcpUserLocation(ctx, userID))
+			location, err := h.mcpUserLocation(ctx, userID)
+			if err != nil {
+				return nil, mcpCreateEventOut{}, err
+			}
+			form, err := mcpEventForm(in, location)
 			if err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
@@ -404,7 +435,9 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			ctx = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients)
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("deleting an event cannot be undone and cancels it for its guests: ask the user, then call again with confirm: true")
 			}
@@ -430,7 +463,9 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			ctx = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients)
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
 			scope := mcpEventScope(event, in.Series)
 			version := event.ETag
 			switch scope {

@@ -355,7 +355,11 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			// Only one of the user's own folders, or a folder of every
 			// account, which covers only theirs.
-			folderID, err = h.db.ResolveFolderIDForUser(ctx, userID, folderID)
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				var err error
+				folderID, err = db.ResolveFolderIDForUser(ctx, userID, folderID)
+				return err
+			})
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, mcpMessagePage{}, errors.New("no folder with that ID (see list_folders)")
 			}
@@ -372,8 +376,13 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				AccountID: strings.TrimSpace(in.AccountID), ByMessage: in.ByMessage,
 			}
 			offset := max(in.Offset, 0)
-			ctx = storage.WithTimezone(ctx, h.db.GetUISettings(ctx, userID)["timezone"])
-			page, err := h.db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, offset, mcpLimit(in.Limit, 25, 100), filters)
+			var page *models.EmailPage
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
+				var err error
+				page, err = db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, offset, mcpLimit(in.Limit, 25, 100), filters)
+				return err
+			})
 			if err != nil {
 				return nil, mcpMessagePage{}, err
 			}
@@ -412,16 +421,24 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				After: strings.TrimSpace(in.After), Before: strings.TrimSpace(in.Before), ByMessage: true,
 			}
 			offset := max(in.Offset, 0)
-			ctx = storage.WithTimezone(ctx, h.db.GetUISettings(ctx, userID)["timezone"])
-			page, err := h.db.GetMailSearchPageForUser(ctx, userID, scope, offset, mcpLimit(in.Limit, 25, 100), filters)
+			var page *models.EmailPage
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
+				var err error
+				if page, err = db.GetMailSearchPageForUser(ctx, userID, scope, offset, mcpLimit(in.Limit, 25, 100), filters); err != nil {
+					return err
+				}
+				// The location only names where each message is.
+				if accounts, err := db.GetAccounts(ctx, userID); err == nil {
+					setSearchLocations(accounts, page)
+				}
+				return nil
+			})
 			if errors.Is(err, storage.ErrMailSearchScope) {
 				return nil, mcpMessagePage{}, errors.New("unknown account or folder to search (see list_accounts and list_folders)")
 			}
 			if err != nil {
 				return nil, mcpMessagePage{}, err
-			}
-			if accounts, err := h.db.GetAccounts(ctx, userID); err == nil {
-				setSearchLocations(accounts, page)
 			}
 			return nil, mcpPage(page, offset), nil
 		})
@@ -437,15 +454,23 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if err != nil || msgID <= 0 {
 				return nil, mcpMessage{}, errors.New("message_id is a message ID from list_messages or search_messages")
 			}
-			// The body is downloaded the first time it is read, as the reading
-			// pane does.
-			if !h.db.IsBodyFetchedInternal(ctx, msgID) {
-				if info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID); err == nil && info != nil {
-					h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
-				}
+			if err := h.mcpEnsureBody(ctx, userID, msgID); err != nil {
+				return nil, mcpMessage{}, err
 			}
-			ctx = storage.WithTimezone(ctx, h.db.GetUISettings(ctx, userID)["timezone"])
-			email, err := h.db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID)
+			var email *models.Email
+			html := ""
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
+				var err error
+				if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID); err != nil || email == nil {
+					return err
+				}
+				// A body that can't be read leaves the text the message has.
+				if raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil {
+					html = string(raw)
+				}
+				return nil
+			})
 			if err != nil {
 				return nil, mcpMessage{}, err
 			}
@@ -461,10 +486,6 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				MessageID: email.InternetMessageID, InReplyTo: email.InReplyTo, Format: "text",
 			}
 			out.Preview = ""
-			html := ""
-			if raw, err := h.db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil {
-				html = string(raw)
-			}
 			body := email.TextBody
 			if in.Format == "html" && html != "" {
 				out.Format, body = "html", html

@@ -266,7 +266,7 @@ func (h *Handler) handleCalendarResponse(w http.ResponseWriter, r *http.Request)
 	}
 	result := calendarResponseResult{Event: target.Event}
 	if target.Event.ResponseStatus != response {
-		if err := calendarCheckEmailed(ctx, "", calendarResponseOrganizer(target)); err != nil {
+		if err := calendarCheckResponseEmailed(ctx, target); err != nil {
 			calendarUpdateFailure(w, r, http.StatusBadRequest, err.Error(), false, false)
 			return
 		}

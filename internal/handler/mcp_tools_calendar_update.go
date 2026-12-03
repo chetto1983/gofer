@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -157,8 +158,8 @@ func mcpApplyEventChanges(form url.Values, in mcpUpdateEventIn) error {
 
 // mcpEditData loads what the event editor shows for event at scope, reading
 // a series from its provider as the editor does.
-func (h *Handler) mcpEditData(ctx context.Context, userID, eventID string, series bool) (views.CalendarCreateData, error) {
-	event, _, err := h.mcpCalendarEvent(ctx, userID, eventID)
+func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.CalendarEvent, series bool) (views.CalendarCreateData, error) {
+	location, err := h.mcpUserLocation(ctx, userID)
 	if err != nil {
 		return views.CalendarCreateData{}, err
 	}
@@ -191,7 +192,7 @@ func (h *Handler) mcpEditData(ctx context.Context, userID, eventID string, serie
 		draft, _ := calendarSeriesDraft(calendar.RemoteEvent{AllDay: event.AllDay, StartDate: event.StartDate, EndDate: event.EndDate, StartAt: event.StartAt, EndAt: event.EndAt, StartTimeZone: event.StartTimeZone, Recurrence: []byte(event.RecurrenceJSON)})
 		repeat = draft.Recurrence
 	}
-	return calendarEditData(event, source, "", h.mcpUserLocation(ctx, userID), scope == "series", scope == "occurrence", repeat)
+	return calendarEditData(event, source, "", location, scope == "series", scope == "occurrence", repeat)
 }
 
 func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
@@ -206,8 +207,10 @@ func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			ctx = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients)
-			data, err := h.mcpEditData(ctx, userID, in.EventID, in.Series)
+			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			data, err := h.mcpEditData(ctx, userID, event, in.Series)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}

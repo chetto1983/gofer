@@ -1,10 +1,14 @@
 package handler
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -75,5 +79,48 @@ func TestMCPManageAccounts(t *testing.T) {
 	}
 	if _, isErr, text := call("remove_account", map[string]any{"account_id": id, "confirm": true}); isErr {
 		t.Fatalf("remove: %s", text)
+	}
+}
+
+// The account tools name every connection security the server takes, so a
+// client can ask for plaintext where an administrator allowed it.
+func TestMCPAccountToolsNameEveryConnectionSecurity(t *testing.T) {
+	_, db, srv := mcpTestServer(t)
+	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := mcpConnect(t, srv, secret).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, tool := range tools.Tools {
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"imap_security", "smtp_security"} {
+			property, ok := schema.Properties[field]
+			if !ok {
+				continue
+			}
+			checked++
+			words := strings.FieldsFunc(property.Description, func(r rune) bool { return !unicode.IsLetter(r) })
+			for _, mode := range []string{transport.TLSModeImplicit, transport.TLSModeStartTLS, transport.TLSModePlaintext} {
+				if !slices.Contains(words, mode) {
+					t.Errorf("%s %s: %q does not name %s", tool.Name, field, property.Description, mode)
+				}
+			}
+		}
+	}
+	// add_account, update_account and test_account_connection, two each.
+	if checked != 6 {
+		t.Fatalf("%d security fields described, want 6", checked)
 	}
 }

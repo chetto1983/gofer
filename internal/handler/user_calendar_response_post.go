@@ -84,7 +84,7 @@ func (h *Handler) handleUserCalendarResponse(w http.ResponseWriter, r *http.Requ
 			operation = context.WithValue(operation, userCalendarProviderKey{}, p)
 			result = calendarResponseResult{Event: target.Event}
 			if target.Event.ResponseStatus != response {
-				if err := calendarCheckEmailed(operation, "", calendarResponseOrganizer(target)); err != nil {
+				if err := calendarCheckResponseEmailed(operation, target); err != nil {
 					return userCalendarResponseFailure{http.StatusBadRequest, err.Error(), false, false}
 				}
 				claim, err := p.reserveResponse(operation, target, response)

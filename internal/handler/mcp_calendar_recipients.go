@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
@@ -30,13 +31,16 @@ func withMCPRecipients(ctx context.Context, declared []string, own map[string]bo
 // mcpCalendarRecipients is ctx for an MCP call on event that declared
 // declared. The user's own addresses, those of the event's account and its
 // identities, may be named too.
-func (h *Handler) mcpCalendarRecipients(ctx context.Context, userID string, event storage.CalendarEvent, source storage.CalendarSource, declared []string) context.Context {
-	identities, _ := h.db.ListAccountIdentities(ctx, userID, source.AccountID)
+func (h *Handler) mcpCalendarRecipients(ctx context.Context, userID string, event storage.CalendarEvent, source storage.CalendarSource, declared []string) (context.Context, error) {
+	identities, err := h.mcpAccountIdentities(ctx, userID, source.AccountID)
+	if err != nil {
+		return ctx, err
+	}
 	own := map[string]bool{}
 	for _, address := range ownAddresses(&models.Account{Email: event.AccountEmail}, identities) {
 		own[address] = true
 	}
-	return withMCPRecipients(ctx, declared, own)
+	return withMCPRecipients(ctx, declared, own), nil
 }
 
 // calendarCheckEmailed refuses a calendar change that would email people
@@ -80,17 +84,22 @@ func (e calendarRecipientsError) Unwrap() []error {
 	return []error{e.error, errCalendarUpdateUnsupported}
 }
 
-// calendarResponseOrganizer is who an answer to target goes to: the organizer
-// a CalDAV reply is mailed to (or the server tells), or the one the provider
-// tells.
-func calendarResponseOrganizer(target calendarResponseTarget) []calendar.GuestDraft {
+// calendarCheckResponseEmailed is calendarCheckEmailed for an answer to
+// target, which goes to its organizer: the one a CalDAV reply is mailed to
+// (or the server tells), or the one Google or Microsoft tells. An MCP call
+// is refused when there is none, since the answer would then reach someone
+// the call could not name.
+func calendarCheckResponseEmailed(ctx context.Context, target calendarResponseTarget) error {
 	organizer := target.Event.OrganizerEmail
 	if target.CalDAV != nil && target.CalDAV.Selected != nil {
 		if prop := target.CalDAV.Selected.Props.Get("ORGANIZER"); prop != nil {
 			organizer = calendarReplyAddress(prop.Value)
 		}
 	}
-	return []calendar.GuestDraft{{Email: organizer}}
+	if calendarEmailsChecked(ctx) && mcpBareAddress(organizer) == "" {
+		return calendarRecipientsError{errors.New("the invitation names no organizer, so who the answer goes to can't be checked")}
+	}
+	return calendarCheckEmailed(ctx, "", []calendar.GuestDraft{{Email: organizer}})
 }
 
 // calendarEmailsChecked reports whether ctx is an MCP call whose emails

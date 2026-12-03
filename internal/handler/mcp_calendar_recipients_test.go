@@ -92,13 +92,13 @@ func TestMCPDeleteEventNamesWhoItEmails(t *testing.T) {
 	}
 }
 
-func TestMCPRespondToEventNamesTheOrganizer(t *testing.T) {
+// mcpRespondSession answers invitations through respond_to_event, for an
+// invitation whose provider names organizer, and counts the answers sent.
+func mcpRespondSession(t *testing.T, organizer string) (func(map[string]any) (bool, string), *int) {
+	t.Helper()
 	h := calendarResponseFixture(t, false)
-	read := h.calendarReadResponse
-	h.calendarReadResponse = func(ctx context.Context, source storage.CalendarSource, cached storage.CalendarEvent, scope string) (calendarResponseTarget, error) {
-		target, err := read(ctx, source, cached, scope)
-		target.Event.OrganizerEmail = cached.OrganizerEmail
-		return target, err
+	if _, err := h.db.Write().Exec(`UPDATE calendar_events SET organizer_email = ? WHERE id = 'edit-event'`, organizer); err != nil {
+		t.Fatal(err)
 	}
 	sent := 0
 	send := h.calendarSendResponse
@@ -107,17 +107,40 @@ func TestMCPRespondToEventNamesTheOrganizer(t *testing.T) {
 		return send(ctx, source, event, target, response)
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-	call := func(args map[string]any) (bool, string) {
+	return func(args map[string]any) (bool, string) {
 		_, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", args)
 		return r.IsError, mcpResultText(r)
-	}
+	}, &sent
+}
+
+func TestMCPRespondToEventNamesTheOrganizer(t *testing.T) {
+	call, sent := mcpRespondSession(t, "host@example.com")
 	args := map[string]any{"event_id": "edit-event", "response": "accepted"}
 	mcpRefusedRecipients(t, call, args, "host@example.com")
-	if sent != 0 {
-		t.Fatalf("a refused answer was sent %d times", sent)
+	if *sent != 0 {
+		t.Fatalf("a refused answer was sent %d times", *sent)
 	}
 	args["recipients"] = []string{"Host <HOST@example.com>"}
-	if isErr, text := call(args); isErr || sent != 1 {
+	if isErr, text := call(args); isErr || *sent != 1 {
 		t.Fatalf("answer naming the organizer: %s", text)
+	}
+}
+
+// An answer always goes to the invitation's organizer. When the provider
+// does not say who that is, nobody can name them, and the answer is refused
+// rather than sent to someone the call did not name.
+func TestMCPRespondToEventRefusesAnUnknownOrganizer(t *testing.T) {
+	call, sent := mcpRespondSession(t, "")
+	for _, recipients := range []any{nil, []string{"host@example.com"}} {
+		args := map[string]any{"event_id": "edit-event", "response": "accepted"}
+		if recipients != nil {
+			args["recipients"] = recipients
+		}
+		if isErr, text := call(args); !isErr || !strings.Contains(text, "organizer") {
+			t.Fatalf("recipients %v: %v %s", recipients, isErr, text)
+		}
+	}
+	if *sent != 0 {
+		t.Fatalf("an answer to nobody known was sent %d times", *sent)
 	}
 }

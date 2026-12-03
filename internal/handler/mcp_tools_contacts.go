@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // mcpContactsMost bounds one search_contacts call.
@@ -145,7 +146,13 @@ func mcpApplyContactChanges(form url.Values, in mcpSaveContactIn) {
 
 // mcpContact is one of the user's contacts, outside the Trash.
 func (h *Handler) mcpContact(ctx context.Context, userID, contactID string) (*models.Contact, *models.ContactProfile, error) {
-	contact, profile, err := h.db.GetContactWithProfile(ctx, userID, strings.TrimSpace(contactID))
+	var contact *models.Contact
+	var profile *models.ContactProfile
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		contact, profile, err = db.GetContactWithProfile(ctx, userID, strings.TrimSpace(contactID))
+		return err
+	})
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (contact == nil || contact.IsDeleted)) {
 		return nil, nil, errors.New("no such contact: find its ID with search_contacts")
 	}
@@ -169,7 +176,12 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 				return nil, mcpContactsOut{}, errors.New("say what to look for in query")
 			}
 			h.ensureContactsBackfilled(ctx)
-			contacts, err := h.db.ListContacts(ctx, userID, models.ContactFilters{Query: in.Query}, mcpLimit(in.Limit, 20, mcpContactsMost), 0)
+			var contacts []models.Contact
+			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+				var err error
+				contacts, err = db.ListContacts(ctx, userID, models.ContactFilters{Query: in.Query}, mcpLimit(in.Limit, 20, mcpContactsMost), 0)
+				return err
+			})
 			if err != nil {
 				return nil, mcpContactsOut{}, fmt.Errorf("search contacts: %w", err)
 			}
