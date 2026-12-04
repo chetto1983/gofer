@@ -412,7 +412,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			compose := mcpComposeIn{
 				AccountID: loaded.Account.ID, From: in.From, To: in.To, CC: in.CC,
 				Subject: mcpPrefixedSubject("Fwd:", original.Subject), Attachments: in.Attachments,
-				Body: strings.TrimSpace(in.Body+"\n\n"+mcpForwardHeader(ctx, original)) + "\n\n" + original.TextBody,
+				Body: strings.TrimSpace(in.Body+"\n\n"+mcpForwardHeader(ctx, original)) + "\n\n" + mcpOriginalText(original),
 			}
 			extra := url.Values{}
 			if in.From == "" && loaded.IdentityID != "" {

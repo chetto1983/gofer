@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,43 @@ func TestManagedMCPReplyRefusesABodyItCantRead(t *testing.T) {
 	_, result := mcpCall[mcpSendOut](t, alex, "reply_to_message", map[string]any{"message_id": mailbox.messageIDs[0], "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true})
 	if text := mcpResultText(result); !result.IsError || !strings.Contains(text, "read text body") {
 		t.Fatalf("reply to a message whose body is gone: %v %s", result.IsError, text)
+	}
+}
+
+// A forward carries the message's text, and a reply quotes it, even when the
+// message is so short its text is its whole preview.
+func TestManagedMCPForwardCarriesAShortMessagesText(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Room for Tuesday")
+	const text = "Confirmed for Tuesday 10:00, room B"
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		id, err := strconv.ParseInt(mailbox.messageIDs[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		path, err := f.h.ownedMailbox.blobStore.StoreBodyText(t.Context(), mailbox.accountID, id, []byte(text))
+		if err != nil {
+			return err
+		}
+		return db.UpdateMessageBodyInternal(t.Context(), id, path, "", "", text, 0)
+	})
+	calls := map[string]map[string]any{
+		"forward_message":  {"message_id": mailbox.messageIDs[1], "to": []string{"sam@example.com"}, "body": "FYI"},
+		"reply_to_message": {"message_id": mailbox.messageIDs[1], "recipients": []string{"alex@example.com"}, "body": "Thanks."},
+	}
+	for tool, args := range calls {
+		out, result := mcpCall[mcpSendOut](t, alex, tool, args)
+		if result.IsError || out.SendID == "" {
+			t.Fatalf("%s: %s", tool, mcpResultText(result))
+		}
+		f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+			send, err := db.GetOutgoingSend(t.Context(), out.SendID)
+			if err == nil && !strings.Contains(string(send.MIMEData), text) {
+				t.Errorf("%s went without the message's text:\n%s", tool, send.MIMEData)
+			}
+			return err
+		})
 	}
 }
 
