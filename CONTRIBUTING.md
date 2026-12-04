@@ -118,6 +118,13 @@ Also:
 - **Slow migrations show progress.** If a migration rewrites or recounts a lot of rows, do it in batches and log `N/total` after each one, then a final "done in Xs" line. A big database can take minutes, and the log must show that it's still working.
 - **Upgrades are one-way.** After a schema bump, older Gofer versions refuse the database. Mention the bump in the PR so the release notes can warn about it.
 - If two PRs take the same schema number, the second one is renumbered when it's merged. Expect that and don't take it personally.
+
+### Schema versions in the aura fork
+
+The aura branch adds its own migrations to upstream's chain, and upstream keeps taking numbers. So:
+
+- **The fork's migrations go last.** When an upstream merge brings a schema number the fork already used, upstream keeps it, and the fork's migration moves to the next free number after upstream's last one.
+- **They repair by existence checks.** A database the fork already marked with the old number skipped upstream's migration of that number. The renumbered migration therefore also adds what upstream's would have, where a table, column or index is missing, with the same code, and the per-user storage migration judges those columns by what a database holds, not by its version. The merge of upstream's 151 to 155, which moved shared mailboxes from 151 to 156, is the example.
 - Don't add database writes to every sync or every request unless the feature really needs them.
 - Queries use placeholders (`?`), never string formatting with values in them.
 
