@@ -263,11 +263,18 @@ func (h *Handler) mcpSetSyncInterval(ctx context.Context, userID string, minutes
 	return nil
 }
 
+// mcpManageAnnotations are the hints of the tools that manage Gofer's own
+// folders, tags and settings: none reaches beyond Gofer and its servers.
+func mcpManageAnnotations() (reads, changes, destructive *mcp.ToolAnnotations) {
+	return &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(false)},
+		&mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
+		&mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)}
+}
+
+func mcpChanged(m map[string]any) mcpChangeOut { return mcpChangeOut{Result: m} }
+
 func (h *Handler) addMCPManageTools(server *mcp.Server) {
-	reads := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(false)}
-	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)}
-	destructive := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)}
-	result := func(m map[string]any) mcpChangeOut { return mcpChangeOut{Result: m} }
+	reads, changes, destructive := mcpManageAnnotations()
 
 	// Folders.
 	mcp.AddTool(server, &mcp.Tool{Name: "create_folder", Title: "Make a folder", Annotations: changes,
@@ -281,7 +288,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/folders", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"name": {in.Name}, "parent": {in.ParentFolderID}}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "rename_folder", Title: "Rename a folder", Annotations: changes,
@@ -295,7 +302,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/rename", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"name": {in.Name}}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "move_folder", Title: "Move a folder", Annotations: changes,
@@ -309,7 +316,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/move", PathValues: map[string]string{"id": in.FolderID}, Form: url.Values{"parent": {in.ParentFolderID}}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
@@ -330,7 +337,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				form.Set("permanent", "1")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/delete", PathValues: map[string]string{"id": in.FolderID}, Form: form})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
@@ -350,7 +357,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, errors.New("emptying deletes its mail for good: ask the user, then call again with confirm: true")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/empty", PathValues: map[string]string{"id": in.FolderID}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "mark_folder_read", Title: "Mark a folder read", Annotations: changes,
@@ -367,7 +374,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "set_appearance", Title: "Color and icon", Annotations: changes,
@@ -402,7 +409,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err := resp.Err(); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			return nil, result(map[string]any{"color": in.Color, "icon": in.Icon, "style": in.Style}), nil
+			return nil, mcpChanged(map[string]any{"color": in.Color, "icon": in.Icon, "style": in.Style}), nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "reorder_folders", Title: "Order folders", Annotations: changes,
@@ -416,7 +423,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/folders/order", PathValues: map[string]string{"id": in.AccountID}, Form: url.Values{"folder_id": in.FolderIDs}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "set_folder_roles", Title: "Choose special folders", Annotations: changes,
@@ -440,7 +447,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err := resp.Err(); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			return nil, result(map[string]any{"saved": true}), nil
+			return nil, mcpChanged(map[string]any{"saved": true}), nil
 		})
 
 	// Tags.
@@ -472,7 +479,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/rename", PathValues: map[string]string{"id": in.TagID}, Form: url.Values{"name": {in.Name}}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive,
@@ -486,7 +493,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, errors.New("ask the user, then call again with confirm: true")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/delete", PathValues: map[string]string{"id": in.TagID}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 }
 

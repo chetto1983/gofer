@@ -441,16 +441,20 @@ func TestManagedMCPAccountToolsRefuseAnEmptyAccountID(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
 	calls := map[string]map[string]any{
-		"set_account_services":       {"account_id": "", "mail": false},
-		"update_account":             {"account_id": "", "name": "Someone else"},
-		"set_account_color":          {"account_id": "", "color": "#ef4444"},
-		"set_shared_mailbox_enabled": {"account_id": "", "email": "team@example.com", "enabled": true},
-		"rename_shared_mailbox":      {"account_id": "", "email": "team@example.com", "name": "Team"},
-		"remove_account":             {"account_id": "", "confirm": true},
-		"create_folder":              {"account_id": "", "name": "Receipts"},
-		"reorder_folders":            {"account_id": "", "folder_ids": []string{"1"}},
-		"set_folder_roles":           {"account_id": "", "roles": map[string]string{"archive": "1"}},
-		"set_account_signatures":     {"account_id": ""},
+		"set_account_services":        {"account_id": "", "mail": false},
+		"update_account":              {"account_id": "", "name": "Someone else"},
+		"set_account_color":           {"account_id": "", "color": "#ef4444"},
+		"set_shared_mailbox_enabled":  {"account_id": "", "email": "team@example.com", "enabled": true},
+		"rename_shared_mailbox":       {"account_id": "", "email": "team@example.com", "name": "Team"},
+		"remove_account":              {"account_id": "", "confirm": true},
+		"create_folder":               {"account_id": "", "name": "Receipts"},
+		"reorder_folders":             {"account_id": "", "folder_ids": []string{"1"}},
+		"set_folder_roles":            {"account_id": "", "roles": map[string]string{"archive": "1"}},
+		"set_account_signatures":      {"account_id": ""},
+		"save_identity":               {"account_id": "", "email": "desk@example.org"},
+		"delete_identity":             {"account_id": "", "identity_id": "x"},
+		"set_default_identity":        {"account_id": "", "identity_id": ""},
+		"set_shared_identity_enabled": {"account_id": "", "identity_id": "x", "enabled": false},
 	}
 	check := func(when string) {
 		t.Helper()

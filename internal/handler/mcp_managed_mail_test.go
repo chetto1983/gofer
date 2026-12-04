@@ -446,7 +446,10 @@ func TestManagedMCPSaveDraftRefusesADraftQueuedWhileSaving(t *testing.T) {
 }
 
 // save_draft and a send of the same draft made at once: whichever comes
-// first, the send goes to whom it was made for.
+// first, the send goes to whom it was made for. This is a smoke test for
+// -race: its window is small, so it passes without the check in the save's
+// transaction too. TestManagedMCPSaveDraftRefusesADraftQueuedWhileSaving
+// and its personal twin force the order and are the proof.
 func TestManagedMCPSaveDraftRacesAQueuedSend(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)

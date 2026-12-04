@@ -112,13 +112,23 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 }
 
 // mcpSeededOverrides are the seeded arguments that differ by tool: a
-// shared mailbox's tools take its address, and its From address.
+// shared mailbox's tools take its address, and its From address; the send
+// tools take recipients (a reply, the ones it answers); mark_messages takes
+// a change; add_account takes a login it does not test.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
 	case "set_shared_mailbox_enabled", "rename_shared_mailbox":
 		return map[string]any{"email": "support@example.com"}
 	case "set_shared_identity_enabled":
 		return map[string]any{"identity_id": settings["shared_identity_id"]}
+	case "send_message", "forward_message":
+		return map[string]any{"to": []string{"sam@example.com"}}
+	case "reply_to_message":
+		return map[string]any{"recipients": []string{"alex@example.com"}}
+	case "mark_messages":
+		return map[string]any{"read": true}
+	case "add_account":
+		return map[string]any{"email": "new@example.org", "password": "synthetic", "imap_host": "imap.example.invalid", "smtp_host": "smtp.example.invalid", "skip_test": true}
 	}
 	return nil
 }
@@ -128,15 +138,28 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 // account, and these tools rename and delete Gmail's labels.
 var mcpSeededNotFound = map[string]bool{"rename_tag": true, "delete_tag": true}
 
+// mcpSeededReachesRoute are the tools whose seeded call must reach a route:
+// the ones that refuse placeholder arguments before they dispatch. Many
+// others read the user's store without a route. test_account_connection
+// never reaches one: it signs in to the servers it is given itself.
+var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_message": true, "forward_message": true,
+	"save_draft": true, "mark_messages": true, "add_account": true}
+
 // mcpSeededArgs puts the IDs of what seedMailbox and seedSettings made in
 // the arguments a tool takes by these names, and confirms what asks for it,
 // so the call reaches the route behind the tool.
-func mcpSeededArgs(args map[string]any, tool *mcp.Tool, m managedMCPMailbox, calendarID string, settings map[string]any) {
+func mcpSeededArgs(t *testing.T, args map[string]any, tool *mcp.Tool, m managedMCPMailbox, calendarID string, settings map[string]any) {
+	t.Helper()
 	var schema struct {
 		Properties map[string]any `json:"properties"`
 	}
-	raw, _ := json.Marshal(tool.InputSchema)
-	_ = json.Unmarshal(raw, &schema)
+	raw, err := json.Marshal(tool.InputSchema)
+	if err == nil {
+		err = json.Unmarshal(raw, &schema)
+	}
+	if err != nil {
+		t.Fatalf("%s input schema: %v", tool.Name, err)
+	}
 	seeded := map[string]any{"account_id": m.accountID, "folder_id": m.inboxID, "message_id": m.messageIDs[0], "message_ids": []string{m.messageIDs[0]},
 		"event_id": m.eventID, "contact_id": m.contactID, "draft_id": m.draftID, "calendar_id": calendarID, "confirm": true,
 		"time_zone": "Europe/Rome", "start": "2026-12-10T10:00", "end": "2026-12-10T11:00", "response": "accepted"}
@@ -181,7 +204,7 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 			for _, pass := range []string{"placeholders", "seeded"} {
 				args := mcpPlaceholderArgs(t, tool)
 				if pass == "seeded" {
-					mcpSeededArgs(args, tool, mailbox, prefix+"-calendar", settings)
+					mcpSeededArgs(t, args, tool, mailbox, prefix+"-calendar", settings)
 				}
 				result, err := alex.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
 				if err != nil {
@@ -197,6 +220,9 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 				}
 				if len(missing) > 0 {
 					t.Errorf("%s: no managed route for %v", pass, missing)
+				}
+				if pass == "seeded" && len(requests) == 0 && mcpSeededReachesRoute[tool.Name] {
+					t.Errorf("seeded: reached no route: %s", text)
 				}
 				if pass == "seeded" && !mcpSeededNotFound[tool.Name] {
 					for _, notFound := range mcpNotFound {

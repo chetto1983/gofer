@@ -15,10 +15,7 @@ import (
 )
 
 func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
-	reads := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(false)}
-	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)}
-	destructive := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)}
-	result := func(m map[string]any) mcpChangeOut { return mcpChangeOut{Result: m} }
+	reads, changes, destructive := mcpManageAnnotations()
 
 	// Identities.
 	listIdentities := func(ctx context.Context, userID, accountID string) (mcpIdentitiesOut, error) {
@@ -50,6 +47,9 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 		})
 
 	identityPanel := func(ctx context.Context, userID, accountID string, in mcpRequest) (mcpIdentitiesOut, error) {
+		if _, err := h.mcpAccountByID(ctx, userID, accountID); err != nil {
+			return mcpIdentitiesOut{}, err
+		}
 		resp, err := h.mcpInvoke(ctx, in)
 		if err != nil {
 			return mcpIdentitiesOut{}, err
@@ -136,7 +136,7 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/signatures", Form: url.Values{"id": {in.SignatureID}, "name": {in.Name}, "text_body": {in.TextBody}, "html_body": {in.HTMLBody}}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_signature", Title: "Delete a signature", Annotations: destructive,
@@ -147,7 +147,7 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Method: http.MethodDelete, Path: "/api/signatures/{id}", PathValues: map[string]string{"id": in.SignatureID}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "set_account_signatures", Title: "Choose an account's signatures", Annotations: changes,
@@ -163,7 +163,7 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 			form := url.Values{"new_signature_id": {in.NewSignatureID}, "reply_signature_id": {in.ReplySignatureID}, "forward_signature_id": {in.ForwardSignatureID},
 				"reply_placement": {firstNonEmptyString(in.ReplyPlacement, "above")}, "forward_placement": {firstNonEmptyString(in.ForwardPlacement, "above")}}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/accounts/{id}/signature-settings", PathValues: map[string]string{"id": in.AccountID}, Form: form})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	// Settings.
@@ -242,7 +242,7 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 				refresh = 60
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/calendar/subscriptions", JSON: calendarSubscriptionRequest{URL: in.URL, Name: in.Name, Color: in.Color, RefreshMinutes: refresh}})
-			return nil, result(out), err
+			return nil, mcpChanged(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "sync_contacts_and_calendars", Title: "Sync contacts and calendars now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), IdempotentHint: true, DestructiveHint: boolPtr(false)},
@@ -279,6 +279,6 @@ func (h *Handler) addMCPManageSettingsTools(server *mcp.Server) {
 			} else {
 				out["calendars"] = "syncing"
 			}
-			return nil, result(out), nil
+			return nil, mcpChanged(out), nil
 		})
 }
