@@ -45,6 +45,8 @@ type managedMCPFixture struct {
 	accounts *config.UserAccountStore
 	server   *httptest.Server
 	issuer   *mcptest.Issuer
+	// mux holds the routes, without the middleware the server wraps them in.
+	mux *http.ServeMux
 }
 
 // newManagedMCPFixture serves a managed Gofer's routes, MCP included, for a
@@ -118,6 +120,7 @@ func newManagedMCPServer(t *testing.T, issuer *MCPExternalIssuer) *managedMCPFix
 		t.Fatal(err)
 	}
 	f.h.SetMCPDispatch(mux)
+	f.mux = mux
 	f.server = httptest.NewServer(manager.Middleware(mux))
 	t.Cleanup(f.server.Close)
 	return f

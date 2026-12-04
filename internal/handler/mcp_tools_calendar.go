@@ -314,6 +314,27 @@ func mcpEventForm(in mcpCreateEventIn, defaultZone *time.Location) (url.Values, 
 	return form, nil
 }
 
+// mcpSeriesResponseVersion is the version a series is answered at: the one
+// its provider holds now. In managed mode the calendar is the user's own, so
+// the managed invitation form's read runs.
+func (h *Handler) mcpSeriesResponseVersion(ctx context.Context, userID string, event storage.CalendarEvent) (string, error) {
+	var target calendarResponseTarget
+	var err error
+	if h.userStorage != nil {
+		target, err = h.userSeriesResponse(ctx, userID, event.ID)
+	} else {
+		source, accessErr := h.calendarResponseAccess(ctx, event)
+		if accessErr != nil {
+			return "", errors.New("this calendar can't answer invitations: check the account's calendar access")
+		}
+		target, err = h.readCalendarResponse(ctx, source, event, "series")
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the series: %w", err)
+	}
+	return target.Event.ETag, nil
+}
+
 // mcpEventScope is how the web app names the dates a change of event reaches:
 // none for a single event, occurrence for one date of a series, series for
 // all of it. A series' own record has no single date to pick.
@@ -472,16 +493,9 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			case "":
 				scope = "event"
 			case "series":
-				// A series is answered at the version its provider holds now.
-				source, err := h.calendarResponseAccess(ctx, event)
-				if err != nil {
-					return nil, mcpChangeOut{}, errors.New("this calendar can't answer invitations: check the account's calendar access")
+				if version, err = h.mcpSeriesResponseVersion(ctx, userID, event); err != nil {
+					return nil, mcpChangeOut{}, err
 				}
-				target, err := h.readCalendarResponse(ctx, source, event, scope)
-				if err != nil {
-					return nil, mcpChangeOut{}, fmt.Errorf("read the series: %w", err)
-				}
-				version = target.Event.ETag
 			}
 			form := url.Values{"scope": {scope}, "response": {in.Response}, "version": {version}}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/calendar/events/{id}/response", PathValues: map[string]string{"id": event.ID}, Form: form})

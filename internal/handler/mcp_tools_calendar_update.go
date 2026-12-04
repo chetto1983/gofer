@@ -157,8 +157,17 @@ func mcpApplyEventChanges(form url.Values, in mcpUpdateEventIn) error {
 }
 
 // mcpEditData loads what the event editor shows for event at scope, reading
-// a series from its provider as the editor does.
+// a series from its provider as the editor does. In managed mode the
+// editor's calendar is the user's own, so the managed editor's read runs.
 func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.CalendarEvent, series bool) (views.CalendarCreateData, error) {
+	scope := mcpEventScope(event, series)
+	if h.userStorage != nil {
+		var scopes []string
+		if scope != "" {
+			scopes = []string{scope}
+		}
+		return h.userEventEditData(ctx, userID, event.ID, scopes)
+	}
 	location, err := h.mcpUserLocation(ctx, userID)
 	if err != nil {
 		return views.CalendarCreateData{}, err
@@ -170,7 +179,6 @@ func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.
 	if reason != "" {
 		return views.CalendarCreateData{}, errors.New(reason)
 	}
-	scope := mcpEventScope(event, series)
 	var repeat *calendar.RecurrenceDraft
 	switch scope {
 	case "occurrence":
