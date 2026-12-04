@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -208,12 +209,12 @@ func TestMCPSendToolsDeclareRecipientFields(t *testing.T) {
 		"forward_message":  {"to", "cc"},
 		"reply_to_message": {"recipients", "cc"},
 		"create_event":     {"guests"},
-		"update_event":     {"recipients"},
+		"update_event":     {"recipients", "guests"},
 		"delete_event":     {"recipients"},
 		"respond_to_event": {"recipients"},
 	}
 	declared := 0
-	for _, tool := range mcpListTools(t, MCPScopeMailSend, MCPScopeCalendarManage) {
+	for _, tool := range mcpListTools(t, MCPScopes...) {
 		fields, ok := tool.Meta[mcpRecipientFieldsKey]
 		if !ok {
 			if want[tool.Name] != nil {
@@ -221,8 +222,23 @@ func TestMCPSendToolsDeclareRecipientFields(t *testing.T) {
 			}
 			continue
 		}
-		if list, _ := fields.([]any); !slices.Equal(list, want[tool.Name]) {
+		list, _ := fields.([]any)
+		if !slices.Equal(list, want[tool.Name]) {
 			t.Errorf("%s recipient_fields = %v, want %v", tool.Name, fields, want[tool.Name])
+		}
+		// A client reads each declared field from the call's arguments, so
+		// each must be one the tool takes.
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range list {
+			if name, _ := field.(string); schema.Properties[name] == nil {
+				t.Errorf("%s declares recipient field %v, which is not in its input schema", tool.Name, field)
+			}
 		}
 		declared++
 	}
@@ -374,6 +390,39 @@ func TestMCPSaveDraftRefusesAQueuedDraft(t *testing.T) {
 	}
 	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
 		t.Fatalf("the cancelled send now goes to %v", got)
+	}
+}
+
+// A send queued after save_draft looked, but before it saved, still stops
+// the save: the check is made where the save is.
+func TestMCPSaveDraftRefusesADraftQueuedWhileSaving(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	saved, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?"})
+	draftID, _ := saved["draft_id"].(string)
+	if isErr || draftID == "" {
+		t.Fatalf("save_draft: %+v %s", saved, text)
+	}
+	out := map[string]any{}
+	mcpQueueBeforeDraftSave(h, func() {
+		localID, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", draftID)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		send, err := db.QueueOutgoingSend(t.Context(), storage.QueueOutgoingSendInput{AccountID: "victim-account", MessageID: localID, DraftID: draftID,
+			Transport: storage.OutgoingTransportSMTP, EnvelopeFrom: "owner@example.com", EnvelopeRecipients: []string{"alex@example.net"},
+			MIMEData: []byte("Subject: Lunch on Friday?\r\n\r\nShall we?"), MessageJSON: []byte("{}"), SendAfter: time.Now().Add(2 * time.Hour), IsScheduled: true})
+		if err != nil {
+			t.Error(err)
+		}
+		out["send_id"] = send.ID
+	})
+	_, isErr, text = call("save_draft", map[string]any{"draft_id": draftID, "to": []string{"eve@example.org"}, "subject": "Lunch on Friday?", "body": "Shall we?"})
+	if sendID, _ := out["send_id"].(string); sendID == "" || !isErr || !strings.Contains(text, "waiting to be sent") || !strings.Contains(text, sendID) {
+		t.Fatalf("save over a draft queued while saving: %v %s", isErr, text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("the waiting send now goes to %v", got)
 	}
 }
 

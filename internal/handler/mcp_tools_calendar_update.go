@@ -204,7 +204,7 @@ func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.
 }
 
 func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
-	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpRecipientFields("recipients"),
+	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpRecipientFields("recipients", "guests"),
 		Description: "Change an event the user organizes: only the fields given change. Guests are told of the change. A changed series is read again from its calendar, so list_events gives its dates' new IDs."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)

@@ -319,16 +319,21 @@ func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 			t.Fatalf("%v wrote %v", refusal.args, puts)
 		}
 	}
-	failed, text := managedCalendarCall(t, c.alex, "update_event", map[string]any{"event_id": "alex-meeting", "summary": "Planning moved",
-		"guests": []string{"blake@example.com"}, "recipients": []string{"blake@example.com"}})
-	if failed {
-		t.Fatalf("Alex's update_event: %s", text)
-	}
-	if puts := c.dav.written(); len(puts) != 1 || puts[0] != "/cal/meeting.ics" || !strings.Contains(c.dav.body("/cal/meeting.ics"), "SUMMARY:Planning moved") {
-		t.Fatalf("written %v: %s", puts, c.dav.body("/cal/meeting.ics"))
-	}
-	if summary := c.storedSummary(t, "alex-meeting"); summary != "Planning moved" {
-		t.Fatalf("Alex's store holds %q", summary)
+	// guests left out keeps the guests; given as a list, it sets them.
+	for _, args := range []map[string]any{
+		{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}},
+		{"event_id": "alex-meeting", "summary": "Planning again", "guests": []string{"blake@example.com"}, "recipients": []string{"blake@example.com"}},
+	} {
+		if failed, text := managedCalendarCall(t, c.alex, "update_event", args); failed {
+			t.Fatalf("Alex's update_event %v: %s", args, text)
+		}
+		body := c.dav.body("/cal/meeting.ics")
+		if puts := c.dav.written(); len(puts) != 1 || puts[0] != "/cal/meeting.ics" || !strings.Contains(body, "SUMMARY:"+args["summary"].(string)) || !strings.Contains(body, "mailto:blake@example.com") {
+			t.Fatalf("written %v: %s", puts, body)
+		}
+		if summary := c.storedSummary(t, "alex-meeting"); summary != args["summary"] {
+			t.Fatalf("Alex's store holds %q", summary)
+		}
 	}
 	c.checkDecoy(t)
 }

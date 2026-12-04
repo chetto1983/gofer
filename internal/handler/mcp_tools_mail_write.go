@@ -684,9 +684,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		form.Set("draft_id", in.DraftID)
 	}
 	if draft {
-		if err := h.mcpCheckDraftNotQueued(ctx, account.ID, in.DraftID); err != nil {
-			return mcpSendOut{}, err
-		}
+		ctx = withMCPDraftSave(ctx)
 	}
 	for _, a := range in.Attachments {
 		id, err := h.mcpUploadAttachment(ctx, a)
