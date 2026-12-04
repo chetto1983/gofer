@@ -186,6 +186,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
+	h.addMCPManageSettingsTools(server)
 	return server
 }
 
