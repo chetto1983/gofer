@@ -373,16 +373,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			original, account, identityID, err := h.mcpOriginal(ctx, userID, in.MessageID)
+			loaded, err := h.mcpOriginal(ctx, userID, in.MessageID)
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			identities, err := h.mcpAccountIdentities(ctx, userID, account.ID)
-			if err != nil {
-				return nil, mcpSendOut{}, err
-			}
+			original, account := loaded.Email, loaded.Account
 			own := map[string]bool{}
-			for _, address := range ownAddresses(account, identities) {
+			for _, address := range ownAddresses(account, loaded.Identities) {
 				own[address] = true
 			}
 			to, cc := mcpReplyRecipients(original, own, in.ReplyAll)
@@ -399,8 +396,8 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				compose.Body = in.Body + "\n\n" + mcpQuote(ctx, original)
 			}
 			thread := url.Values{"in_reply_to": {original.InternetMessageID}, "references": {strings.TrimSpace(original.References + " " + original.InternetMessageID)}}
-			if in.From == "" && identityID != "" {
-				thread.Set("identity_id", identityID)
+			if in.From == "" && loaded.IdentityID != "" {
+				thread.Set("identity_id", loaded.IdentityID)
 			}
 			out, err := h.mcpCompose(ctx, userID, compose, thread, "", in.DraftOnly)
 			return nil, out, err
@@ -413,18 +410,19 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			original, account, identityID, err := h.mcpOriginal(ctx, userID, in.MessageID)
+			loaded, err := h.mcpOriginal(ctx, userID, in.MessageID)
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			original := loaded.Email
 			compose := mcpComposeIn{
-				AccountID: account.ID, From: in.From, To: in.To, CC: in.CC,
+				AccountID: loaded.Account.ID, From: in.From, To: in.To, CC: in.CC,
 				Subject: mcpPrefixedSubject("Fwd:", original.Subject), Attachments: in.Attachments,
 				Body: strings.TrimSpace(in.Body+"\n\n"+mcpForwardHeader(ctx, original)) + "\n\n" + original.TextBody,
 			}
 			extra := url.Values{}
-			if in.From == "" && identityID != "" {
-				extra.Set("identity_id", identityID)
+			if in.From == "" && loaded.IdentityID != "" {
+				extra.Set("identity_id", loaded.IdentityID)
 			}
 			if !in.WithoutAttachments {
 				for _, a := range original.Attachments {
@@ -458,11 +456,11 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if err != nil {
 					return nil, mcpChangeOut{}, err
 				}
-				accounts, err := h.mcpAccounts(ctx, userID, send.AccountID)
+				account, err := h.mcpAccountByID(ctx, userID, send.AccountID)
 				if err != nil {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
-				if err := mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom); err != nil {
+				if err := mcpCheckSender(ctx, account, send.EnvelopeFrom); err != nil {
 					return nil, mcpChangeOut{}, err
 				}
 			}
@@ -527,55 +525,67 @@ func mcpForwardHeader(ctx context.Context, e *models.Email) string {
 	return fmt.Sprintf("---------- Forwarded message ----------\nFrom: %s\nDate: %s\nSubject: %s\nTo: %s", mcpFormatAddress(e.From), e.DateFull, e.Subject, strings.Join(to, ", "))
 }
 
-// mcpOriginal loads a message being answered or passed on, its account, and
-// the identity a reply goes out as by default (replyIdentity).
-func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*models.Email, *models.Account, string, error) {
+// mcpOriginalMessage is a message being answered or passed on, with its
+// account, that account's From addresses, and the identity a reply goes
+// out as by default (replyIdentity).
+type mcpOriginalMessage struct {
+	Email      *models.Email
+	Account    *models.Account
+	Identities []models.Identity
+	IdentityID string
+}
+
+// mcpOriginal loads a message being answered or passed on. A body Gofer
+// holds but can't read is an error: the answer would quote the preview as
+// if it were the message.
+func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (mcpOriginalMessage, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
 	if err != nil || id <= 0 {
-		return nil, nil, "", errors.New("message_id is a message ID from list_messages or search_messages")
+		return mcpOriginalMessage{}, errors.New("message_id is a message ID from list_messages or search_messages")
 	}
 	if err := h.mcpEnsureBody(ctx, userID, id); err != nil {
-		return nil, nil, "", err
+		return mcpOriginalMessage{}, err
 	}
-	var email *models.Email
-	var identities []models.Identity
+	var original mcpOriginalMessage
 	folderMailbox := ""
-	err = h.withMCPStore(ctx, func(db *storage.DB) error {
-		var err error
-		if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(id, 10), userID); err != nil || email == nil {
+	err = h.withMCPFiles(ctx, func(db *storage.DB) error {
+		email, err := db.GetEmailByIDForUser(ctx, strconv.FormatInt(id, 10), userID)
+		if err != nil || email == nil {
 			return err
 		}
+		original.Email = email
 		if strings.TrimSpace(email.TextBody) == "" || email.TextBody == email.Preview {
-			if raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil && len(raw) > 0 {
+			raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID)
+			if err != nil {
+				return err
+			}
+			if len(raw) > 0 {
 				email.HTMLBody = string(raw)
 				email.TextBody = ""
 			}
 		}
-		if identities, err = db.ListAccountIdentities(ctx, userID, email.AccountID); err != nil {
+		if original.Identities, err = db.ListAccountIdentities(ctx, userID, email.AccountID); err != nil {
 			return err
 		}
 		folderMailbox, err = db.FolderSharedMailbox(ctx, email.FolderID)
 		return err
 	})
 	if err != nil {
-		return nil, nil, "", err
+		return mcpOriginalMessage{}, err
 	}
-	if email == nil {
-		return nil, nil, "", errors.New("no message with that ID")
+	if original.Email == nil {
+		return mcpOriginalMessage{}, errors.New("no message with that ID")
 	}
 	if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
-		return nil, nil, "", err
+		return mcpOriginalMessage{}, err
 	}
-	accounts, err := h.mcpAccounts(ctx, userID, email.AccountID)
-	if err != nil {
-		return nil, nil, "", errors.New("the message's account is not available")
+	if original.Account, err = h.mcpAccountByID(ctx, userID, original.Email.AccountID); err != nil {
+		return mcpOriginalMessage{}, errors.New("the message's account is not available")
 	}
-	account := &accounts[0]
-	identityID := ""
-	if identity, ok := replyIdentity(account, identities, email, folderMailbox); ok {
-		identityID = identity.ID
+	if identity, ok := replyIdentity(original.Account, original.Identities, original.Email, folderMailbox); ok {
+		original.IdentityID = identity.ID
 	}
-	return email, account, identityID, nil
+	return original, nil
 }
 
 // mcpCompose sends, schedules or saves a message as the web app's compose

@@ -168,6 +168,19 @@ func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]
 	return nil, errors.New("no account with that ID (see list_accounts)")
 }
 
+// mcpAccountByID is the caller's account a tool acts on. An empty ID is
+// refused: given to mcpAccounts, it would mean every account.
+func (h *Handler) mcpAccountByID(ctx context.Context, userID, accountID string) (*models.Account, error) {
+	if strings.TrimSpace(accountID) == "" {
+		return nil, errors.New("account_id is required: find it with list_accounts")
+	}
+	accounts, err := h.mcpAccounts(ctx, userID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return &accounts[0], nil
+}
+
 type mcpListAccountsIn struct{}
 
 type mcpListAccountsOut struct {
@@ -459,7 +472,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			var email *models.Email
 			html := ""
-			err = h.withMCPStore(ctx, func(db *storage.DB) error {
+			err = h.withMCPFiles(ctx, func(db *storage.DB) error {
 				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
 				var err error
 				if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID); err != nil || email == nil {

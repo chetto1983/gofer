@@ -7718,7 +7718,10 @@ func (h *Handler) handleRefetchBody(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handlePrefetchBody(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
-	ctx := providerquota.Background(r.Context())
+	ctx := r.Context()
+	if prefetchInBackground(ctx) {
+		ctx = providerquota.Background(ctx)
+	}
 
 	msgID, info, err := h.getMessageInfo(ctx, idStr)
 	if err != nil {

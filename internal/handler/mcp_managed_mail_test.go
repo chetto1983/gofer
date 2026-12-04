@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -155,16 +156,88 @@ func managedMCPPageHas(page mcpMessagePage, id, subject string) bool {
 	return false
 }
 
+// centralDecoy puts in the central database, owned by Sam, a CENTRAL-DECOY
+// under each of m's IDs: its account, folders, five messages (so its message
+// IDs run as m's do), draft, event and contact. A tool that read the central
+// database would find them for Sam. It returns a dump of the central rows.
+func (f *managedMCPFixture) centralDecoy(t *testing.T, m managedMCPMailbox) string {
+	t.Helper()
+	ctx, db := t.Context(), f.system
+	if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, email_address, display_name) VALUES (?, ?, 'decoy@example.org', 'CENTRAL-DECOY')`, m.accountID, managedMCPSam); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: m.inboxID, AccountID: m.accountID, RemoteID: "INBOX", Name: "CENTRAL-DECOY", Role: "inbox", Selectable: true},
+		{ID: "alex-drafts", AccountID: m.accountID, RemoteID: "Drafts", Name: "CENTRAL-DECOY", Role: "drafts", Selectable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: m.accountID, FolderID: m.inboxID, RemoteUID: uint32(i + 1), MessageID: "<decoy-" + strconv.Itoa(i) + "@example.org>",
+			Subject: "CENTRAL-DECOY", FromEmail: "alex@example.com", DateSent: time.Now(), ToRecipients: []storage.Recipient{{Email: "decoy@example.org"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: m.accountID, FolderID: "alex-drafts", InternetMessageID: m.draftID, Subject: "CENTRAL-DECOY"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceCalendarSources(ctx, managedMCPSam, m.accountID, "caldav", []storage.CalendarSource{{ID: "alex-calendar", RemoteID: "personal", Name: "CENTRAL-DECOY", IsSelected: true}}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 29, 9, 30, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	if err := db.ReplaceCalendarEvents(ctx, managedMCPSam, "alex-calendar", []storage.CalendarEvent{{ID: m.eventID, RemoteID: m.eventID, Summary: "CENTRAL-DECOY", StartAt: &start, EndAt: &end}}, start.Add(-time.Hour), end.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveContact(ctx, managedMCPSam, models.Contact{ID: m.contactID, Name: "CENTRAL-DECOY", Email: "decoy@example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	return f.centralDump(t)
+}
+
+// centralDump is every row the central database holds of mail, calendars
+// and contacts.
+func (f *managedMCPFixture) centralDump(t *testing.T) string {
+	t.Helper()
+	var dump strings.Builder
+	for _, table := range []string{"accounts", "folders", "messages", "message_folder_state", "calendar_sources", "calendar_events", "contact_profiles", "outgoing_sends"} {
+		rows, err := f.system.Read().Query(`SELECT * FROM ` + table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, _ := rows.Columns()
+		for rows.Next() {
+			values := make([]any, len(columns))
+			pointers := make([]any, len(columns))
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			if err := rows.Scan(pointers...); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&dump, "%s %q\n", table, values)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dump.String()
+}
+
 // Sam, given Alex's IDs, gets the answer an ID that exists nowhere gets, and
-// Alex's mail, draft, event and contact stay as they were. Sam has a mailbox
-// of his own, so his store is open and numbers its messages from 1 too: his
-// message and draft are 1 and 2, and Alex's third message, 3, is not in it.
+// Alex's mail, draft, event and contact stay as they were; Alex, with the
+// same calls, reaches them. Each store numbers its messages from 1: Sam's
+// message 3 is his own, and Alex's fifth message, 5, is not in Sam's store.
+// The central database holds Sam's CENTRAL-DECOY under each of Alex's IDs,
+// which a tool reading it would find, and it stays as it was.
 func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex, sam := f.session(t, managedMCPAlex), f.session(t, managedMCPSam)
-	theirs := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report", "Tickets")
-	f.seedMailbox(t, sam, managedMCPSam, "sam", "sam@example.org", "Quarterly numbers")
-	message := theirs.messageIDs[2]
+	theirs := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report", "Tickets", "Invoice", "Holiday")
+	mine := f.seedMailbox(t, sam, managedMCPSam, "sam", "sam@example.org", "Quarterly numbers", "Q2", "Q3")
+	decoy := f.centralDecoy(t, theirs)
+	message, shared := theirs.messageIDs[4], theirs.messageIDs[2]
+	if shared != mine.messageIDs[2] {
+		t.Fatalf("Alex's messages %v, Sam's %v", theirs.messageIDs, mine.messageIDs)
+	}
 
 	answer := func(tool string, args map[string]any, ids ...string) string {
 		t.Helper()
@@ -197,12 +270,21 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 			}
 		})
 	}
+	// Message 3 is in both stores: Sam reads and tags his own.
+	if got, result := mcpCall[mcpMessage](t, sam, "read_message", map[string]any{"message_id": shared}); result.IsError || got.Subject != "Q3" {
+		t.Errorf("Sam's message %s = %+v (%s)", shared, got, mcpResultText(result))
+	}
+	if _, result := mcpCall[mcpChangeOut](t, sam, "tag_messages", map[string]any{"message_ids": []string{shared}, "tag": "Travel"}); result.IsError {
+		t.Errorf("Sam tags his message %s: %s", shared, mcpResultText(result))
+	}
 
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
 		ctx := t.Context()
-		email, err := db.GetEmailByIDForUser(ctx, message, managedMCPAlex)
-		if err != nil || email == nil || email.IsRead || email.IsStarred || len(email.Labels) != 0 {
-			t.Errorf("Alex's message is now %+v, %v", email, err)
+		for _, id := range []string{message, shared} {
+			email, err := db.GetEmailByIDForUser(ctx, id, managedMCPAlex)
+			if err != nil || email == nil || email.IsRead || email.IsStarred || len(email.Labels) != 0 {
+				t.Errorf("Alex's message %s is now %+v, %v", id, email, err)
+			}
 		}
 		if id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, theirs.accountID, theirs.draftID); err != nil || id == 0 {
 			t.Errorf("Alex's draft is gone: %d, %v", id, err)
@@ -219,6 +301,53 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		}
 		return nil
 	})
+
+	// Alex, with the same calls, reaches his own: none of them answers with
+	// the central decoy.
+	owner := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		out, result := mcpCall[map[string]any](t, alex, tool, args)
+		if text := mcpResultText(result); result.IsError || strings.Contains(text, "CENTRAL-DECOY") {
+			t.Errorf("Alex's %s: %v %s", tool, result.IsError, text)
+		}
+		return out
+	}
+	owner("read_message", map[string]any{"message_id": message})
+	owner("list_messages", map[string]any{"folder_id": theirs.inboxID})
+	owner("list_folders", map[string]any{"account_id": theirs.accountID})
+	owner("tag_messages", map[string]any{"message_ids": []string{message}, "tag": "Travel"})
+	owner("mark_messages", map[string]any{"message_ids": []string{message}, "read": true, "starred": true})
+	owner("reply_to_message", map[string]any{"message_id": message, "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true})
+	owner("read_event", map[string]any{"event_id": theirs.eventID})
+	owner("read_contact", map[string]any{"contact_id": theirs.contactID})
+	owner("discard_draft", map[string]any{"account_id": theirs.accountID, "draft_id": theirs.draftID})
+	saved := owner("save_contact", map[string]any{"name": "Blake", "emails": []map[string]any{{"value": "blake@example.com"}}})
+	result, _ := saved["result"].(map[string]any)
+	contactID, _ := result["contact_id"].(string)
+	owner("delete_contact", map[string]any{"contact_id": contactID, "confirm": true})
+	owner("send_message", map[string]any{"account_id": theirs.accountID, "to": []string{"me@example.org"}, "subject": "Lunch on Friday?", "body": "Noon."})
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		ctx := t.Context()
+		email, err := db.GetEmailByIDForUser(ctx, message, managedMCPAlex)
+		if err != nil || email == nil || !email.IsRead || !email.IsStarred || len(email.Labels) != 1 {
+			t.Errorf("Alex's message is now %+v, %v", email, err)
+		}
+		if id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, theirs.accountID, theirs.draftID); err != nil || id != 0 {
+			t.Errorf("Alex's draft is still there: %d, %v", id, err)
+		}
+		// A deleted contact goes to the contacts' Trash, where it reads as none.
+		if contact, _, err := db.GetContactWithProfile(ctx, managedMCPAlex, contactID); contactID == "" || err != nil || (contact != nil && !contact.IsDeleted) {
+			t.Errorf("Alex's new contact %q is now %+v, %v", contactID, contact, err)
+		}
+		var sends int
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM outgoing_sends WHERE envelope_recipients LIKE '%me@example.org%'`).Scan(&sends); err != nil || sends != 1 {
+			t.Errorf("%d sends to me@example.org queued in Alex's store, %v", sends, err)
+		}
+		return nil
+	})
+	if now := f.centralDump(t); now != decoy {
+		t.Fatalf("the central database changed:\nbefore %s\nafter %s", decoy, now)
+	}
 }
 
 // A draft of Alex's waiting to be sent is not saved over through MCP: the
@@ -345,14 +474,23 @@ func TestManagedMCPSaveDraftRacesAQueuedSend(t *testing.T) {
 	}
 }
 
-// The first calls of a new user, made at once, open the user's store once
-// and both answer.
+// The first connections and calls of a new user, made at once, make the
+// user and open the user's store once, and both answer.
 func TestManagedMCPFirstCallsOfANewUserRace(t *testing.T) {
 	f := newManagedMCPFixture(t)
-	sessions := []*mcp.ClientSession{f.session(t, managedMCPAlex), f.session(t, managedMCPAlex)}
+	tokens := []string{f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp"), f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")}
 	var wg sync.WaitGroup
-	for _, session := range sessions {
+	for _, token := range tokens {
 		wg.Go(func() {
+			// Connected here, not before: connecting makes the user.
+			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+			session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.server.URL + "/mcp",
+				HTTPClient: &http.Client{Transport: bearerTransport{token}, Timeout: 10 * time.Second}, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+			if err != nil {
+				t.Errorf("connect: %v", err)
+				return
+			}
+			defer session.Close()
 			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_folders"})
 			if err != nil {
 				t.Errorf("list_folders: %v", err)

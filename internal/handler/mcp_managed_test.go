@@ -434,6 +434,41 @@ func TestManagedMCPUpdateAccountReadsTheUsersStore(t *testing.T) {
 	}
 }
 
+// A tool that changes one account refuses an empty account_id, which would
+// otherwise read as every account: with none it would fail, and with one it
+// would change that one unasked.
+func TestManagedMCPAccountToolsRefuseAnEmptyAccountID(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	calls := map[string]map[string]any{
+		"set_account_services":       {"account_id": "", "mail": false},
+		"update_account":             {"account_id": "", "name": "Someone else"},
+		"set_account_color":          {"account_id": "", "color": "#ef4444"},
+		"set_shared_mailbox_enabled": {"account_id": "", "email": "team@example.com", "enabled": true},
+		"rename_shared_mailbox":      {"account_id": "", "email": "team@example.com", "name": "Team"},
+		"remove_account":             {"account_id": "", "confirm": true},
+		"create_folder":              {"account_id": "", "name": "Receipts"},
+		"reorder_folders":            {"account_id": "", "folder_ids": []string{"1"}},
+		"set_folder_roles":           {"account_id": "", "roles": map[string]string{"archive": "1"}},
+		"set_account_signatures":     {"account_id": ""},
+	}
+	check := func(when string) {
+		t.Helper()
+		for tool, args := range calls {
+			if _, result := mcpCall[map[string]any](t, alex, tool, args); !result.IsError || !strings.Contains(mcpResultText(result), "account_id is required") {
+				t.Errorf("%s %s: %v %s", tool, when, result.IsError, mcpResultText(result))
+			}
+		}
+	}
+	check("with no account")
+	added := managedMCPAddAccount(t, alex, nil)
+	check("with one account")
+	out, result := mcpCall[mcpAccount](t, alex, "update_account", map[string]any{"account_id": added.Account.ID})
+	if result.IsError || out.Name != "Alex" || out.Color != added.Account.Color || !out.MailSync {
+		t.Fatalf("the account is now %+v (%s)", out, mcpResultText(result))
+	}
+}
+
 // Turning contacts or calendars on reads the account's settings from the
 // user's own store before looking for them; the servers given do not
 // exist, so the tool says which service failed.

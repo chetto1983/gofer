@@ -110,11 +110,11 @@ type mcpDeleteAccountIn struct {
 
 // mcpAccountView is one account as list_accounts shows it.
 func (h *Handler) mcpAccountView(ctx context.Context, userID, accountID string) (mcpAccount, error) {
-	accounts, err := h.mcpAccounts(ctx, userID, accountID)
+	account, err := h.mcpAccountByID(ctx, userID, accountID)
 	if err != nil {
 		return mcpAccount{}, err
 	}
-	return h.mcpAccountDetails(ctx, accounts[0]), nil
+	return h.mcpAccountDetails(ctx, *account), nil
 }
 
 func (h *Handler) addMCPAccountTools(server *mcp.Server) {
@@ -262,7 +262,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpAccountByID(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			if in.SenderName != "" {
@@ -325,7 +325,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpAccountByID(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
@@ -349,7 +349,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpAccountByID(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			err = h.withSharedMailboxStore(ctx, in.AccountID, func(db *storage.DB) error {
@@ -372,11 +372,10 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			accounts, err := h.mcpAccounts(ctx, userID, in.AccountID)
+			account, err := h.mcpAccountByID(ctx, userID, in.AccountID)
 			if err != nil {
 				return nil, mcpAccount{}, err
 			}
-			account := accounts[0]
 			if in.Mail != nil {
 				if err := h.mcpSetService(ctx, account.ID, "email", *in.Mail); err != nil {
 					return nil, mcpAccount{}, fmt.Errorf("mail: %w", err)
@@ -423,6 +422,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpColorIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
+				return nil, mcpAccount{}, err
+			}
+			if _, err := h.mcpAccountByID(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpAccount{}, err
 			}
 			if err := h.mcpSetColor(ctx, in.AccountID, in.Color); err != nil {
@@ -487,7 +489,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpAccounts(ctx, userID, in.AccountID); err != nil {
+			if _, err := h.mcpAccountByID(ctx, userID, in.AccountID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
