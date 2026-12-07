@@ -12,10 +12,12 @@ import (
 	"github.com/a-h/templ"
 	"github.com/cristianadrielbraun/gofer/internal/assetver"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
 	avatarresolver "github.com/cristianadrielbraun/gofer/internal/avatar"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/googlefonts"
+	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mail "github.com/cristianadrielbraun/gofer/internal/mail"
 	mailautodiscover "github.com/cristianadrielbraun/gofer/internal/mail/autodiscover"
@@ -56,35 +58,37 @@ import (
 )
 
 type Handler struct {
-	db                         *storage.DB
-	userStorage                *storage.AccountRouting
-	settingsRouting            *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
-	ownedMailbox               *Handler
-	mcpExternal                *mcpExternalVerifier // a trusted issuer's MCP tokens, in managed mode (mcp_external.go)
-	mcpDispatch                http.Handler         // the routes MCP tools run through (mcp_invoke.go)
-	userIMAP                   *mail.UserIMAP
-	userCredentials            *mailauth.UserCredentials
-	userMutationState          *userMessageMutationState
-	userIdleStatuses           map[string]map[string]mail.IDLEFolderRuntimeStatus
-	userAccounts               *config.UserAccountStore
-	signatureGuard             func(*sql.Tx) error
-	userAccountHooks           UserAccountHooks
-	userStorageContext         context.Context
-	userDeletions              map[string]*userAccountDeletionJob
-	userBackfillQueue          chan userContactBackfillJob
-	userBackfills              map[string]struct{}
-	userBackfillDone           chan struct{}
-	userBackfillContext        context.Context
-	userBackfillCancel         context.CancelFunc
-	userThreadingMu            sync.Mutex
-	regroupMu                  sync.Mutex
-	regroups                   map[string]regroupProgress
-	userThreadingWorker        *userThreadingWorker
-	accountStore               *config.AccountStore
-	syncer                     *mail.SyncOrchestrator
-	blobStore                  *store.BlobStore
-	auth                       *auth.Manager
-	mailboxAuth                *mailauth.Service
+	db                  *storage.DB
+	userStorage         *storage.AccountRouting
+	settingsRouting     *storage.AccountRouting // users' own settings stores, for the base handler (see withSettingsDB)
+	ownedMailbox        *Handler
+	mcpExternal         *mcpExternalVerifier // a trusted issuer's MCP tokens, in managed mode (mcp_external.go)
+	mcpDispatch         http.Handler         // the routes MCP tools run through (mcp_invoke.go)
+	userIMAP            *mail.UserIMAP
+	userCredentials     *mailauth.UserCredentials
+	userMutationState   *userMessageMutationState
+	userIdleStatuses    map[string]map[string]mail.IDLEFolderRuntimeStatus
+	userAccounts        *config.UserAccountStore
+	signatureGuard      func(*sql.Tx) error
+	userAccountHooks    UserAccountHooks
+	userStorageContext  context.Context
+	userDeletions       map[string]*userAccountDeletionJob
+	userBackfillQueue   chan userContactBackfillJob
+	userBackfills       map[string]struct{}
+	userBackfillDone    chan struct{}
+	userBackfillContext context.Context
+	userBackfillCancel  context.CancelFunc
+	userThreadingMu     sync.Mutex
+	regroupMu           sync.Mutex
+	regroups            map[string]regroupProgress
+	userThreadingWorker *userThreadingWorker
+	accountStore        *config.AccountStore
+	syncer              *mail.SyncOrchestrator
+	blobStore           *store.BlobStore
+	auth                *auth.Manager
+	mailboxAuth         *mailauth.Service
+	// network is how Gofer is reached, for the console's Network page.
+	network                    *httpguard.Config
 	avatar                     *avatarresolver.Resolver
 	avatarProviders            map[string]bool
 	bodyClientMu               sync.Mutex
@@ -245,7 +249,7 @@ func New(db *storage.DB, accountStore *config.AccountStore, syncer *mail.SyncOrc
 	setDAVPrivateTargetPolicy(privateTargetAllowed(db))
 	setDAVServerPolicy(davServerAllowed(db))
 	setDAVPlaintextPolicy(func(ctx context.Context, host string, port int) bool {
-		allowed, err := db.IsPlaintextTransportAllowed(ctx, "http", host, port)
+		allowed, err := policy.PlaintextTransportAllowed(ctx, db, mailAllowlistOwner(ctx), "http", host, port)
 		if err != nil {
 			log.Printf("check HTTP plaintext exception for %s:%d: %v", host, port, err)
 		}
@@ -306,6 +310,12 @@ func (h *Handler) mailCredentials() *mailauth.Service {
 // it before registering routes.
 func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpoint string) error) {
 	h.testPush = send
+}
+
+// SetNetworkConfig gives the console the address and network settings
+// Gofer started with, for its Network page.
+func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
+	h.network = config
 }
 
 func (h *Handler) StartAccountDeletionCleanup(ctx context.Context) {
@@ -3114,37 +3124,22 @@ func (h *Handler) handleDiscoverAccount(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, r, http.StatusForbidden, err.Error())
 		return
 	}
+	exceptions, err := h.serverExceptions(ctx)
+	if err != nil {
+		log.Printf("mail autodiscovery: %v", err)
+		writeJSONError(w, r, http.StatusServiceUnavailable, "Gofer could not check the allowed mail servers.")
+		return
+	}
 	var allowServer func(string) bool
 	if allowlist.ServersLimited() {
 		allowServer = allowlist.AllowsServer
 	}
 	candidates, err := mailautodiscover.Discover(ctx, email, mailautodiscover.Options{
-		ProbeHeuristics: true,
-		AllowServer:     allowServer,
-		AllowHTTPDiscovery: func(domain string) bool {
-			allowed, err := h.db.IsHTTPDiscoveryAllowed(ctx, domain)
-			if err != nil {
-				log.Printf("mail autodiscovery: check HTTP exception for %s: %v", domain, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPlaintextTransport: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPlaintextTransportAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check plaintext exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
-		AllowPrivateTarget: func(protocol, host string, port int) bool {
-			allowed, err := h.db.IsPrivateTargetAllowed(ctx, protocol, host, port)
-			if err != nil {
-				log.Printf("mail autodiscovery: check private target exception for %s %s:%d: %v", protocol, host, port, err)
-				return false
-			}
-			return allowed
-		},
+		ProbeHeuristics:         true,
+		AllowServer:             allowServer,
+		AllowHTTPDiscovery:      exceptions.HTTPDiscovery,
+		AllowPlaintextTransport: exceptions.PlaintextTransport,
+		AllowPrivateTarget:      exceptions.PrivateTarget,
 	})
 	if err != nil {
 		writeJSONError(w, r, http.StatusBadRequest, err.Error())
@@ -5334,10 +5329,12 @@ func logUnsavedRemoteImage(messageID int64, remoteURL string, err error) {
 	log.Printf("remote content: message %d: image from %s not saved: %v", messageID, server, err)
 }
 
-// privateTargetAllowed reads the administrator's private-target exceptions.
+// privateTargetAllowed reads the private-server exceptions of the person a
+// connection is for (mailAllowlistOwner), or the Default policy's for work
+// that belongs to nobody.
 func privateTargetAllowed(db *storage.DB) netguard.PrivatePolicy {
 	return func(ctx context.Context, protocol, host string, port int) bool {
-		allowed, err := db.IsPrivateTargetAllowed(ctx, protocol, host, port)
+		allowed, err := policy.PrivateTargetAllowed(ctx, db, mailAllowlistOwner(ctx), protocol, host, port)
 		if err != nil {
 			log.Printf("check private target exception for %s %s:%d: %v", protocol, host, port, err)
 			return false
@@ -8540,4 +8537,38 @@ func (h *Handler) cleanupDeletingUser(ctx context.Context, userID, actorSessionI
 		return fmt.Errorf("complete user deletion: %w", err)
 	}
 	return nil
+}
+
+// requireAdminPermission lets a console request through when the
+// administrator's role includes permission, with the role in its context
+// for the pages to offer only what it allows. Anyone else gets a refusal,
+// noted for the audit log. Without accounts there are no roles to check.
+func (h *Handler) requireAdminPermission(permission authz.Permission, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if h.auth == nil || !h.auth.IsEnabled() {
+			next(w, r)
+			return
+		}
+		user, session := auth.GetCurrentUser(ctx), auth.GetCurrentSession(ctx)
+		if user == nil {
+			http.Error(w, i18n.T(ctx, "server.error.admin_access_required"), http.StatusForbidden)
+			return
+		}
+		sessionID := ""
+		if session != nil {
+			sessionID = session.ID
+		}
+		grant, err := h.auth.CheckAdministratorPermission(ctx, user.ID, sessionID, permission)
+		switch {
+		case errors.Is(err, authz.ErrForbidden):
+			http.Error(w, i18n.T(ctx, "admin.error.permission_required"), http.StatusForbidden)
+			return
+		case err != nil:
+			log.Printf("admin permission %s: %v", permission, err)
+			http.Error(w, i18n.T(ctx, "admin.error.permission_check_failed"), http.StatusInternalServerError)
+			return
+		}
+		next(w, r.WithContext(views.WithAdminGrant(ctx, grant)))
+	})
 }

@@ -1264,6 +1264,22 @@ CREATE TABLE IF NOT EXISTS user_health (
     collect_failed_at DATETIME
 );
 
+-- Administrator roles: one role per administrator, for everyone or limited
+-- to some groups. The roles themselves are defined in internal/authz.
+CREATE TABLE IF NOT EXISTS admin_role_assignments (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'everyone' CHECK (scope IN ('everyone', 'groups')),
+    updated_at DATETIME NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS admin_role_scope_groups (
+    user_id TEXT NOT NULL REFERENCES admin_role_assignments(user_id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES directory_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+CREATE INDEX IF NOT EXISTS admin_role_scope_groups_group ON admin_role_scope_groups(group_id);
+
 CREATE TABLE IF NOT EXISTS oauth_account_flows (
     state_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1920,6 +1936,10 @@ WHERE status IN ('pending', 'failed');
 CREATE INDEX IF NOT EXISTS idx_imap_draft_operations_due
 ON imap_draft_operations(status, next_attempt_at, created_at);
 
+-- Server exceptions from before schema 160, when they moved into the
+-- policies (mail.discovery_over_http, mail.unencrypted_servers,
+-- mail.private_servers). Nothing reads it; a database split from an older
+-- one copies it, and opening that database moves its rows.
 CREATE TABLE IF NOT EXISTS mail_security_exceptions (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('http_discovery', 'plaintext_transport', 'private_target')),
@@ -2100,8 +2120,11 @@ CREATE TABLE IF NOT EXISTS mail_rule_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_user ON mail_rule_runs(user_id, id);
 
--- Outbound proxies accounts connect through: an administrator's, for
--- everyone or for chosen people, or a person's own (owner_user_id).
+-- Outbound proxies accounts connect through: an administrator's, which
+-- policies offer to people (mail.proxies, mail.default_proxy), or a
+-- person's own (owner_user_id). Since schema 161 nothing reads is_default,
+-- everyone or outbound_proxy_users, which said that before; they keep
+-- their rows for one release.
 CREATE TABLE IF NOT EXISTS outbound_proxies (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK (name <> ''),
@@ -2188,4 +2211,4 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
     UNIQUE (account_id, mailbox_email)
 );
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (159);
+INSERT OR REPLACE INTO schema_version (version) VALUES (162);

@@ -146,7 +146,7 @@ func TestUserStorageMigrationInventoryCoversActualRuntimeTablesColumnsAndForeign
 	}
 	// Shared mailboxes add 2 tables and 2 links (shared_mailbox_migration.go),
 	// MCP tokens 1 and 1 (mcp_tokens.go), MCP OAuth 3 and 4 (mcp_oauth.go).
-	if len(actualTables) != 125+2+1+3 || len(actualLinks) != 156+2+1+4 {
+	if len(actualTables) != 127+2+1+3 || len(actualLinks) != 159+2+1+4 {
 		t.Fatal("runtime inventory changed", len(actualTables), len(actualLinks))
 	}
 }

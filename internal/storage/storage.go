@@ -66,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 159
+const CurrentSchemaVersion = 162
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -119,6 +119,14 @@ func New(dbPath string) (*DB, error) {
 	if err := moveCopiedMailLists(db.write); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("move copied allowed mail lists: %w", err)
+	}
+	if err := moveCopiedServerExceptions(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move copied server exceptions: %w", err)
+	}
+	if err := moveCopiedProxyAccess(db.write); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("move who copied proxies are for: %w", err)
 	}
 	db.watchContactTables()
 	log.Printf("storage: schema migration check complete")
@@ -1287,7 +1295,8 @@ func (db *DB) migrate() error {
 
 	if currentVersion == 156 {
 		// This fork's earlier builds marked shared mailboxes 156, so such a
-		// database skipped upstream's 156; 157 writes into its tables.
+		// database skipped upstream's 156; 157, 160 and 161 write into its
+		// tables, and 157 is the first of them.
 		if err := ensurePolicyTables(db.write); err != nil {
 			return fmt.Errorf("repair v156 policy tables: %w", err)
 		}
@@ -1308,6 +1317,24 @@ func (db *DB) migrate() error {
 	if currentVersion <= 158 {
 		if err := migrateV158ToV159(db.write); err != nil {
 			return fmt.Errorf("migrate v158 to v159: %w", err)
+		}
+	}
+
+	if currentVersion <= 159 {
+		if err := migrateV159ToV160(db.write); err != nil {
+			return fmt.Errorf("migrate v159 to v160: %w", err)
+		}
+	}
+
+	if currentVersion <= 160 {
+		if err := migrateV160ToV161(db.write); err != nil {
+			return fmt.Errorf("migrate v160 to v161: %w", err)
+		}
+	}
+
+	if currentVersion <= 161 {
+		if err := migrateV161ToV162(db.write); err != nil {
+			return fmt.Errorf("migrate v161 to v162: %w", err)
 		}
 	}
 
