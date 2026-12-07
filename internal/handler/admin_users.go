@@ -178,11 +178,17 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		if user.UserType == auth.UserTypeWebmail && user.IsAdmin {
 			view.Role = "legacy"
 		}
+		// A policy that always takes the app code is stricter than a person's
+		// own requirement that accepts a passkey, and is the one named.
+		policyStricter := user.PolicyMFARequired && !user.PolicyMFAPasskeyCounts && user.MFAPasskeyCounts
+		if user.PolicyMFARequired {
+			view.MFAPolicyID, view.MFAPolicyName, view.MFAPolicyPasskey = user.PolicyMFAPolicyID, user.PolicyMFAPolicyName, user.PolicyMFAPasskeyCounts
+		}
 		switch {
 		case user.UserType == auth.UserTypeManagement:
 			view.MFALabel = "required"
 			view.MFADetail = "management_policy"
-		case user.MFARequired:
+		case user.MFARequired && !policyStricter:
 			view.MFALabel = "required"
 			view.MFADetail = "individual_policy"
 			if user.MFAPasskeyCounts {
@@ -191,12 +197,35 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 		case instancePolicy.RequiresAllUsers():
 			view.MFALabel = "required"
 			view.MFADetail = "instance_policy"
+		case user.PolicyMFARequired:
+			view.MFALabel = "required"
+			view.MFADetail = "assigned_policy"
+			if user.PolicyMFAPasskeyCounts {
+				view.MFADetail = "assigned_policy_passkey"
+			}
 		}
 		view.MFASetupPending = view.MFALabel == "required" && !user.HasSecondFactor &&
 			user.Status == auth.UserStatusActive && !user.DeletionPending
+		view.CantSignIn, view.SignInPolicyID, view.SignInPolicyName = user.CantSignIn, user.SignInPolicyID, user.SignInPolicyName
+		if user.UserType == auth.UserTypeWebmail && !user.IsAdmin {
+			view.Mail = adminUserMail(user.Health)
+		}
 		data.Users = append(data.Users, view)
 	}
 	return data
+}
+
+// adminUserMail is what health says about someone's mail for the Users
+// list: nothing checked yet when there's no snapshot.
+func adminUserMail(health *auth.AdministratorUserHealth) *views.AdminUserMail {
+	if health == nil {
+		return &views.AdminUserMail{}
+	}
+	return &views.AdminUserMail{
+		Accounts: health.Accounts, Failing: health.Failing, Refused: health.Refused, NotSent: health.NotSent,
+		StorageBytes: health.StorageBytes, StorageAt: health.StorageAt, CheckedAt: health.CheckedAt,
+		CheckFailed: health.CheckFailedAt != nil && (health.CheckedAt == nil || health.CheckFailedAt.After(*health.CheckedAt)),
+	}
 }
 
 func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +281,9 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			redirectAdmin(w, r, adminUsersPath)
 			return
 		}
+		if action == views.AdminUserActionCredentialReset {
+			user.Reset = h.adminResetWays(r.Context(), user.ID)
+		}
 		dialog := views.AdminUserDialog{
 			Action: action, User: user,
 			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
@@ -280,6 +312,28 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 		state.data.Dialog = &dialog
 		h.writeAdminUsersPage(w, r, http.StatusOK, state, user.Path(action), false, "")
 	}
+}
+
+// adminResetWays is what a reset token can set up for userID, for the
+// pages that offer or show one. When it can't be read, they say nothing
+// more than they would for a password.
+func (h *Handler) adminResetWays(ctx context.Context, userID string) views.AdminResetWays {
+	ways, err := h.auth.CredentialResetWays(ctx, userID)
+	if err != nil {
+		log.Printf("load what a reset can set up for %q: %v", userID, err)
+		return views.AdminResetWays{}
+	}
+	switch {
+	case len(ways.Methods) == 0:
+		return views.AdminResetWays{None: true}
+	case len(ways.Methods) == 1 && ways.Methods[0] == auth.AuthenticationMethodPassword:
+		return views.AdminResetWays{}
+	}
+	var result views.AdminResetWays
+	for _, method := range ways.Methods {
+		result.Ways = append(result.Ways, securitySessionAuthenticationLabel(ctx, method, h.auth.OIDCLoginName()))
+	}
+	return result
 }
 
 // adminUserAt finds the person whose address for action is path.
@@ -552,6 +606,7 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 		Administrator: administrator, Username: target.Username,
 		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
+		Ways: h.adminResetWays(r.Context(), target.ID),
 	}
 	// Issued from the person's page, the token shows there.
 	if userID, tab, list, ok := adminUserPageFrom(r.PostFormValue("list")); ok {
@@ -799,6 +854,8 @@ func (h *Handler) loadAdminUserList(w http.ResponseWriter, r *http.Request, quer
 		return h.auth.ListAdministratorUserPage(ctx, currentUser.ID, currentSession.ID, auth.AdministratorUserQuery{
 			Search: query.Search, Status: auth.UserStatus(query.Status), Attention: auth.AdministratorUserAttention(query.Attention),
 			Sort: auth.AdministratorUserSort(query.Sort), Group: query.Group, Offset: (pageNumber - 1) * size, Limit: size,
+			// Administrators have a page of their own.
+			Webmail: true,
 		})
 	}
 	page, err := list()

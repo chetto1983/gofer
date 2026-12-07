@@ -109,7 +109,7 @@ func migrateV150ToV151(db *sql.DB) error {
 }
 
 // addMailActionColumnsTx adds the action columns and their indexes to the
-// queues that exist and lack them. Schema 156 runs it again for databases
+// queues that exist and lack them. Schema 159 runs it again for databases
 // whose version 151 was a different migration (shared_mailbox_migration.go).
 func addMailActionColumnsTx(tx *sql.Tx) error {
 	for _, table := range []struct{ name, index string }{

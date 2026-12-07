@@ -25,6 +25,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -158,8 +159,20 @@ type Handler struct {
 	mailTransfers             *mailJobManager[*mailTransferJob]
 	authEventRetentionWake    chan struct{}
 	authEventRetentionWorkers sync.WaitGroup
-	smtpProfileMu             sync.RWMutex
-	smtpProfile               smtpDeliveryProfileState
+	// mailRefusals is the last check of which mailboxes the allowed mail
+	// lists refuse, and mailRefusalWorkers the worker that repeats it.
+	mailRefusals       mailRefusalState
+	mailRefusalWorkers sync.WaitGroup
+	smtpProfileMu      sync.RWMutex
+	smtpProfile        smtpDeliveryProfileState
+
+	// health is the health collector's state, and healthWorkers the
+	// collector.
+	health        healthState
+	healthWorkers sync.WaitGroup
+	// healthMark, on the handler of people's own stores, marks a person to
+	// refresh on the handler whose collector keeps the rows.
+	healthMark func(owner string)
 
 	// calendarListRead is when each account's calendar list was last read
 	// in the background.
@@ -3166,6 +3179,15 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(proxyCtx)
+	if err := h.checkNewAccount(r.Context(), req.Provider); err != nil {
+		w.Header().Set("Content-Type", "text/html")
+		message := fmt.Sprintf("Failed to create account: %v", err)
+		if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
+		}
+		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
+		return
+	}
 
 	if req.Provider == providers.ProviderJMAP {
 		if err := h.prepareJMAPAccount(r, &req); err != nil {
@@ -3196,6 +3218,8 @@ func (h *Handler) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		message := fmt.Sprintf("Failed to create account: %v", err)
 		if errors.Is(err, config.ErrMailboxExists) {
 			message = "This mailbox is already connected to Gofer."
+		} else if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {
+			message = err.Error()
 		}
 		views.AccountFormError(serverText(r.Context(), message)).Render(r.Context(), w)
 		return
@@ -3240,7 +3264,12 @@ func (h *Handler) handleGetEditAccount(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html")
 	if data.Provider == providers.ProviderDAV {
-		_ = views.DAVAccountDialog(davAccountDialogData(*data)).Render(r.Context(), w)
+		// Its "Add email" is there when the person may have IMAP or JMAP.
+		adding := views.AccountAdding{}
+		if list, err := h.mailAllowlist(r.Context()); err == nil {
+			adding.Types = list.Types
+		}
+		_ = views.WithAccountAdding(views.DAVAccountDialog(davAccountDialogData(*data)), adding).Render(r.Context(), w)
 		return
 	}
 	views.EditAccountDialog(*data).Render(r.Context(), w)
@@ -3850,8 +3879,10 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 		displayAccounts = accounts
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -3893,8 +3924,15 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	syncSettings := h.buildSyncSettings(ctx, accounts)
+	h.applySyncMinimum(ctx, h.userID(ctx), &syncSettings)
 	uiSettings := h.db.GetUISettings(ctx, h.userID(ctx))
 	signatureData := h.buildAccountSignatureData(ctx, accounts)
+	switch tab {
+	case "accounts":
+		ctx = views.ContextWithAccountAdding(ctx, h.accountAdding(ctx, h.userID(ctx), displayAccounts))
+	case "export-import":
+		ctx = views.ContextWithDataTransfersOff(ctx, h.dataTransfersOff(ctx, h.userID(ctx)))
+	}
 
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("Content-Type", "text/html")
@@ -4056,13 +4094,18 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		OIDCLoginAvailable:      !managementSurface && h.auth.HasOIDCLogin(),
 		OIDCLoginName:           h.auth.OIDCLoginName(),
 	}
+	if data.PasswordMinimum, err = h.auth.PasswordMinimumLength(ctx, user.ID); err != nil {
+		log.Printf("read the password minimum for security settings: %v", err)
+		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+		return
+	}
 	data.MailSecurity, err = h.ownerMailSecurityData(r)
 	if err != nil {
 		log.Printf("load personal mail security exceptions: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
-	if data.OwnProxies, err = h.ownProxiesData(r); err != nil {
+	if data.OwnProxies, data.UnusedOwnProxies, err = h.ownProxiesData(r); err != nil {
 		log.Printf("load own proxies: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
@@ -4184,6 +4227,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			data.MessageIsError = true
 		case r.URL.Query().Get("challenge_expired") == "1":
 			data.Message = i18n.T(r.Context(), "server.msg.that_security_change_expired_or_was_replaced")
+			data.MessageIsError = true
+		case r.URL.Query().Get("method_not_allowed") == "1":
+			data.Message = i18n.T(r.Context(), "auth.setup.method_not_allowed")
 			data.MessageIsError = true
 		}
 	}
@@ -4413,6 +4459,9 @@ func (h *Handler) handleSaveSyncSettings(w http.ResponseWriter, r *http.Request)
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_interval"), http.StatusBadRequest)
 		return
 	}
+	if h.syncIntervalRefused(w, r, n) {
+		return
+	}
 
 	if err := h.db.SetSetting(ctx, h.userID(ctx), "sync_interval_minutes", strconv.Itoa(n)); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.save_failed"), http.StatusInternalServerError)
@@ -4637,10 +4686,40 @@ type pushSubscriptionDeleteRequest struct {
 
 func (h *Handler) handlePushVAPIDPublicKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	// Someone whose policies don't allow Web Push gets no key, so their
+	// browser doesn't sign up with its push service at all.
+	if allowed, err := policy.WebPushForUser(r.Context(), h.mailAllowlistDB(), h.userID(r.Context())); err != nil || !allowed {
+		if err != nil {
+			log.Printf("check Web Push: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"public_key": "", "not_allowed": err == nil})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]string{"public_key": h.vapidPublicKey})
 }
 
+// webPushRefused answers a request to set up or test Web Push when the
+// person's policies don't allow it, or can't be read, and reports whether
+// it answered.
+func (h *Handler) webPushRefused(w http.ResponseWriter, r *http.Request) bool {
+	ctx := r.Context()
+	allowed, err := policy.WebPushForUser(ctx, h.mailAllowlistDB(), h.userID(ctx))
+	switch {
+	case err != nil:
+		log.Printf("check Web Push: %v", err)
+		http.Error(w, i18n.T(ctx, "server.error.settings_unavailable"), http.StatusServiceUnavailable)
+	case !allowed:
+		http.Error(w, i18n.T(ctx, "server.error.web_push_not_allowed"), http.StatusForbidden)
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Request) {
+	if h.webPushRefused(w, r) {
+		return
+	}
 	var req pushSubscriptionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
@@ -4696,6 +4775,9 @@ func (h *Handler) handleTestPush(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.testPush == nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.web_push_is_not_set_up_for"), http.StatusConflict)
+		return
+	}
+	if h.webPushRefused(w, r) {
 		return
 	}
 	if err := h.testPush(r.Context(), h.userID(r.Context()), req.Endpoint); err != nil {
@@ -7839,11 +7921,22 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, auth.ErrFederatedIdentityConflict) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				reason = auth.FederatedLoginFailureMethodNotAllowed
+			}
 			log.Printf("Google identity link rejected: reason=%s", reason)
+			if errors.Is(err, auth.ErrSignInMethodNotAllowed) {
+				http.Redirect(w, r, securityMethodNotAllowedPath, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, "/settings/security?google_link_failed=1", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/settings/security?google_linked=1", http.StatusSeeOther)
+		return
+	}
+	if purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), preAuthToken) {
+		h.completeProviderCredentialReset(w, r, googleResetProvider, preAuthToken, code)
 		return
 	}
 	if purpose == auth.ChallengePurposeFederatedEnrollment {
@@ -7857,6 +7950,10 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 				reason = auth.FederatedLoginFailureIdentityConflict
 			}
 			log.Printf("Google invitation enrollment rejected: reason=%s", reason)
+			if reason == auth.FederatedLoginFailureMethodNotAllowed {
+				http.Redirect(w, r, invitationEnrollmentPath+"?error="+loginErrorMethodNotAllowed, http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, invitationEnrollmentPath+"?google_failed=1", http.StatusSeeOther)
 			return
 		}
@@ -7890,7 +7987,7 @@ func (h *Handler) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
 	if err != nil {
 		log.Printf("Google application login rejected: reason=%s", auth.FederatedLoginReason(err))
-		http.Redirect(w, r, "/login?error=auth_failed", http.StatusSeeOther)
+		http.Redirect(w, r, federatedLoginFailedPath(err), http.StatusSeeOther)
 		return
 	}
 
@@ -7927,12 +8024,17 @@ func (h *Handler) rejectGoogleCallback(
 	token, reason string,
 	terminate bool,
 ) {
+	resetting := purpose == auth.ChallengePurposeFederatedEnrollment && h.auth.EnrollmentChallengeIsReset(r.Context(), token)
 	if terminate && token != "" {
 		if err := h.auth.TerminateGoogleAuthorizationChallenge(r.Context(), token); err != nil && !errors.Is(err, auth.ErrPreAuthChallengeInvalid) {
 			reason = "challenge_termination_failed"
 		}
 	}
 	auth.ClearPreAuthCookie(w, h.auth.Config().SecureCookies)
+	if resetting {
+		rejectProviderCredentialReset(w, r, googleResetProvider, reason)
+		return
+	}
 	if purpose == auth.ChallengePurposeFederatedLink {
 		log.Printf("Google identity link rejected: reason=%s", reason)
 		http.Redirect(w, r, "/settings/security?google_link_failed=1", http.StatusSeeOther)

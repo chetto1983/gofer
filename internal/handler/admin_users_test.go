@@ -320,17 +320,17 @@ func TestAdminUsersPageListsOnlyAuthenticationProfileMetadata(t *testing.T) {
 	html := recorder.Body.String()
 	for _, want := range []string{
 		`data-admin-users`, `href="/admin/users"`, `data-admin-navigation-link`, `data-admin-navigation-loading`,
-		`data-admin-navigation-label="Users"`, `aria-current`, "Loading section", "Application users", "Application identity and invitation state",
-		currentUser.Username, "You", "pending-user", "disabled-admin",
-		"pending-user-id", "disabled-admin-id",
-		"Active", "Pending", "Disabled", "Management administrator", "Webmail user",
-		"3 users", "Mailboxes, messages, contacts, credentials",
+		`data-admin-navigation-label="Users"`, `aria-current`, "Loading section", "Application users", "Sign-in, invitations and mail",
+		"pending-user", "pending-user-id", "Active", "Pending", "Disabled",
+		"1 user", "Mailboxes, messages, contacts, credentials",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("administrator users page missing %q: %q", want, html)
 		}
 	}
+	// Administrators, the signed-in one included, have a page of their own.
 	for _, forbidden := range []string{
+		"disabled-admin", ">" + currentUser.Username + "<", "Management administrator", "Webmail user",
 		"private-profile-name", "private-avatar-url",
 		"private-password-hash", "private-identity-id", "private-provider-subject",
 		"private-provider-email@example.com", sessionCookie.Value,
@@ -621,9 +621,9 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 		t.Fatalf("administrator users page = %d %q", page.Code, page.Body.String())
 	}
 	for _, want := range []string{
-		"Password reset requested", "Generate password-reset token", "Issue a password-reset token for reset-target?",
+		"Password reset requested", "Generate reset token", "Issue a reset token for reset-target?",
 		`action="` + path + `"`, "Generate reset token",
-		"does not change the password or sign the user out yet",
+		"does not change how they sign in or sign them out yet",
 	} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Fatalf("administrator credential-reset control missing %q: %q", want, page.Body.String())
@@ -651,7 +651,7 @@ func TestAdministratorCanIssueAndRedeemWebmailUserCredentialReset(t *testing.T) 
 	}
 	rawToken := match[1]
 	for _, want := range []string{
-		"Password-reset token created", "Reset token ready for reset-target",
+		"Reset token created", "Reset token ready for reset-target",
 		"Gofer stores only a hash of the token", "https://gofer.example/account/redeem",
 		"Successful redemption signs the user out everywhere, keeps their authenticator app (TOTP)",
 	} {
@@ -781,7 +781,7 @@ func TestAdministratorCanCreateAndRedeemSingleUseUserInvitation(t *testing.T) {
 	for _, want := range []string{
 		"Invitation created", "invited.person is pending enrollment",
 		"https://gofer.example/account/enroll", "Copy invitation details",
-		"token is deliberately not placed in the URL", "2 users",
+		"token is deliberately not placed in the URL", "1 user",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("created invitation missing %q: %q", want, html)
@@ -1164,15 +1164,15 @@ func TestAdminUsersPageSearchesFiltersAndPages(t *testing.T) {
 	}
 
 	first := get("/admin/users")
-	if !strings.Contains(first, "1–50 of 61") || !strings.Contains(first, `href="/admin/users?page=2"`) || strings.Contains(first, ">sample-59<") ||
+	if !strings.Contains(first, "1–50 of 60") || !strings.Contains(first, `href="/admin/users?page=2"`) || strings.Contains(first, ">sample-59<") ||
 		!strings.Contains(first, `data-admin-users-filters`) || !strings.Contains(first, `id="admin-users-results"`) {
 		t.Fatalf("first page = %q", first)
 	}
 	second := get("/admin/users?page=2")
-	if !strings.Contains(second, "51–61 of 61") || !strings.Contains(second, ">sample-59<") || !strings.Contains(second, `href="/admin/users"`) {
+	if !strings.Contains(second, "51–60 of 60") || !strings.Contains(second, ">sample-59<") || !strings.Contains(second, `href="/admin/users"`) {
 		t.Fatalf("second page = %q", second)
 	}
-	if past := get("/admin/users?page=9"); !strings.Contains(past, "51–61 of 61") {
+	if past := get("/admin/users?page=9"); !strings.Contains(past, "51–60 of 60") {
 		t.Fatal("a page past the end didn't show the last one")
 	}
 	narrowed := get("/admin/users?q=SAMPLE-1&status=pending")
@@ -1183,7 +1183,7 @@ func TestAdminUsersPageSearchesFiltersAndPages(t *testing.T) {
 	if none := get("/admin/users?q=nobody-here"); !strings.Contains(none, "No one matches.") || !strings.Contains(none, "Clear the search and filters") {
 		t.Fatalf("no match = %q", none)
 	}
-	if junk := get("/admin/users?status=everyone&attention=all&sort=random&page=-3"); !strings.Contains(junk, "1–50 of 61") {
+	if junk := get("/admin/users?status=everyone&attention=all&sort=random&page=-3"); !strings.Contains(junk, "1–50 of 60") {
 		t.Fatal("unknown values weren't ignored")
 	}
 	if newest := get("/admin/users?sort=newest&attention=mfa_setup"); !strings.Contains(newest, "No one matches.") {

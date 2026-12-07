@@ -199,6 +199,7 @@ func RunShared(rootCtx context.Context) error {
 	h.StartMailExports(ctx)
 	h.StartMailImports(ctx)
 	h.StartMailTransfers(ctx)
+	h.StartHealthCollector(ctx)
 	var outlookWebhooks http.Handler
 	if httpConfig.OutlookWebhooks {
 		outlookWebhooks = mail.OutlookWebhookHandler(syncer)

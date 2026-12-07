@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // sharedMailboxTablesSQL holds what shared mailboxes need besides the two
@@ -35,17 +37,37 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
 	UNIQUE (account_id, mailbox_email)
 );`
 
-// migrateV155ToV156 adds shared mailboxes: the shared mailbox a folder is in
+// ensurePolicyTables adds upstream's policy tables (policy_migration.go)
+// where they are missing, without marking a version. The builds of this
+// fork that marked shared mailboxes 156 left a database at 156 without
+// them, so upstream's 156 skips it, while its 157 still runs and moves the
+// allowed mail lists into them.
+func ensurePolicyTables(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(policyTablesSQL); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// migrateV158ToV159 adds shared mailboxes: the shared mailbox a folder is in
 // and its role there, and the shared_mailboxes and shared_mailbox_identities
 // tables. Both tables start empty; the next folder sync fills them.
 //
-// Earlier builds of this fork added shared mailboxes as schema 151, which
-// upstream Gofer later took for the action columns of the mail queues
-// (mail_actions.go). A database those builds made is marked 151 without the
-// action columns, so upstream's migration skips it; this one adds them where
-// they are missing. Its shared mailbox objects are already there and are kept.
-func migrateV155ToV156(db *sql.DB) error {
-	tx, err := db.Begin()
+// Earlier builds of this fork numbered shared mailboxes 151, then 156, both
+// numbers upstream Gofer later took. A database those builds made skipped
+// upstream's migration of that number, so this one also adds what those
+// would have, where it is missing: the action columns of the mail queues
+// (151, mail_actions.go), the policy tables (156) and the move of the allowed
+// mail lists into them (157, done once). The shared mailbox objects already
+// there are kept.
+func migrateV158ToV159(db *sql.DB) error {
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -54,11 +76,17 @@ func migrateV155ToV156(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 156 {
+	if version >= 159 {
 		return nil
 	}
 	if err := addMailActionColumnsTx(tx); err != nil {
 		return fmt.Errorf("add mail action columns: %w", err)
+	}
+	if _, err := tx.Exec(policyTablesSQL); err != nil {
+		return fmt.Errorf("create policy tables: %w", err)
+	}
+	if err := moveMailListsOnce(ctx, tx, time.Now().UTC()); err != nil {
+		return err
 	}
 	// An older database being upgraded in parts may have no folders yet.
 	folders, err := tableExistsTx(tx, "folders")
@@ -96,7 +124,7 @@ func migrateV155ToV156(db *sql.DB) error {
 	if _, err := tx.Exec(sharedMailboxTablesSQL); err != nil {
 		return fmt.Errorf("create shared mailbox tables: %w", err)
 	}
-	if err := markSchemaVersion(tx, 156); err != nil {
+	if err := markSchemaVersion(tx, 159); err != nil {
 		return err
 	}
 	return tx.Commit()

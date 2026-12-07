@@ -127,6 +127,7 @@ The aura branch adds its own migrations to upstream's chain, and upstream keeps 
 
 - **The fork's migrations go last.** When an upstream merge brings a schema number the fork already used, upstream keeps it, and the fork's migration moves to the next free number after upstream's last one.
 - **They repair by existence checks.** A database the fork already marked with the old number skipped upstream's migration of that number. The renumbered migration therefore also adds what upstream's would have, where a table, column or index is missing, with the same code, and the per-user storage migration judges those columns by what a database holds, not by its version. The merge of upstream's 151 to 155, which moved shared mailboxes from 151 to 156, is the example.
+- **Upstream's later migrations still run first.** Such a database skips only upstream's migration of the old number; the ones above it run before the fork's. When one of them needs what the skipped one makes, the repair of that part comes before it, with no version mark. The merge of upstream's 156 to 158, which moved shared mailboxes from 156 to 159, is the example: 157 moves the allowed mail lists into the policy tables of 156, so `ensurePolicyTables` runs before it on a database the fork marked 156.
 
 ## Go code
 
