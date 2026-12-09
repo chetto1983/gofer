@@ -52,7 +52,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata \
+# The base tag lags behind the package fixes the security scan reports.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 1000 gofer \
     && adduser -S -D -H -u 1000 -G gofer gofer \
     && mkdir /data \
