@@ -25,7 +25,7 @@
           if (!response.ok) throw new Error(result.error || goferT("js.admin.verify.failed"))
           // A change waiting for this verification is sent instead.
           if (!form.dispatchEvent(new CustomEvent("gofer:verified", { bubbles: true, cancelable: true }))) return
-          window.location.assign(result.redirect || form.dataset.successRedirect || window.location.href)
+          goferNav.assign(result.redirect || form.dataset.successRedirect || window.location.href)
         })
       }).catch(function (error) {
         if (status) {
@@ -193,7 +193,7 @@
         var userID = String(input.value || "").trim()
         if (userID) destination.searchParams.set("user_id", userID)
         else destination.searchParams.delete("user_id")
-        window.location.assign(destination.toString())
+        goferNav.assign(destination.toString())
       })
     })
   }
@@ -270,7 +270,7 @@
   function showList() {
     var result = document.querySelector("[data-admin-users-bulk-result]")
     var list = result ? result.getAttribute("data-admin-users-list") : ""
-    if (list && list.charAt(0) === "/" && window.location.pathname.indexOf("/admin/users/bulk/") === 0) {
+    if (list && list.charAt(0) === "/" && goferPath().indexOf("/admin/users/bulk/") === 0) {
       window.history.replaceState(null, "", list)
     }
   }
@@ -341,7 +341,7 @@ document.addEventListener('change', function(event) {
   if (value === form.getAttribute('data-admin-policy-current')) return
   var confirm = (form.getAttribute('data-admin-policy-confirm') || '').split(' ')
   if (confirm.indexOf(value) >= 0) {
-    window.location.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
+    goferNav.assign(form.getAttribute('data-admin-policy-confirm-path') + '?value=' + encodeURIComponent(value))
     return
   }
   form.requestSubmit()

@@ -441,10 +441,10 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 	// An administrator joins the Administrators page, where the invitation
 	// shows.
 	if form.Administrator {
-		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: h.adminInvitationResult(invitation, false)})
+		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: h.adminInvitationResult(r, invitation, false)})
 		return
 	}
-	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, h.adminInvitationResult(invitation, false), "")
+	h.renderAdminUsers(w, r, http.StatusCreated, views.AdminUserInvitationFormData{}, h.adminInvitationResult(r, invitation, false), "")
 }
 
 func (h *Handler) handleRevokeAdminUserInvitation(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +469,7 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 		h.adminUserChangeFailed(w, r, err, adminUserRotateChange, views.AdminUserInvitationFormData{})
 		return
 	}
-	result := h.adminInvitationResult(invitation, true)
+	result := h.adminInvitationResult(r, invitation, true)
 	if adminUsersListFrom(r.PostFormValue("list")) == views.AdminAdministratorsPath {
 		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusCreated, result: result})
 		return
@@ -483,7 +483,7 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 }
 
 // adminInvitationResult shows a new invitation once, with where to use it.
-func (h *Handler) adminInvitationResult(invitation *auth.AdministratorUserInvitation, rotated bool) *views.AdminUserInvitationData {
+func (h *Handler) adminInvitationResult(r *http.Request, invitation *auth.AdministratorUserInvitation, rotated bool) *views.AdminUserInvitationData {
 	path := invitationEnrollmentPath
 	administrator := invitation.User.UserType == auth.UserTypeManagement
 	if administrator {
@@ -491,7 +491,7 @@ func (h *Handler) adminInvitationResult(invitation *auth.AdministratorUserInvita
 	}
 	return &views.AdminUserInvitationData{
 		Administrator: administrator, Name: invitation.Name, Username: invitation.User.Username,
-		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
+		RedemptionURL: h.publicURL(r) + path,
 		Token:         invitation.Token.Token, ExpiresAt: invitation.Token.ExpiresAt,
 		Rotated: rotated,
 	}
@@ -639,7 +639,7 @@ func (h *Handler) handleIssueAdminUserCredentialReset(w http.ResponseWriter, r *
 	}
 	result := &views.AdminUserCredentialResetData{
 		Administrator: administrator, Username: target.Username,
-		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
+		RedemptionURL: h.publicURL(r) + path,
 		Token:         token.Token, ExpiresAt: token.ExpiresAt,
 		Ways: h.adminResetWays(r.Context(), target.ID),
 	}

@@ -2939,13 +2939,13 @@ class VirtualMailList {
     var query = new URLSearchParams(this.filterQueryString())
     if (this.searchScope && this.selectedEmailId) query.set("selected", this.selectedEmailId)
     if (query.toString()) path += "?" + query.toString()
-    if (window.location.pathname + window.location.search !== path) {
+    if (goferPath() + window.location.search !== path) {
       // fromList lets the small-screen back button return to the list with history.back().
       var fromList = !!this.selectedEmailId && !(history.state && history.state.email)
       // The list's own address, as it was loaded or last written: going back
       // to it closes the message in place (see mailListPopState).
       // A page opened straight on a message has no list address to go to.
-      if (fromList && !/^\/folder\/[^/]+\/[^/]+$/.test(window.location.pathname)) this.listAddress = window.location.pathname + window.location.search
+      if (fromList && !/^\/folder\/[^/]+\/[^/]+$/.test(goferPath())) this.listAddress = goferPath() + window.location.search
       history.pushState({ folder: this.folderID, email: this.selectedEmailId, fromList: fromList }, "", path)
     }
   }
@@ -4606,8 +4606,8 @@ function mailListPopState(href) {
   if (!vml || vml.searchScope) return null
   var url = new URL(href, window.location.href)
   if (url.origin !== window.location.origin) return null
-  if (vml.listAddress && url.pathname + url.search === vml.listAddress) return { folder: vml.folderID, email: null }
-  var message = /^\/folder\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+  if (vml.listAddress && goferPath(url.pathname) + url.search === vml.listAddress) return { folder: vml.folderID, email: null }
+  var message = /^\/folder\/([^/]+)\/([^/]+)$/.exec(goferPath(url.pathname))
   if (!message || decodeURIComponent(message[1]) !== vml.folderID) return null
   if (url.search.replace(/^\?/, "") !== vml.filterQueryString()) return null
   return { folder: vml.folderID, email: decodeURIComponent(message[2]) }
@@ -4634,8 +4634,8 @@ window.addEventListener("popstate", function (e) {
 
   var currentMail = document.getElementById("mail-list-scroll")
   var wasSearch = currentMail && currentMail._virtualMailList && currentMail._virtualMailList.searchScope
-  if (window.location.pathname === "/mail/search" || window.location.pathname === "/search" || (wasSearch && /^\/folder\/[^/]+/.test(window.location.pathname))) {
-    var target = window.location.pathname
+  if (goferPath() === "/mail/search" || goferPath() === "/search" || (wasSearch && /^\/folder\/[^/]+/.test(goferPath()))) {
+    var target = goferPath()
     if (/^\/folder\//.test(target)) target = "/folder/" + target.split("/")[2] + "/full"
     var search = window.location.search
     if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks()
@@ -4656,9 +4656,9 @@ window.addEventListener("popstate", function (e) {
     return
   }
 
-  if (e.state.contacts || window.location.pathname === "/contacts") {
+  if (e.state.contacts || goferPath() === "/contacts") {
     if (typeof htmx !== "undefined") {
-      htmx.ajax("GET", window.location.pathname + window.location.search, {target: "#main-content", swap: "outerHTML"})
+      htmx.ajax("GET", goferPath() + window.location.search, {target: "#main-content", swap: "outerHTML"})
     }
     var contactsLink = document.querySelector("[data-sidebar-contacts-link]")
     var folderLinks = document.querySelectorAll("aside a[hx-get^='/folder/'], aside a[data-sidebar-tag-filter]")

@@ -20,7 +20,7 @@ func TestProvisionInitialSetupTokenPrintsGeneratedSecretOnlyOnce(t *testing.T) {
 	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://gofer.example"}, db)
 
 	var console bytes.Buffer
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &console); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &console); err != nil {
 		t.Fatal(err)
 	}
 	output := console.String()
@@ -45,7 +45,7 @@ func TestProvisionInitialSetupTokenPrintsGeneratedSecretOnlyOnce(t *testing.T) {
 	}
 
 	console.Reset()
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &console); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &console); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(console.String(), rawToken) || strings.Contains(console.String(), "setup_token:") || !strings.Contains(console.String(), "auth setup-token rotate") {
@@ -55,14 +55,14 @@ func TestProvisionInitialSetupTokenPrintsGeneratedSecretOnlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	console.Reset()
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &console); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &console); err != nil {
 		t.Fatal(err)
 	}
 	if console.Len() != 0 {
 		t.Fatal("completed setup still displayed a setup notice")
 	}
 	manager.Config().Enabled = false
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &console); err != nil || console.Len() != 0 {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &console); err != nil || console.Len() != 0 {
 		t.Fatal("open mode displayed setup notice")
 	}
 }
@@ -78,10 +78,27 @@ func TestProvisionInitialSetupTokenDoesNotEchoOperatorSuppliedSecret(t *testing.
 	configuredToken := strings.Repeat("operator-supplied-secret-", 2)
 
 	var console bytes.Buffer
-	if err := provisionInitialSetupToken(t.Context(), manager, configuredToken, &console); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", configuredToken, &console); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(console.String(), configuredToken) || !strings.Contains(console.String(), "GOFER_SETUP_TOKEN") {
 		t.Fatalf("operator-supplied setup token was echoed: %q", console.String())
+	}
+}
+
+// Served under a base path, the notice sends the operator to setup under it.
+func TestProvisionInitialSetupTokenLinksUnderTheBasePath(t *testing.T) {
+	db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	manager := auth.NewManager(&auth.Config{Enabled: true, BaseURL: "https://cockpit.example.com"}, db)
+	var console bytes.Buffer
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://cockpit.example.com/MailClient", "", &console); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(console.String(), "Open: https://cockpit.example.com/MailClient/setup\n") {
+		t.Fatalf("setup notice = %q", console.String())
 	}
 }

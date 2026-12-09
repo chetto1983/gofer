@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/navigation.js'), 'utf8')
 const documentListeners = [], windowListeners = [], bodyListeners = []
@@ -10,7 +11,7 @@ const window = {
   addEventListener(...args) { windowListeners.push(args) },
 }
 const document = {addEventListener(...args) { documentListeners.push(args) }, body: {addEventListener(...args) { bodyListeners.push(args) }}}
-const context = vm.createContext({window, document, URL, history: {state: {folder: 'inbox'}}})
+const context = basePath.createContext({window, document, URL, history: {state: {folder: 'inbox'}}})
 vm.runInContext(source, context)
 const route = address => JSON.parse(JSON.stringify(window.GoferNavigation.route(address)))
 
@@ -58,7 +59,7 @@ const data = {
   dataset: {composeDefaultAccount: 'current', composeDefaultName: 'Current sender', composeDefaultEmail: 'current@example.test'},
   querySelector() { return {cloneNode() { return {} }, firstElementChild: null} },
 }
-const senderContext = vm.createContext({
+const senderContext = basePath.createContext({
   document: {
     getElementById(id) { return {'compose-form': form, 'compose-account-data': {content: {querySelector() { return data }}}, 'compose-from-display': display}[id] },
     querySelector() { return open },

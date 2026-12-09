@@ -39,13 +39,14 @@ func (c *Config) GoogleRedirectURL() string {
 	return c.BaseURL + GoogleMailboxCallbackPath
 }
 
-// googleState is the state Google carries back. Through a relay it names
-// Gofer's own callback after the nonce.
-func (c *Config) googleState(nonce string) string {
+// googleState is the state Google carries back. Through a relay it names,
+// after the nonce, Gofer's own callback under publicURL, the address the
+// sign-in started from.
+func (c *Config) googleState(nonce, publicURL string) string {
 	if c.GoogleRelayURL == "" {
 		return nonce
 	}
-	return nonce + "." + base64.RawURLEncoding.EncodeToString([]byte(c.BaseURL+GoogleMailboxCallbackPath))
+	return nonce + "." + base64.RawURLEncoding.EncodeToString([]byte(publicURL+GoogleMailboxCallbackPath))
 }
 
 // flowNonce is the part of a returned state that names the flow: a relayed

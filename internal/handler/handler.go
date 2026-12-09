@@ -315,10 +315,20 @@ func (h *Handler) SetTestPushSender(send func(ctx context.Context, userID, endpo
 	h.testPush = send
 }
 
-// SetNetworkConfig gives the console the address and network settings
-// Gofer started with, for its Network page.
+// SetNetworkConfig gives the handler the address and network settings Gofer
+// started with, for the console's Network page and the links Gofer makes.
 func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
 	h.network = config
+}
+
+// publicURL is where links to Gofer's pages start for r. A handler that was
+// given no network settings, as in some tests, is served at the root of its
+// sign-in origin.
+func (h *Handler) publicURL(r *http.Request) string {
+	if h.network == nil {
+		return strings.TrimRight(h.auth.Config().BaseURL, "/")
+	}
+	return h.network.PublicURL(r)
 }
 
 // StorageLocation is where Gofer keeps its data: the system database,
@@ -1869,9 +1879,10 @@ func remoteImagesDetectScript(emailID string) []byte {
 // emailExternalLinksScript opens links in a new tab. A link to one of the
 // message's own files is handed to Gofer's page instead, which downloads it:
 // browsers refuse downloads started inside the sandboxed frame, and a new tab
-// would be left blank.
+// would be left blank. The document is served at <base path>/email/..., and
+// its links to Gofer's files carry the same base path.
 func emailExternalLinksScript() []byte {
-	return []byte(`<script>(function(){function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf('/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
+	return []byte(`<script>(function(){var base=location.pathname.slice(0,Math.max(0,location.pathname.indexOf('/email/')));function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf(base+'/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
 }
 
 func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
@@ -8153,7 +8164,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 
 	switch provider {
 	case providers.ProviderGmail:
-		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, r.FormValue("calendar_access") == "full")
+		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, h.publicURL(r), r.FormValue("calendar_access") == "full")
 	case providers.ProviderOutlook:
 		if h.mailCredentials().UsesMicrosoftDeviceCode() {
 			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r)); err != nil {

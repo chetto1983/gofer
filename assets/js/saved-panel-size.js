@@ -49,7 +49,7 @@ function goferMailCalendarFits(main, layout, list, calendar) {
 
   // Contacts and calendar keep their own sizes, and use mail's until resized.
   // Their layout is their own from the start.
-  var section = /^\/(contacts|calendar)(\/|$)/.exec(location.pathname);
+  var section = /^\/(contacts|calendar)(\/|$)/.exec(goferPath());
   section = section ? section[1] : "";
   function saved(key, sectionKey) {
     return (section && settings[section + "_" + sectionKey]) || settings[key];

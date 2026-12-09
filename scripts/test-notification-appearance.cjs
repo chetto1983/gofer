@@ -32,6 +32,7 @@ let skippedWaiting = false
 let displayed
 let pending
 vm.runInNewContext(fs.readFileSync(path.join(root, 'assets/js/sw.js'), 'utf8'), {
+  URL,
   importScripts() {},
   self: {
     skipWaiting() { skippedWaiting = true; return Promise.resolve() },
@@ -40,7 +41,7 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'assets/js/sw.js'), 'utf8'), 
       if (name === 'push') onPush = handler
       if (name === 'install') onInstall = handler
     },
-    registration: { showNotification(title, options) { displayed = { title, options }; return Promise.resolve() } },
+    registration: { scope: 'https://gofer.example/', showNotification(title, options) { displayed = { title, options }; return Promise.resolve() } },
   },
 })
 onPush({ data: { json() { return { title: 'Gofer', body: '' } } }, waitUntil(promise) { pending = promise } })

@@ -163,6 +163,11 @@ has not seen, so it can start before the issuer and follows the issuer's key
 changes. `/.well-known/oauth-protected-resource/mcp` names the issuer as the
 authorization server.
 
+When `GOFER_BASE_URL` has a path (docs/setup.md), the MCP endpoint and its
+metadata stay at the root of its host name: `http://127.0.0.1:8097/MailClient`
+still serves MCP at `http://127.0.0.1:8097/mcp`, and that is the audience tokens
+name.
+
 For example, an assistant running as the `assistant` service next to Gofer's
 `gofer` service on one Docker network, with Gofer's port published on the
 machine's loopback as 8097, reaches Gofer at `http://gofer:8090/mcp`, and

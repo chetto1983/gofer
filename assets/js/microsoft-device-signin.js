@@ -41,7 +41,7 @@
 
   async function poll() {
     if (expiresAt && Date.now() >= expiresAt) {
-      window.location.assign("/settings/accounts?error=oauth_expired_state");
+      goferNav.assign("/settings/accounts?error=oauth_expired_state");
       return;
     }
     try {
@@ -59,7 +59,7 @@
       if (result.status === "done") {
         closePopup();
         if (status) status.textContent = goferT("js.settings.microsoft.finishing");
-        window.location.assign(result.redirect || "/settings/accounts");
+        goferNav.assign(result.redirect || "/settings/accounts");
         return;
       }
       if (failures > 0 && status) status.textContent = goferT("js.settings.microsoft.waiting");

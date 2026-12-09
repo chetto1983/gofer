@@ -22,15 +22,17 @@ func googleAccountScopes() []string {
 	}
 }
 
-// GoogleAccountOAuthURL is where a Google account signs in. fullCalendar also
-// asks to manage all the person's calendars. Google keeps what was granted
-// before, so an ordinary reconnect doesn't take that away again.
-func (m *Service) GoogleAccountOAuthURL(state string, fullCalendar bool) string {
+// GoogleAccountOAuthURL is where a Google account signs in. publicURL is
+// where the person reaches Gofer, for a relay to send them back to.
+// fullCalendar also asks to manage all the person's calendars. Google keeps
+// what was granted before, so an ordinary reconnect doesn't take that away
+// again.
+func (m *Service) GoogleAccountOAuthURL(state, publicURL string, fullCalendar bool) string {
 	cfg := m.accountOAuthConfig()
 	if fullCalendar {
 		cfg.Scopes = append(append([]string(nil), cfg.Scopes...), GoogleCalendarFullScope)
 	}
-	return cfg.AuthCodeURL(m.config.googleState(state), oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
+	return cfg.AuthCodeURL(m.config.googleState(state, publicURL), oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
 }
 
 func (m *Service) MicrosoftAccountOAuthURL(state string) string {

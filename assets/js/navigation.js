@@ -11,7 +11,7 @@
   var serial = 0
   var held = null
   var queued = null
-  var committed = { address: window.location.pathname + window.location.search, state: history.state }
+  var committed = { address: goferPath() + window.location.search, state: history.state }
   // Mail, Contacts and Calendar as last left, kept whole: their panes, with
   // their lists' state, scroll and the open item. Going back to one shows it
   // again with no request; what changed meanwhile comes in place afterwards.
@@ -24,22 +24,22 @@
   function route(address) {
     var url = new URL(address, window.location.href)
     if (url.origin !== window.location.origin || url.hash) return null
-    var settings = /^\/settings(?:\/([^/]+))?\/?$/.exec(url.pathname)
+    var settings = /^\/settings(?:\/([^/]+))?\/?$/.exec(goferPath(url.pathname))
     if (settings) {
       var tab = settings[1] || "accounts"
       if (tabs.indexOf(tab) === -1) return null
       if (!settings[1]) url.pathname = "/settings/accounts"
-      return { mode: "settings", tab: tab, address: url.pathname + url.search }
+      return { mode: "settings", tab: tab, address: goferPath(url.pathname) + url.search }
     }
-    var mode = url.pathname === "/contacts" ? "contacts" : url.pathname === "/calendar" ? "calendar" :
-      /^\/(?:folder\/[^/]+(?:\/[^/]+)?)?$/.test(url.pathname) ? "mail" : ""
-    return mode ? { mode: mode, address: url.pathname + url.search } : null
+    var mode = goferPath(url.pathname) === "/contacts" ? "contacts" : goferPath(url.pathname) === "/calendar" ? "calendar" :
+      /^\/(?:folder\/[^/]+(?:\/[^/]+)?)?$/.test(goferPath(url.pathname)) ? "mail" : ""
+    return mode ? { mode: mode, address: goferPath(url.pathname) + url.search } : null
   }
 
   function opensItem(destination) {
     var url = new URL(destination.address, window.location.href)
     if (destination.mode === "contacts") return !!url.searchParams.get("contact") || url.searchParams.get("new") === "1"
-    return /^\/folder\/[^/]+\/[^/]+$/.test(url.pathname) || !!url.searchParams.get("email")
+    return /^\/folder\/[^/]+\/[^/]+$/.test(goferPath(url.pathname)) || !!url.searchParams.get("email")
   }
 
   function template(id) {
@@ -119,7 +119,7 @@
     }
     var children = Array.from(main.childNodes)
     var entry = {
-      address: window.location.pathname + window.location.search,
+      address: goferPath() + window.location.search,
       state: history.state,
       title: document.title,
       day: new Date().toDateString(),
@@ -371,7 +371,7 @@
     var settings = destination.mode === "settings"
     var fromSettings = !!document.querySelector("#main-content [data-settings-page]")
     if (!settings && !fromSettings && !link.hasAttribute("data-sidebar-app-button")) return
-    if (!pending && destination.address === window.location.pathname + window.location.search) {
+    if (!pending && destination.address === goferPath() + window.location.search) {
       event.preventDefault()
       event.stopImmediatePropagation()
       return
@@ -392,7 +392,7 @@
   }, true)
 
   document.addEventListener("htmx:afterSettle", function () {
-    if (!pending) committed = { address: window.location.pathname + window.location.search, state: history.state }
+    if (!pending) committed = { address: goferPath() + window.location.search, state: history.state }
   })
 
   // The new page waits for the panels to finish sliding. Its first render takes

@@ -9,7 +9,9 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 )
 
-func provisionInitialSetupToken(ctx context.Context, manager *auth.Manager, configuredToken string, console io.Writer) error {
+// provisionInitialSetupToken writes the first-run notice to console, with
+// links that start at publicURL.
+func provisionInitialSetupToken(ctx context.Context, manager *auth.Manager, publicURL, configuredToken string, console io.Writer) error {
 	if !manager.IsEnabled() {
 		return nil
 	}
@@ -21,7 +23,7 @@ func provisionInitialSetupToken(ctx context.Context, manager *auth.Manager, conf
 		return nil
 	}
 	var notice strings.Builder
-	fmt.Fprintf(&notice, "\n────────────────────────────────────────────────────────────\n %s SETUP REQUIRED\n\n Open: %s/setup\n", strings.ToUpper(string(manager.Config().AuthenticationMode())), strings.TrimRight(manager.Config().BaseURL, "/"))
+	fmt.Fprintf(&notice, "\n────────────────────────────────────────────────────────────\n %s SETUP REQUIRED\n\n Open: %s/setup\n", strings.ToUpper(string(manager.Config().AuthenticationMode())), publicURL)
 	if provision.Created && !provision.Configured {
 		if provision.Token == "" || provision.State.TokenExpiresAt == nil {
 			return fmt.Errorf("generated setup token is incomplete")
@@ -36,7 +38,7 @@ func provisionInitialSetupToken(ctx context.Context, manager *auth.Manager, conf
 		fmt.Fprintf(&notice, " Expires: %s (server local time)\n", provision.State.TokenExpiresAt.Local().Format("2006-01-02 15:04:05 MST (UTC-07:00)"))
 	}
 	notice.WriteString("\n Lost or expired token? Run, with Gofer running or stopped:\n ./gofer auth setup-token rotate\n Use the same GOFER_DB_PATH.\n")
-	if err := writeLocalProfileNotice(ctx, manager, &notice); err != nil {
+	if err := writeLocalProfileNotice(ctx, manager, publicURL, &notice); err != nil {
 		return err
 	}
 	notice.WriteString("────────────────────────────────────────────────────────────\n\n")
@@ -49,12 +51,11 @@ func provisionInitialSetupToken(ctx context.Context, manager *auth.Manager, conf
 // A converted open or personal installation keeps its profile as a regular
 // user. Setup creates a separate administrator; a profile without credentials
 // gets a fresh link to set its first password on each start until setup ends.
-func writeLocalProfileNotice(ctx context.Context, manager *auth.Manager, notice *strings.Builder) error {
+func writeLocalProfileNotice(ctx context.Context, manager *auth.Manager, publicURL string, notice *strings.Builder) error {
 	profile, err := manager.PendingLocalProfile(ctx)
 	if err != nil || profile == nil {
 		return err
 	}
-	base := strings.TrimRight(manager.Config().BaseURL, "/")
 	notice.WriteString("\n This installation was converted from open or personal mode.\n Setup creates a new administrator account. Your existing profile\n")
 	fmt.Fprintf(notice, " %q keeps its mailboxes and becomes a regular user.\n", profile.Username)
 	if profile.HasCredentials {
@@ -66,7 +67,7 @@ func writeLocalProfileNotice(ctx context.Context, manager *auth.Manager, notice 
 		return fmt.Errorf("issue local profile password token: %w", err)
 	}
 	fmt.Fprintf(notice, "\n It has no password yet. To set one, open: %s/account/enroll\n reset_token: %s\n Expires: %s (server local time)\n",
-		base, token.Token, token.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST (UTC-07:00)"))
+		publicURL, token.Token, token.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST (UTC-07:00)"))
 	notice.WriteString(" Restarting Gofer before setup issues a new token; afterwards, an\n administrator can send one from the Users page.\n")
 	return nil
 }

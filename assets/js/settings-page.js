@@ -917,7 +917,7 @@
       var head = ['<meta charset="utf-8">'];
       document.querySelectorAll('head link[rel="stylesheet"], head style').forEach(function(node) {
         if (node.matches('style[data-custom-theme], style[data-theme-colors], link[data-font-preview]')) return;
-        if (node.tagName === 'LINK') head.push('<link rel="stylesheet" href="' + attribute(node.href) + '">');
+        if (node.tagName === 'LINK') head.push('<link rel="stylesheet" href="' + attribute(node.href) + '">'); // basepath-guard: ok, the browser resolved node.href
         else head.push('<style>' + node.textContent + '</style>');
       });
       // The first drawing shows at once; once the frame is visible, option
@@ -2187,13 +2187,13 @@ function saveWizardEmailService(toggle) {
 function wizardServiceAdvance(root, step) {
   if (root.id === 'add-account-dialog') {
     if (step === 'done' || (step >= 5 && _wizStep === 5)) {
-      window.location.href = '/settings/accounts?account_added=1';
+      goferNav.href = '/settings/accounts?account_added=1';
       return;
     }
     wizardGo(step);
   } else if (typeof editWizardGo === 'function') {
     if (step === 'done' || (step >= 5 && _editWizStep === 5)) {
-      window.location.href = '/settings/accounts';
+      goferNav.href = '/settings/accounts';
       return;
     }
     editWizardGo(step, true);
@@ -2640,7 +2640,7 @@ function saveDAVAccount(root) {
   // Saving shows nothing while it runs, only an error if it fails: the
   // disabled buttons say it is busy without the dialog changing height.
   davAccountRequest(root, '').then(function() {
-    window.location.href = editing ? '/settings/accounts' : '/settings/accounts?account_added=1';
+    goferNav.href = editing ? '/settings/accounts' : '/settings/accounts?account_added=1';
   }).catch(function() {});
 }
 document.addEventListener('submit', function(event) {

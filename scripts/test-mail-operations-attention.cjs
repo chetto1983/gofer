@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/app.js'), 'utf8')
 function extract(name) {
@@ -26,7 +27,7 @@ function setup({ pathname = '/', stored = '', responses = [] } = {}) {
   const calls = { fetched: 0, toasts: [], timers: [] }
   const storage = { value: stored }
   let now = 100000
-  const context = vm.createContext({
+  const context = basePath.createContext({
     Date: { now: () => now },
     setTimeout: (fn, ms) => { calls.timers.push(ms); return 1 },
     document: {

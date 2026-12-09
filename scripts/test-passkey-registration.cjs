@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 // passkey-registration.js: the security page's form and the reset page's
 // "Add a passkey instead" button make a passkey the same way, the button
@@ -24,7 +25,7 @@ function page({ forms = [], resets = [], responses = [], create }) {
     constructor(form) { this.fields = form.fields }
     [Symbol.iterator]() { return this.fields[Symbol.iterator]() }
   }
-  vm.runInNewContext(source, {
+  basePath.runInNewContext(source, {
     document: {
       readyState: 'complete',
       addEventListener() {},

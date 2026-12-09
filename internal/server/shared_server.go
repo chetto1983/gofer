@@ -124,7 +124,7 @@ func RunShared(rootCtx context.Context) error {
 	}
 	log.Printf("boot: authentication mode=%s", authConfig.AuthenticationMode())
 	var setupNotice bytes.Buffer
-	if err := provisionInitialSetupToken(context.Background(), authManager, authConfig.SetupToken, &setupNotice); err != nil {
+	if err := provisionInitialSetupToken(context.Background(), authManager, httpConfig.PublicURL(nil), authConfig.SetupToken, &setupNotice); err != nil {
 		log.Fatalf("failed to provision authentication setup token: %v", err)
 	}
 	mailCredentials := mailauth.New(mailboxOAuthConfig, db, secretKey)
@@ -213,9 +213,11 @@ func RunShared(rootCtx context.Context) error {
 	compress := handler.CompressResponses
 	var handler http.Handler = h.LocaleMiddleware(views.WithListViewCookie(mux))
 	handler = authManager.Middleware(handler)
+	handler = httpConfig.RewriteBasePathBodies(handler)
 	handler = compress(handler)
 	handler = httpConfig.Middleware(handler)
 	handler = httpConfig.ClientNetworkMiddleware(authConfig.Enabled, handler)
+	handler = httpConfig.ServeUnderBasePath(handler)
 	handler = withHealth(handler, func(ctx context.Context) error {
 		return db.Read().PingContext(ctx)
 	})

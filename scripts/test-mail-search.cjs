@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 const urls = []
 const events = {}, timers = [], requests = []
@@ -17,7 +18,7 @@ const document = {getElementById(id) { return id === 'mail-list-scroll' ? {_virt
   querySelector() { return null }, addEventListener() {}}
 const window = {location, addEventListener(name, listener) { (events[name] ||= []).push(listener) }}
 const swaps = []
-const context = vm.createContext({window, document, history, URLSearchParams, Map, Set, Promise,
+const context = basePath.createContext({window, document, history, URLSearchParams, Map, Set, Promise,
   setTimeout(callback) { timers.push(callback) },
   fetch(url) { requests.push({url, ownership}); return Promise.resolve({ok: true, text() { return Promise.resolve('<div id="main-content"></div>') }}) },
   htmx: {ajax(method, url) { requests.push({url, ownership}) }, swap(target, html) { swaps.push(target) }}})

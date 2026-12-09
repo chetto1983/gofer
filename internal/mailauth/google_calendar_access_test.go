@@ -16,7 +16,7 @@ func TestGoogleAccountOAuthURLAsksForFullCalendarOnlyWhenChosen(t *testing.T) {
 	m := &Service{config: &Config{BaseURL: "https://gofer.test", GoogleClient: &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}, Scopes: googleAccountScopes()}}}
 	scopes := func(full bool) ([]string, url.Values) {
 		t.Helper()
-		parsed, err := url.Parse(m.GoogleAccountOAuthURL("state", full))
+		parsed, err := url.Parse(m.GoogleAccountOAuthURL("state", "https://gofer.test", full))
 		if err != nil {
 			t.Fatal(err)
 		}

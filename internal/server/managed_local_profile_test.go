@@ -79,7 +79,7 @@ func startConvertedManaged(t *testing.T, path string) (*managedStorage, *auth.Ma
 		t.Fatal("converted local profile refused in managed mode", err)
 	}
 	var notice strings.Builder
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &notice); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &notice); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(notice.String(), "setup_token:") {
@@ -145,7 +145,7 @@ func TestManagedStorageConvertsOpenProfileWithPasswordLink(t *testing.T) {
 	}
 	// A restart before setup replaces the link; the earlier one stops working.
 	var restarted strings.Builder
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &restarted); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &restarted); err != nil {
 		t.Fatal(err)
 	}
 	replacement := regexp.MustCompile(`reset_token: (\S+)`).FindStringSubmatch(restarted.String())
@@ -166,7 +166,7 @@ func TestManagedStorageConvertsOpenProfileWithPasswordLink(t *testing.T) {
 		t.Fatal("profile cannot sign in with its new password", err)
 	}
 	var after strings.Builder
-	if err := provisionInitialSetupToken(t.Context(), manager, "", &after); err != nil {
+	if err := provisionInitialSetupToken(t.Context(), manager, "https://gofer.example", "", &after); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(after.String(), "reset_token:") || !strings.Contains(after.String(), "same credentials") {

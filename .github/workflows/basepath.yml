@@ -1,0 +1,26 @@
+name: Base path
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Gofer's scripts must build every address through basepath.js, or they
+      # break when GOFER_BASE_URL has a path (docs/setup.md).
+      - name: Base path guard
+        run: bash scripts/basepath_guard.sh
+
+      # The runner's own Node runs the script tests; they need no packages.
+      - name: Script tests
+        run: |
+          for test in scripts/test-*.cjs; do
+            node "$test"
+          done

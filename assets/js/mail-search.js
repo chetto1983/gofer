@@ -101,7 +101,7 @@
     var path = selected ? "/mail/search" : "/folder/" + encodeURIComponent(origin)
     var url = scopeURL(path + "?" + query.toString(), selected)
     var request = selected ? url : url.replace(path, path + "/full")
-    var previous = window.location.pathname + window.location.search
+    var previous = goferPath() + window.location.search
     var previousState = history.state
     var link = document.querySelector("[data-mail-scope-navigation]")
     link.setAttribute("href", url)
@@ -120,7 +120,7 @@
       if (menuOpen && window.tui && window.tui.popover) window.tui.popover.open("mail-search-scope-menu")
     }).catch(function () {
       controller.cancelTransitionClear()
-      if (window.location.pathname + window.location.search === url) history.replaceState(previousState, "", previous)
+      if (goferPath() + window.location.search === url) history.replaceState(previousState, "", previous)
       sync()
       if (window.showGoferToast) showGoferToast({ title: goferT("js.mail.search.scope_failed"), variant: "error", duration: 5000 })
     })
@@ -134,7 +134,7 @@
   // them (VirtualMailList.moveFrom). Call it after the address changes: a
   // list for an address that has since moved on is dropped.
   function replaceList(controller, request, options) {
-    var address = window.location.pathname + window.location.search
+    var address = goferPath() + window.location.search
     var moving = !!(options && options.move && controller)
     var leaving = !controller || moving ? Promise.resolve() : controller.clearForTransition()
     var loading = fetch(request, { credentials: "same-origin", headers: { "HX-Request": "true", "HX-Target": "main-content", "HX-Current-URL": window.location.href } })
@@ -149,7 +149,7 @@
       return animation.finished.catch(function () {})
     })) : Promise.resolve()
     return Promise.all([loading, leaving, settling]).then(function (done) {
-      if (window.location.pathname + window.location.search !== address) return
+      if (goferPath() + window.location.search !== address) return
       if (moving && window.VirtualMailList) window.VirtualMailList.moveFrom = controller.captureListTransition()
       // The new rows arrive hidden and fan in once the list is set up.
       else if (window.VirtualMailList && window.VirtualMailList.fanInNext) document.documentElement.classList.add("mail-list-entering")
@@ -184,7 +184,7 @@
     var root = document.getElementById("mail-list")
     var url = new URL(address, window.location.origin)
     var selected = scopeFromAddress(url.href)
-    if (!controller || !selected || !root || url.pathname !== "/mail/search" ||
+    if (!controller || !selected || !root || goferPath(url.pathname) !== "/mail/search" ||
       !controller.container || !document.body.contains(controller.container) || typeof controller.applyFilters !== "function") return false
     controller.searchFrom = url.searchParams.get("search_from") || (controller.searchScope ? controller.searchFrom : controller.folderID)
     controller.searchScope = selected
@@ -202,17 +202,17 @@
     var heading = document.getElementById("mail-folder-name")
     if (heading) heading.textContent = goferT("js.mail.search_results")
     var link = document.querySelector("[data-mail-scope-navigation]")
-    if (link) link.setAttribute("href", url.pathname + url.search)
+    if (link) link.setAttribute("href", goferPath(url.pathname) + url.search)
     var filters = controller.readFiltersFromURL(url.search)
     controller.filters = filters
     controller.syncFilterInputs()
     if (typeof syncMailArchiveActionState === "function") syncMailArchiveActionState()
-    var before = window.location.pathname + window.location.search
+    var before = goferPath() + window.location.search
     controller.applyFilters(filters, { replace: !(options && options.move), pushUrl: true }).catch(function () {
       // The rows couldn't load: load the whole page, as before.
-      if (window.location.pathname + window.location.search !== before) return
-      history.pushState({ folder: "search", email: null }, "", url.pathname + url.search)
-      htmx.ajax("GET", url.pathname + url.search, { target: "#main-content", swap: "outerHTML" })
+      if (goferPath() + window.location.search !== before) return
+      history.pushState({ folder: "search", email: null }, "", goferPath(url.pathname) + url.search)
+      htmx.ajax("GET", goferPath(url.pathname) + url.search, { target: "#main-content", swap: "outerHTML" })
     })
     return true
   }
@@ -245,7 +245,7 @@
   function leave(controller, address, options) {
     var root = document.getElementById("mail-list")
     var url = new URL(address, window.location.origin)
-    var match = /^\/folder\/([^/]+)$/.exec(url.pathname)
+    var match = /^\/folder\/([^/]+)$/.exec(goferPath(url.pathname))
     if (!controller || !match || !root || !controller.searchScope ||
       !controller.container || !document.body.contains(controller.container) || typeof controller.applyFilters !== "function") return false
     var folderID = decodeURIComponent(match[1])
@@ -263,7 +263,7 @@
     }
     showScope(null)
     var link = document.querySelector("[data-mail-scope-navigation]")
-    if (link) link.setAttribute("href", url.pathname + url.search)
+    if (link) link.setAttribute("href", goferPath(url.pathname) + url.search)
     var folderLink = document.querySelector('aside a[hx-get="/folder/' + folderID + '"] span.truncate')
     var heading = document.getElementById("mail-folder-name")
     if (heading && folderLink) {
@@ -274,13 +274,13 @@
     controller.filters = filters
     controller.syncFilterInputs()
     if (typeof syncMailArchiveActionState === "function") syncMailArchiveActionState()
-    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks(url.pathname + url.search)
+    if (typeof syncSidebarTagLinks === "function") syncSidebarTagLinks(goferPath(url.pathname) + url.search)
     markFolder(folderID)
-    var before = window.location.pathname + window.location.search
+    var before = goferPath() + window.location.search
     controller.applyFilters(filters, { replace: !(options && options.move), pushUrl: true }).catch(function () {
-      if (window.location.pathname + window.location.search !== before) return
-      history.pushState({ folder: folderID, email: null }, "", url.pathname + url.search)
-      htmx.ajax("GET", url.pathname.replace(/^(\/folder\/[^/]+)$/, "$1/full") + url.search, { target: "#main-content", swap: "outerHTML" })
+      if (goferPath() + window.location.search !== before) return
+      history.pushState({ folder: folderID, email: null }, "", goferPath(url.pathname) + url.search)
+      htmx.ajax("GET", goferPath(url.pathname).replace(/^(\/folder\/[^/]+)$/, "$1/full") + url.search, { target: "#main-content", swap: "outerHTML" })
     })
     return true
   }

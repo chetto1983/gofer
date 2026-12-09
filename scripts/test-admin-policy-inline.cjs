@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 // A policy setting changed in its row is sent as soon as it changes, unless
 // nothing changed or the change opens the setting's dialog first (admin.js).
@@ -12,7 +13,7 @@ assert(start > 0 && end > start, 'Missing the policy row hook')
 
 const listeners = []
 const visited = []
-vm.runInNewContext(source.slice(start, end), {
+basePath.runInNewContext(source.slice(start, end), {
   document: { addEventListener(name, callback) { if (name === 'change') listeners.push(callback) } },
   window: { location: { assign(url) { visited.push(url) } } },
   encodeURIComponent,

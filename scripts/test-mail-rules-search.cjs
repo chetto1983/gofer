@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 // The rules search in Settings → Rules uses the folder picker's filter
 // (folder-picker.js) through filterMailRules in settings.js.
@@ -93,7 +94,7 @@ const history = {state: null, replaceState(state, title, url) { const [pathname,
 const mailRuleOrder = {id: row => row.getAttribute('data-mail-rule-id'), selected: () => false}
 const goferT = (key, values) => key + (values ? JSON.stringify(values) : '')
 const goferTn = (key, n, values) => key + ':' + n + JSON.stringify(values)
-const context = vm.createContext({window, document, history, URLSearchParams, mailRuleStill: () => !motion, mailRuleOrder, goferT, goferTn, Event: class { constructor(type) { this.type = type } }})
+const context = basePath.createContext({window, document, history, URLSearchParams, mailRuleStill: () => !motion, mailRuleOrder, goferT, goferTn, Event: class { constructor(type) { this.type = type } }})
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/folder-picker.js'), 'utf8'), context)
 vm.runInContext(settings.slice(start, end), context)
 const type = text => {

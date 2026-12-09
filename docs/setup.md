@@ -48,6 +48,16 @@ Set `GOFER_GOOGLE_FONTS=true` to let people pick text and heading fonts from the
 
 Runtime data is stored in `data/` by default. Protect the data directory, configuration, and secrets, and back them up together before upgrades. Shared databases apply schema migrations at startup, and managed mode converts them to per-user storage as described in [pre-0.5.0-migration.md](./pre-0.5.0-migration.md). Going back to an older version may require restoring its matching backup, and the retained shared database does not include changes made after conversion. I recommend testing your providers and access setup before relying on Gofer for anything critical.
 
+## under a path
+
+Gofer can share a host name with another app. Give `GOFER_BASE_URL` a path, such as `https://example.com/MailClient`, and have your proxy send everything under `/MailClient/` to Gofer with the path unchanged. Gofer answers `/MailClient` with a redirect to `/MailClient/` and refuses anything outside the path. Its pages, links, redirects, cookies, sign-in callbacks, invitation links and the Outlook webhook (`/MailClient/webhooks/outlook`) all carry the path. Register the Google and Microsoft callbacks with it too.
+
+Three things stay at the root of the host name, where MCP clients and health checks look for them: `/mcp`, its `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` metadata, and `/healthz`. Route those to Gofer as well. Under the path they are not found. Gofer's own MCP sign-in (`/oauth/...`, used in personal and open installations without `GOFER_MCP_ISSUER`) is not supported under a path; use an external issuer (docs/mcp.md).
+
+The path is letters, digits, `.`, `_`, `~` and `-`, one or more segments. Its first segment must not be one Gofer uses for its own routes, such as `api`, `assets`, `auth` or `email`: Gofer doesn't check this, and would take its own links for links already under the path.
+
+Gofer's scripts build every address through `goferURL`, `goferPath` and `goferNav` (`assets/js/basepath.js`, loaded first on every page). `scripts/basepath_guard.sh` fails the build when a script reads or sets the page address another way; a line it should let through ends with `// basepath-guard: ok` and the reason.
+
 ## outlook change notifications
 
 Outlook accounts watch the folders you put under **IMAP IDLE** in **Settings → Sync and unified folders & tags** on Microsoft's IMAP server with IDLE, and get their new mail as it arrives. The other folders, calendars and contacts are checked on a schedule, and more often while Gofer is open. Accounts connected before Gofer asked for IMAP access have to be reconnected once, from their ⋮ menu, before their folders can be watched. If your installation is reachable from the internet over HTTPS, Microsoft can instead tell Gofer about changes in any folder as they happen. Set `GOFER_OUTLOOK_WEBHOOKS=true` and Gofer subscribes each Outlook account that receives mail, renews the subscriptions in the background, and syncs an account when Microsoft reports a change. This needs:

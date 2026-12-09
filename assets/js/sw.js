@@ -1,4 +1,11 @@
-importScripts("/assets/js/notification-avatar.js")
+// The worker is registered at <base path>/sw.js, so its scope names the path
+// Gofer is served under, "" at the root. withBase puts it on a root path once.
+var BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "")
+function withBase(path) {
+  if (path.charAt(0) !== "/" || path.charAt(1) === "/" || path === BASE || path.indexOf(BASE + "/") === 0) return path
+  return BASE + path
+}
+importScripts(BASE + "/assets/js/notification-avatar.js")
 
 // This worker only handles notifications, so updates can activate while a
 // Gofer tab remains open without changing its page or network requests.
@@ -13,14 +20,14 @@ self.addEventListener("push", function (event) {
   }
 
   var title = data.title || "Gofer"
-  var icon = data.icon || data.avatar_url || "/assets/logo.png"
+  var icon = withBase(data.icon || data.avatar_url || "/assets/logo.png")
   var options = {
     body: typeof data.body === "string" ? data.body : "New notification",
     icon: icon,
-    badge: "/assets/logo.png",
+    badge: withBase("/assets/logo.png"),
     tag: data.tag || "gofer-notification",
     data: {
-      url: data.url || "/",
+      url: withBase(data.url || "/"),
       folderID: data.folder_id || "",
     },
   }
@@ -33,12 +40,15 @@ self.addEventListener("push", function (event) {
 
 self.addEventListener("notificationclick", function (event) {
   event.notification.close()
-  var targetURL = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href
+  var targetURL = new URL((event.notification.data && event.notification.data.url) || BASE + "/", self.location.origin).href
 
   event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clientList) {
     for (var i = 0; i < clientList.length; i++) {
       var client = clientList[i]
-      if (client.url && new URL(client.url).origin === self.location.origin) {
+      // Another site may share the origin, under its other paths: only
+      // Gofer's own pages are navigated.
+      var address = client.url && new URL(client.url)
+      if (address && address.origin === self.location.origin && address.pathname.indexOf(BASE + "/") === 0) {
         client.navigate(targetURL)
         return client.focus()
       }

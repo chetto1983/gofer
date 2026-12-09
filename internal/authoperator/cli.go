@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -262,7 +261,7 @@ func runInvitationCreation(ctx context.Context, options invitationOptions, mutat
 			"user_id: %s\nusername: %s\nexpires_at: %s\nenrollment_url: %s\ninvitation_token: %s\n",
 			printableField(invitation.User.ID), printableField(invitation.User.Username),
 			invitation.Token.ExpiresAt.UTC().Format(time.RFC3339),
-			strings.TrimRight(httpConfig.BaseURL, "/")+path, invitation.Token.Token,
+			httpConfig.PublicURL(nil)+path, invitation.Token.Token,
 		); err != nil {
 			return fmt.Errorf("write invitation: %w", err)
 		}

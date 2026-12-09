@@ -589,7 +589,7 @@
 
   // Small steps that used to be written inline.
   window.goferNavigate = function (path) {
-    if (typeof path === "string" && path.charAt(0) === "/" && path.charAt(1) !== "/") window.location.href = path
+    if (typeof path === "string" && path.charAt(0) === "/" && path.charAt(1) !== "/") goferNav.href = path
   }
   window.goferClickElement = function (selector) {
     var element = document.querySelector(selector)

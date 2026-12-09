@@ -26,7 +26,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	provider := strings.TrimSpace(r.FormValue("provider"))
-	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", false); err != nil {
+	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", "", false); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), 400)
 		return
 	}
@@ -113,7 +113,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, microsoftDeviceSignInLocation(state), http.StatusSeeOther)
 		return
 	}
-	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, r.FormValue("calendar_access") == "full")
+	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, h.publicURL(r), r.FormValue("calendar_access") == "full")
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.mailbox_oauth_provider_is_not_configured"), 400)
 		return

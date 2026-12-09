@@ -476,7 +476,7 @@ document.addEventListener("DOMContentLoaded", function () {
       endAppSwitching()
       if (mode === "mail") {
         var url = new URL(address, location.href)
-        var path = /^\/folder\/[^/]+\/([^/]+)$/.exec(url.pathname)
+        var path = /^\/folder\/[^/]+\/([^/]+)$/.exec(goferPath(url.pathname))
         var id = url.searchParams.get("email") || (path && decodeURIComponent(path[1]))
         if (id && window.htmx) {
           preserveMailListSelectionFor = id
@@ -492,7 +492,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (mail && !virtualMailList) {
         if (parseInt(mail.dataset.totalCount, 10) < 0) {
           mail.setAttribute("data-load-folder", "")
-          var selectedPath = /^\/folder\/[^/]+\/([^/]+)$/.exec(location.pathname)
+          var selectedPath = /^\/folder\/[^/]+\/([^/]+)$/.exec(goferPath())
           var selected = new URLSearchParams(location.search).get("email") || (selectedPath && decodeURIComponent(selectedPath[1]))
           if (selected) document.body.setAttribute("data-initial-email-id", selected)
         }
@@ -1281,7 +1281,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var searchURL = new URL(panel.getAttribute("data-contact-sync-location-search-url") || "", window.location.origin)
       searchURL.searchParams.set("query", query)
       button.disabled = true
-      fetch(searchURL.pathname + searchURL.search, { headers: { "Accept": "text/html" } }).then(function (res) {
+      fetch(goferPath(searchURL.pathname) + searchURL.search, { headers: { "Accept": "text/html" } }).then(function (res) {
         if (!res.ok) return res.text().then(function (text) { throw new Error(text || goferT("js.contacts.sync_setup.account_search_failed")) })
         return res.text()
       }).then(function (html) {
@@ -1543,7 +1543,7 @@ document.addEventListener("DOMContentLoaded", function () {
           if (window.tui && window.tui.dialog) window.tui.dialog.close(form.getAttribute("data-contact-edit-dialog"))
           var newLocation = data.location || "/contacts?contact=" + encodeURIComponent(data.contact_id)
           window.setTimeout(function () {
-            if (typeof htmx === "undefined") { window.location.href = newLocation; return }
+            if (typeof htmx === "undefined") { goferNav.href = newLocation; return }
             htmx.ajax("GET", newLocation, { target: "#main-content", swap: "outerHTML" }).then(function () {
               history.pushState({ contacts: true, contact: data.contact_id }, "", newLocation)
             })
@@ -3129,7 +3129,7 @@ document.addEventListener("DOMContentLoaded", function () {
         return
       }
       if (action === "download") {
-        if (target) window.location.href = "/api/messages/" + encodeURIComponent(target.id) + "/source?download=1"
+        if (target) goferNav.href = "/api/messages/" + encodeURIComponent(target.id) + "/source?download=1"
         return
       }
       if (action === "source") {
@@ -4286,7 +4286,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (new URLSearchParams(window.location.search).get("resolve") === "1" && document.querySelector("[data-contacts-sidebar-unresolved]")) {
         var resolveURL = new URL(window.location.href)
         resolveURL.searchParams.delete("resolve")
-        history.replaceState(history.state, "", resolveURL.pathname + resolveURL.search + resolveURL.hash)
+        history.replaceState(history.state, "", goferPath(resolveURL.pathname) + resolveURL.search + resolveURL.hash)
         openContactResolver()
       }
 
@@ -4330,11 +4330,11 @@ document.addEventListener("DOMContentLoaded", function () {
         copyContactEmail(target.email)
       } else if (action === "messages" && target.email) {
         // The contact page's "See all" for its recent activity.
-        window.location.href = "/?participant=" + encodeURIComponent(target.email)
+        goferNav.href = "/?participant=" + encodeURIComponent(target.email)
       } else if (action === "edit") {
         openContactEditor(target.id)
       } else if (action === "export") {
-        window.location.href = "/api/contacts/" + encodeURIComponent(target.id) + "/export"
+        goferNav.href = "/api/contacts/" + encodeURIComponent(target.id) + "/export"
       } else if (action === "delete") {
         moveContactsToTrash([target.id], target.name || target.email)
       } else if (action === "restore") {
@@ -4574,7 +4574,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // The rules that move mail into a folder, in Settings → Rules.
     function openFolderRules(target) {
-      window.location.assign("/settings/rules?folder=" + encodeURIComponent(target.folderID))
+      goferNav.assign("/settings/rules?folder=" + encodeURIComponent(target.folderID))
     }
 
     // Hiding a folder or a tag only takes it out of the sidebar, so the
@@ -8317,7 +8317,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       refreshMailSidebarBody()
       setTimeout(function () {
-        if (window.location.pathname === "/settings/accounts" && window.htmx && document.getElementById("main-content")) {
+        if (goferPath() === "/settings/accounts" && window.htmx && document.getElementById("main-content")) {
           htmx.ajax("GET", "/settings/accounts", { target: "#main-content", swap: "outerHTML" })
         } else if (card) {
           card.remove()
@@ -8466,7 +8466,7 @@ document.addEventListener("DOMContentLoaded", function () {
     params.delete("account_reconnected")
     if (errorMessage) params.delete("error")
     var query = params.toString()
-    var cleanURL = window.location.pathname + (query ? "?" + query : "") + window.location.hash
+    var cleanURL = goferPath() + (query ? "?" + query : "") + window.location.hash
     window.history.replaceState(window.history.state, "", cleanURL)
   }
 
@@ -8914,7 +8914,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var raw = active.getAttribute("hx-get") || ""
     try {
       var parsed = new URL(raw, window.location.origin)
-      return decodeURIComponent(parsed.pathname.replace(/^\/folder\//, ""))
+      return decodeURIComponent(goferPath(parsed.pathname).replace(/^\/folder\//, ""))
     } catch (_) {
       return raw.replace("/folder/", "").split("?")[0]
     }
@@ -9368,7 +9368,7 @@ document.addEventListener("DOMContentLoaded", function () {
     notification.onclick = function () {
       window.focus()
       if (document.querySelector("[data-contacts-sidebar-unresolved]")) document.body.dispatchEvent(new CustomEvent("contacts-open-resolver"))
-      else window.location.href = "/contacts?resolve=1"
+      else goferNav.href = "/contacts?resolve=1"
       notification.close()
     }
   }
@@ -9389,7 +9389,7 @@ document.addEventListener("DOMContentLoaded", function () {
     })
     notification.onclick = function () {
       window.focus()
-      if (notification.data && notification.data.url && notification.data.url.charAt(0) === "/") window.location.href = notification.data.url
+      if (notification.data && notification.data.url && notification.data.url.charAt(0) === "/") goferNav.href = notification.data.url
       notification.close()
     }
   }
@@ -9462,7 +9462,7 @@ document.addEventListener("DOMContentLoaded", function () {
       notification.onclick = function () {
         window.focus()
         if (notification.data && notification.data.folderID) {
-          window.location.href = "/folder/" + encodeURIComponent(notification.data.folderID)
+          goferNav.href = "/folder/" + encodeURIComponent(notification.data.folderID)
         }
         notification.close()
       }
@@ -9521,7 +9521,7 @@ document.addEventListener("DOMContentLoaded", function () {
       dismissible: true,
       actions: [{ label: goferT("js.contacts.unresolved.open"), onClick: function () {
         if (document.querySelector("[data-contacts-sidebar-unresolved]")) document.body.dispatchEvent(new CustomEvent("contacts-open-resolver"))
-        else window.location.href = "/contacts?resolve=1"
+        else goferNav.href = "/contacts?resolve=1"
       } }],
     })
     showBrowserTabContactsUnresolved(title)
@@ -10032,7 +10032,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var initialEmailId = document.body ? (document.body.getAttribute("data-initial-email-id") || "") : ""
     if (document.body) document.body.removeAttribute("data-initial-email-id")
     var path = "/folder/" + folderID + (initialEmailId ? "/" + initialEmailId : "")
-    if (window.location.pathname !== path) {
+    if (goferPath() !== path) {
       history.replaceState({ folder: folderID, email: initialEmailId || null }, "", path + window.location.search)
     }
     if (typeof htmx !== "undefined") {
@@ -10173,7 +10173,7 @@ document.addEventListener("DOMContentLoaded", function () {
       try {
         var parsed = new URL(raw, window.location.origin)
         return {
-          folderID: decodeURIComponent(parsed.pathname.replace(/^\/folder\//, "")) || "inbox",
+          folderID: decodeURIComponent(goferPath(parsed.pathname).replace(/^\/folder\//, "")) || "inbox",
           search: parsed.search || "",
         }
       } catch (_) {
@@ -10301,10 +10301,10 @@ document.addEventListener("DOMContentLoaded", function () {
   function openSidebarTag(link) {
     var url = new URL(link.getAttribute("href"), window.location.origin)
     var origin = ""
-    if (window.location.pathname === "/mail/search") origin = new URLSearchParams(window.location.search).get("search_from") || ""
+    if (goferPath() === "/mail/search") origin = new URLSearchParams(window.location.search).get("search_from") || ""
     else if (virtualMailList && virtualMailList.folderID && virtualMailList.folderID !== "search") origin = virtualMailList.folderID
     if (origin) url.searchParams.set("search_from", origin)
-    var address = url.pathname + url.search
+    var address = goferPath(url.pathname) + url.search
     document.dispatchEvent(new CustomEvent("gofer:mail-folder-clicked", { detail: { folderID: "search" } }))
     if (document.querySelector("[data-compose-pane]")) {
       collapseComposeFullWidth()
@@ -10490,9 +10490,9 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function rememberSectionLocation(mode) {
-    if (!isSectionPath(mode, location.pathname)) return
+    if (!isSectionPath(mode, goferPath())) return
     var locations = sectionLocations()
-    locations[mode] = location.pathname + location.search
+    locations[mode] = goferPath() + location.search
     try { sessionStorage.setItem("gofer:section-locations", JSON.stringify(locations)) } catch (_) {}
     pointSectionButton(mode, locations[mode])
   }
@@ -10501,8 +10501,8 @@ document.addEventListener("DOMContentLoaded", function () {
   // email live in the path, which only the index takes as parameters.
   function sectionRequestURL(mode, address) {
     var url = new URL(address, location.href)
-    var mail = mode === "mail" && /^\/folder\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname)
-    if (!mail) return url.pathname + url.search
+    var mail = mode === "mail" && /^\/folder\/([^/]+)(?:\/([^/]+))?$/.exec(goferPath(url.pathname))
+    if (!mail) return goferPath(url.pathname) + url.search
     url.searchParams.set("folder", decodeURIComponent(mail[1]))
     if (mail[2]) url.searchParams.set("email", decodeURIComponent(mail[2]))
     return "/?" + url.searchParams.toString()
@@ -10510,7 +10510,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function pointSectionButton(mode, address) {
     var button = document.querySelector('[data-sidebar-app-button="' + mode + '"]')
-    if (!button || !address || !isSectionPath(mode, new URL(address, location.href).pathname)) return
+    if (!button || !address || !isSectionPath(mode, goferPath(new URL(address, location.href).pathname))) return
     var requestURL = sectionRequestURL(mode, address)
     if (button.getAttribute("hx-push-url") === address && button.getAttribute("hx-get") === requestURL) return
     button.setAttribute("href", address)
@@ -10525,7 +10525,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var button = document.querySelector('[data-sidebar-app-button="' + mode + '"]')
     var address = button && new URL(button.getAttribute("hx-push-url") || button.getAttribute("href") || "/", location.href)
     if (!address) return false
-    if (mode === "mail") return /^\/folder\/[^/]+\/[^/]+$/.test(address.pathname) || !!address.searchParams.get("email")
+    if (mode === "mail") return /^\/folder\/[^/]+\/[^/]+$/.test(goferPath(address.pathname)) || !!address.searchParams.get("email")
     if (mode === "contacts") return !!address.searchParams.get("contact") || address.searchParams.get("new") === "1"
     return false
   }
@@ -10581,7 +10581,7 @@ document.addEventListener("DOMContentLoaded", function () {
       var href = btn.getAttribute("href")
       var mode = btn.dataset.sidebarAppButton
       var sidebar = document.getElementById("sidebar-app-body")
-      var samePath = href && new URL(href, window.location.href).pathname === window.location.pathname
+      var samePath = href && new URL(href, window.location.href).pathname === window.location.pathname // basepath-guard: ok, both sides are addresses the browser resolved
       if (sidebar && sidebar.dataset.sidebarAppBody === mode && (request || samePath)) {
         e.preventDefault()
         e.stopPropagation()
@@ -10603,7 +10603,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (btn.hasAttribute("hx-get") && typeof htmx !== "undefined") return
       e.preventDefault()
       showAppSwitchPending(mode)
-      window.location.href = href
+      goferNav.href = href
     }, true)
     document.body.addEventListener("htmx:beforeRequest", function (event) {
       var detail = event.detail
@@ -11717,7 +11717,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var time = escapeHTML(preview.time || "")
     var subject = escapeHTML(preview.subject || "")
     var avatar = avatarSrc
-      ? '<img src="' + avatarSrc + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
+      ? '<img src="' + escapeHTML(goferURL(preview.avatar)) + '" alt="" class="mail-view-avatar size-11 rounded-full object-cover shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]">'
       : '<div class="mail-view-avatar size-11 rounded-full bg-gradient-to-b from-amber-700/70 to-amber-900/70 flex items-center justify-center text-sm font-bold text-amber-100 shrink-0 shadow-[0_2px_6px_rgba(0,0,0,0.2)]' + (initials ? '' : ' animate-pulse') + '">' + initials + '</div>'
     var senderHTML =
       '<div class="mail-view-sender flex items-start gap-4">' +
@@ -12582,7 +12582,7 @@ function showMailOperationsAttentionToast(data) {
   var key = "gofer.mailOperations.attentionSeen"
   var seen = ""
   try { seen = window.localStorage.getItem(key) || "" } catch (_) {}
-  if (!mailOperationsAttentionToastWanted(data, window.location.pathname, seen)) return
+  if (!mailOperationsAttentionToastWanted(data, goferPath(), seen)) return
   try { window.localStorage.setItem(key, data.fingerprint) } catch (_) {}
   if (typeof showGoferToast !== "function") return
   showGoferToast({
@@ -12600,7 +12600,7 @@ function showMailOperationsAttentionToast(data) {
         var toast = document.getElementById("mail-operations-attention-toast")
         if (toast && typeof dismissGoferToast === "function") dismissGoferToast(toast)
         if (typeof window.goferNavigate === "function") window.goferNavigate("/settings/operations")
-        else window.location.href = "/settings/operations"
+        else goferNav.href = "/settings/operations"
       },
     }],
   })
@@ -13367,7 +13367,7 @@ function syncSidebarTagLinks(address) {
   var aside = document.querySelector("aside")
   if (!aside) return
   var at = new URL(address || window.location.href, window.location.origin)
-  var onSearch = at.pathname === "/mail/search"
+  var onSearch = goferPath(at.pathname) === "/mail/search"
   var current = at.searchParams
   var keys = ["scope", "scope_account_id", "exclude_spam_trash", "tag", "tag_account_id"]
   var links = aside.querySelectorAll("a[data-sidebar-tag-filter]")
@@ -15044,7 +15044,7 @@ function showCalendarDay(calendar, date) {
   })
   var refresh = calendar.querySelector("[data-calendar-cache-refresh]")
   if (refresh) setLink(refresh, calendarViewURL("day", date) + "&cache=1")
-  if (window.location.pathname === "/calendar") history.replaceState(history.state, "", calendarViewURL("day", date))
+  if (goferPath() === "/calendar") history.replaceState(history.state, "", calendarViewURL("day", date))
   initializeCalendarDaySelection()
   slideCalendarShownDay(calendar, from, date)
   document.getElementById("calendar-agenda-list").scrollTop = 0
@@ -18172,7 +18172,7 @@ function refreshCalendarSidebar() {
     scroll: nav ? nav.scrollTop : 0,
     open: Array.from(body.querySelectorAll('[data-calendar-other-sources][data-tui-collapsible-state="open"]')).map(function (root) { return root.dataset.calendarOtherSources }),
   }
-  window.htmx.ajax("GET", window.location.pathname + window.location.search, { target: body, select: "#sidebar-app-body", swap: "outerHTML" }).then(updateCalendarSyncPresentation)
+  window.htmx.ajax("GET", goferPath() + window.location.search, { target: body, select: "#sidebar-app-body", swap: "outerHTML" }).then(updateCalendarSyncPresentation)
 }
 
 document.body.addEventListener("htmx:afterSwap", function () {
@@ -18247,7 +18247,7 @@ function offerFullCalendarAccess(data, action) {
     var form = document.createElement("form")
     form.method = "POST"
     form.action = "/api/accounts/oauth2/authorize"
-    var fields = { flow_action: "reconnect", provider: "gmail", email_address: data.calendarAccountEmail || "", display_name: data.calendarAccountName || "", calendar_access: "full", return_to: window.location.pathname + window.location.search }
+    var fields = { flow_action: "reconnect", provider: "gmail", email_address: data.calendarAccountEmail || "", display_name: data.calendarAccountName || "", calendar_access: "full", return_to: goferPath() + window.location.search }
     Object.keys(fields).forEach(function (key) {
       var input = document.createElement("input")
       input.type = "hidden"
@@ -19031,7 +19031,7 @@ document.addEventListener("submit", function (event) {
       description: result.writing ? goferT("js.contacts.place.writing") : "",
       variant: "success", icon: "success", position: "bottom-right", duration: 5000, dismissible: true,
     })
-    if (result.location) window.location.href = result.location
+    if (result.location) goferNav.href = result.location
   }).catch(function (error) {
     done()
     showGoferToast({ title: failed, description: error && error.message ? error.message : goferT("js.common.please_try_again"), variant: "error", icon: "error", position: "bottom-right", duration: 10000, dismissible: true })
@@ -19380,7 +19380,7 @@ function handleContactSidebarSyncResult(event) {
     dismissible: true,
   })
   if (ok && window.htmx) {
-    htmx.ajax("GET", window.location.pathname + window.location.search, { target: "#main-content", swap: "outerHTML" })
+    htmx.ajax("GET", goferPath() + window.location.search, { target: "#main-content", swap: "outerHTML" })
   }
 }
 
@@ -23049,7 +23049,7 @@ function composeCreateLink(el) {
         // The selection becomes the link, keeping its formatting.
         document.execCommand("createLink", false, url)
       } else {
-        document.execCommand("insertHTML", false, '<a href="' + _escapeComposeHTML(url) + '">' + _escapeComposeHTML(shown) + "</a>")
+        document.execCommand("insertHTML", false, '<a href="' + _escapeComposeHTML(url) + '">' + _escapeComposeHTML(shown) + "</a>") // basepath-guard: ok, the address the person typed
       }
     }
     syncComposeEditor(editor)
@@ -26147,7 +26147,7 @@ function parseMailtoIntent(raw) {
     return (headers[name] || []).filter(function (value) { return String(value || "").trim() }).join(", ")
   }
 
-  var pathRecipients = mailtoDecodedPath(parsed.pathname)
+  var pathRecipients = mailtoDecodedPath(goferPath(parsed.pathname))
   var to = [pathRecipients, joinedHeader("to")].filter(Boolean).join(", ")
   var cc = joinedHeader("cc")
   var bcc = joinedHeader("bcc")
@@ -26175,7 +26175,7 @@ function clearMailtoIntentFromURL() {
   try {
     var clean = new URL(window.location.href)
     clean.searchParams.delete("mailto")
-    window.history.replaceState(window.history.state, "", clean.pathname + clean.search + clean.hash)
+    window.history.replaceState(window.history.state, "", goferPath(clean.pathname) + clean.search + clean.hash)
   } catch (_) {}
 }
 
@@ -26353,7 +26353,7 @@ function openComposeInMain(fullWidth, instantFullWidth) {
   }
 
   if (typeof htmx === "undefined") {
-    window.location.href = "/"
+    goferNav.href = "/"
     return
   }
 
@@ -26715,7 +26715,7 @@ function showMissingFolderToast(missing, title, extra) {
 // openFolderRolesSettings goes to the accounts settings, with the folder roles
 // of accountID open.
 function openFolderRolesSettings(accountID) {
-  window.location.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
+  goferNav.href = "/settings/accounts?folder_roles=" + encodeURIComponent(accountID)
 }
 
 function deleteMessage(emailId) {
@@ -28087,7 +28087,7 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 else resumeMailTransferToasts()
 
 function onMailTransfersPage() {
-  return window.location.pathname.indexOf("/settings/export-import") === 0
+  return goferPath().indexOf("/settings/export-import") === 0
 }
 
 function followMailTransfer(entry, resumed) {
@@ -28122,7 +28122,7 @@ function followMailTransfer(entry, resumed) {
       width: "min(24rem, calc(100vw - 2rem))",
       progress: progress,
       actions: [
-        { label: goferT("js.mail.transfer.details"), onClick: function () { window.location.href = "/settings/export-import" } },
+        { label: goferT("js.mail.transfer.details"), onClick: function () { goferNav.href = "/settings/export-import" } },
         { label: goferT("js.common.cancel"), onClick: cancel },
         { label: goferT("js.compose.attachments.hide"), onClick: hide },
       ],
@@ -28226,7 +28226,7 @@ function refreshMailListAfterTransfer() {
 
 function showMailTransferResult(toastID, sum, info) {
   var messages = function (n) { return goferTn("js.mail.count.emails", n) }
-  var details = { label: goferT("js.mail.transfer.details"), onClick: function () { window.location.href = "/settings/export-import" } }
+  var details = { label: goferT("js.mail.transfer.details"), onClick: function () { goferNav.href = "/settings/export-import" } }
   if (info.paused) {
     showGoferToast({
       id: toastID,
@@ -28364,7 +28364,7 @@ function emailBodyFrameFor(source) {
 function downloadEmailFile(emailId, href) {
   var url
   try { url = new URL(String(href || ""), window.location.href) } catch (err) { return }
-  var match = url.pathname.match(/^\/api\/message-file\/(?:inline|remote)\/(\d+)\//)
+  var match = goferPath(url.pathname).match(/^\/api\/message-file\/(?:inline|remote)\/(\d+)\//)
   if (url.origin !== window.location.origin || !match || match[1] !== String(emailId)) return
   var link = document.createElement("a")
   link.href = url.href
@@ -28628,12 +28628,12 @@ function applyEmailBodyTheme(targetFrame) {
 // leaving the message. After the first load the frame's location is replaced instead,
 // and the current address is kept in data-body-src, since src then goes stale.
 function setEmailBodyFrameSrc(iframe, url) {
-  var absolute = new URL(url, window.location.origin).toString()
+  var absolute = new URL(goferURL(url), window.location.origin).toString()
   iframe._bodyReported = false
   clearTimeout(iframe._bodySilenceTimer)
   if (iframe.getAttribute("src") && iframe.contentWindow) {
     try {
-      iframe.contentWindow.location.replace(absolute)
+      iframe.contentWindow.location.replace(goferURL(absolute))
       iframe.dataset.bodySrc = absolute
       return
     } catch (e) {}
@@ -30618,11 +30618,11 @@ function runContactsSidebarAction(action, target) {
   var place = target.place
   if (action === "new-here") openNewContactIn(place)
   else if (action === "import-here") openContactImportIn(place)
-  else if (action === "export-here") window.location.assign("/api/contacts/export?stored_in=" + encodeURIComponent(place))
-  else if (action === "export-all") window.location.assign("/api/contacts/export")
+  else if (action === "export-here") goferNav.assign("/api/contacts/export?stored_in=" + encodeURIComponent(place))
+  else if (action === "export-all") goferNav.assign("/api/contacts/export")
   else if (action === "sync-now") syncContactAccountNow(target)
   else if (action === "find-books") openContactOtherBooks(target.accountID, true)
-  else if (action === "account-settings") window.location.assign("/settings/accounts?edit=" + encodeURIComponent(target.accountID))
+  else if (action === "account-settings") goferNav.assign("/settings/accounts?edit=" + encodeURIComponent(target.accountID))
   else if (action === "stop-syncing") openContactBookStop(target)
 }
 
@@ -30672,7 +30672,7 @@ function syncContactAccountNow(target) {
 // Draws the contacts sidebar again, as the server has it now: after Gofer
 // starts or stops syncing an address book.
 function refreshContactsSidebar() {
-  return fetch(window.location.pathname + window.location.search, { headers: { "HX-Request": "true", "HX-Target": "mail-list" } })
+  return fetch(goferPath() + window.location.search, { headers: { "HX-Request": "true", "HX-Target": "mail-list" } })
     .then(function (response) { return response.ok ? response.text() : "" })
     .then(function (html) {
       var fresh = html && new DOMParser().parseFromString(html, "text/html").getElementById("sidebar-app-body")

@@ -109,7 +109,7 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if err := app.auth.SetUserStorage(s.routing); err != nil {
 		return nil, err
 	}
-	if err := provisionInitialSetupToken(ctx, app.auth, authConfig.SetupToken, &app.setupNotice); err != nil {
+	if err := provisionInitialSetupToken(ctx, app.auth, app.httpConfig.PublicURL(nil), authConfig.SetupToken, &app.setupNotice); err != nil {
 		return nil, err
 	}
 	mailConfig := mailauth.LoadConfig(app.httpConfig.BaseURL, authConfig.Enabled)
@@ -187,7 +187,7 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	app.auth.StartSessionCleanup(ctx)
 	app.flows.StartCleanup(ctx)
 	app.notifications.Start(ctx)
-	app.handler = app.httpConfig.ClientNetworkMiddleware(authConfig.Enabled, app.httpConfig.Middleware(handler.CompressResponses(app.auth.Middleware(app.mailbox.LocaleMiddleware(views.WithListViewCookie(mux))))))
+	app.handler = app.httpConfig.ServeUnderBasePath(app.httpConfig.ClientNetworkMiddleware(authConfig.Enabled, app.httpConfig.Middleware(handler.CompressResponses(app.httpConfig.RewriteBasePathBodies(app.auth.Middleware(app.mailbox.LocaleMiddleware(views.WithListViewCookie(mux))))))))
 	return app, nil
 }
 

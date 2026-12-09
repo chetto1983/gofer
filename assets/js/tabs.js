@@ -247,12 +247,12 @@
       if (!isLocalTabs && basePath) {
         const first = container.querySelector("[data-tui-tabs-trigger]");
         const tabPath = first && first.getAttribute("data-tui-tabs-value") === value ? basePath : basePath + value;
-        if (window.location.pathname !== tabPath) {
+        if (goferPath() !== tabPath) {
           history.pushState({ pathTab: value }, "", tabPath + window.location.search);
         }
-      } else if (!isLocalTabs && window.location.pathname.startsWith("/settings")) {
+      } else if (!isLocalTabs && goferPath().startsWith("/settings")) {
         var url = "/settings/" + value;
-        if (window.location.pathname !== url) {
+        if (goferPath() !== url) {
           history.pushState({ settingsTab: value }, "", url);
         }
       }
@@ -313,12 +313,12 @@
 
   window.addEventListener("popstate", (e) => {
     const pathTabs = Array.from(document.querySelectorAll("[data-tui-tabs][data-tui-tabs-path]")).find((container) =>
-      window.location.pathname.startsWith(container.getAttribute("data-tui-tabs-path").replace(/\/$/, "")),
+      goferPath().startsWith(container.getAttribute("data-tui-tabs-path").replace(/\/$/, "")),
     );
     if (pathTabs) {
       const basePath = pathTabs.getAttribute("data-tui-tabs-path");
       const first = pathTabs.querySelector("[data-tui-tabs-trigger]");
-      const suffix = window.location.pathname.slice(basePath.length).replace(/\/$/, "");
+      const suffix = goferPath().slice(basePath.length).replace(/\/$/, "");
       const pathValue = suffix || (first && first.getAttribute("data-tui-tabs-value"));
       const pathTabsId = pathTabs.getAttribute("data-tui-tabs-id");
       if (pathTabsId && pathValue) {
@@ -327,7 +327,7 @@
       return;
     }
 
-    if (!window.location.pathname.startsWith("/settings")) return;
+    if (!goferPath().startsWith("/settings")) return;
     if (!e.state || !e.state.settingsTab) return;
     var tab = e.state.settingsTab;
     var container = document.querySelector("[data-tui-tabs]:not([data-tui-tabs-local])");

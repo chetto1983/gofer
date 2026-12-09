@@ -1425,7 +1425,7 @@ function keepMailRulesFolderInAddress(folder) {
   if (folder) params.set("folder", folder)
   else params.delete("folder")
   var query = params.toString()
-  history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
+  history.replaceState(history.state, "", goferPath() + (query ? "?" + query : "") + window.location.hash)
 }
 
 // mailRuleRowsShown are the rules the search shows.
@@ -2003,7 +2003,7 @@ function _signatureImageAttribute(tag, name) {
 // image, or with a size as an <img> tag. alt is Markdown already.
 function signatureImageMarkdown(alt, src, width, height) {
   if (!width && !height) return "![" + alt + "](" + _composeMarkdownURL(src) + ")"
-  var attrs = ' src="' + _escapeComposeHTML(src) + '" alt="' + _escapeComposeHTML(alt.replace(/\\(.)/g, "$1")) + '"'
+  var attrs = ' src="' + _escapeComposeHTML(src) + '" alt="' + _escapeComposeHTML(alt.replace(/\\(.)/g, "$1")) + '"' // basepath-guard: ok, Markdown text, not a page's markup
   if (width) attrs += ' width="' + _escapeComposeHTML(width) + '"'
   if (height) attrs += ' height="' + _escapeComposeHTML(height) + '"'
   return "<img" + attrs + ">"
@@ -2718,10 +2718,10 @@ function normalizeSettingsTab(tab) {
 }
 
 function setupSettingsHistory() {
-  if (!window.location.pathname.startsWith("/settings")) return
-  var parts = window.location.pathname.replace(/\/+$/, "").split("/")
+  if (!goferPath().startsWith("/settings")) return
+  var parts = goferPath().replace(/\/+$/, "").split("/")
   var tab = normalizeSettingsTab(parts[2] || "accounts")
-  history.replaceState({ settingsTab: tab }, "", window.location.pathname)
+  history.replaceState({ settingsTab: tab }, "", goferPath())
 }
 
 function setupSettingsSidebar() {
@@ -2801,7 +2801,7 @@ function setupEmailLinkHandler() {
         token = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(36).slice(2)
         window.localStorage.setItem("gofer_mailto_handler_test_token", token)
       } catch (_) {}
-      window.location.href = "mailto:?x-gofer-handler-test=" + encodeURIComponent(token)
+      goferNav.href = "mailto:?x-gofer-handler-test=" + encodeURIComponent(token)
       return
     }
 
@@ -2811,7 +2811,7 @@ function setupEmailLinkHandler() {
 
     var status = document.querySelector("[data-mailto-handler-status]")
     try {
-      navigator.registerProtocolHandler("mailto", window.location.origin + "/?mailto=%s")
+      navigator.registerProtocolHandler("mailto", window.location.origin + goferURL("/?mailto=%s"))
       writeEmailLinkHandlerState("requested")
       refreshEmailLinkHandler()
       if (typeof showGoferToast === "function") {
@@ -2845,7 +2845,7 @@ function setupEmailLinkHandler() {
 }
 
 function settingsTabFromLocation() {
-  var parts = window.location.pathname.replace(/\/+$/, "").split("/")
+  var parts = goferPath().replace(/\/+$/, "").split("/")
   return normalizeSettingsTab(parts[2] || "accounts")
 }
 
@@ -3198,7 +3198,7 @@ goferOnContent("#edit-account-container", function () {
   if (!accountID || !window.htmx) return
   params.delete("folder_roles")
   var query = params.toString()
-  history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
+  history.replaceState(history.state, "", goferPath() + (query ? "?" + query : "") + window.location.hash)
   htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(accountID) + "/folder-roles/manage", { target: "#edit-account-container", swap: "innerHTML" })
 })
 
@@ -3210,7 +3210,7 @@ goferOnContent("#edit-account-container", function () {
   if (!accountID || !window.htmx) return
   params.delete("edit")
   var query = params.toString()
-  history.replaceState(history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
+  history.replaceState(history.state, "", goferPath() + (query ? "?" + query : "") + window.location.hash)
   htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(accountID) + "/edit", { target: "#edit-account-container", swap: "innerHTML" })
 })
 

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const basePath = require('./basepath-test-helper.cjs')
 
 const source = fs.readFileSync(path.join(__dirname, '../assets/js/saved-panel-size.js'), 'utf8')
 
@@ -10,7 +11,7 @@ const source = fs.readFileSync(path.join(__dirname, '../assets/js/saved-panel-si
 function run(settings, pathname = '/', innerWidth = 1800) {
   let added = null
   const attributes = new Set()
-  const context = vm.createContext({
+  const context = basePath.createContext({
     localStorage: {getItem: key => key === 'gofer:ui_settings' ? JSON.stringify(settings) : null},
     location: {pathname},
     window: {innerWidth},

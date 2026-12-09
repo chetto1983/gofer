@@ -44,6 +44,7 @@ type Config struct {
 	trustedProxyCIDRs    []netip.Prefix
 
 	baseOrigin     requestOrigin
+	basePath       string
 	listenLoopback bool
 	baseLoopback   bool
 	trustedOrigins map[requestOrigin]struct{}
@@ -114,7 +115,7 @@ func newConfig(listenAddr, baseURL string, allowUnauthenticatedRemote bool) (*Co
 		return nil, err
 	}
 
-	canonicalBaseURL, baseOrigin, err := validateBaseURL(baseURL)
+	canonicalBaseURL, baseOrigin, basePath, err := validateBaseURL(baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +125,7 @@ func newConfig(listenAddr, baseURL string, allowUnauthenticatedRemote bool) (*Co
 		BaseURL:                    canonicalBaseURL,
 		AllowUnauthenticatedRemote: allowUnauthenticatedRemote,
 		baseOrigin:                 baseOrigin,
+		basePath:                   basePath,
 		listenLoopback:             isLoopbackHost(listenHost),
 		baseLoopback:               isLoopbackHost(baseOrigin.host),
 		trustedOrigins:             map[requestOrigin]struct{}{baseOrigin: {}},
@@ -231,42 +233,45 @@ func validateListenAddr(raw string) (string, error) {
 	return normalizeHost(host), nil
 }
 
-func validateBaseURL(raw string) (string, requestOrigin, error) {
+// validateBaseURL returns GOFER_BASE_URL in canonical form, its origin, and
+// the path Gofer is served under, "" at the root.
+func validateBaseURL(raw string) (string, requestOrigin, string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: %w", raw, err)
+		return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: %w", raw, err)
 	}
 	parsed.Scheme = strings.ToLower(strings.TrimSpace(parsed.Scheme))
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: scheme must be http or https", raw)
+		return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: scheme must be http or https", raw)
 	}
 	if parsed.Host == "" || parsed.Hostname() == "" || parsed.User != nil || parsed.Opaque != "" {
-		return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: an absolute URL without credentials is required", raw)
-	}
-	if parsed.Path != "" && parsed.Path != "/" {
-		return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: paths are not allowed", raw)
+		return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: an absolute URL without credentials is required", raw)
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
-		return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: query strings and fragments are not allowed", raw)
+		return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: query strings and fragments are not allowed", raw)
+	}
+	basePath, err := cleanBasePath(parsed)
+	if err != nil {
+		return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: %w", raw, err)
 	}
 
 	host := normalizeHost(parsed.Hostname())
 	port := parsed.Port()
 	if port != "" {
 		if err := validatePort(port); err != nil {
-			return "", requestOrigin{}, fmt.Errorf("invalid GOFER_BASE_URL %q: %w", raw, err)
+			return "", requestOrigin{}, "", fmt.Errorf("invalid GOFER_BASE_URL %q: %w", raw, err)
 		}
 	}
 
 	parsed.Host = formatHostPort(host, port)
-	parsed.Path = ""
+	parsed.Path = basePath
 	parsed.RawPath = ""
 	origin := requestOrigin{
 		scheme: parsed.Scheme,
 		host:   host,
 		port:   effectivePort(parsed.Scheme, port),
 	}
-	return parsed.String(), origin, nil
+	return parsed.String(), origin, basePath, nil
 }
 
 func originFromHost(rawHost, scheme string) (requestOrigin, error) {

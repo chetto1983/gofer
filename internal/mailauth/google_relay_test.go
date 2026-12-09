@@ -67,7 +67,7 @@ func TestGoogleAccountOAuthURLNamesGofersCallbackInTheRelayedState(t *testing.T)
 		GoogleClient:   &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
 	}, nil, testMailboxCredentialKey)
 
-	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", false))
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://192.168.1.10:8445", false))
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
 	}
@@ -88,13 +88,33 @@ func TestGoogleAccountOAuthURLNamesGofersCallbackInTheRelayedState(t *testing.T)
 	}
 }
 
+// Served under a base path, the relay must send the browser back to the
+// callback under that path, at the address the sign-in started from.
+func TestGoogleAccountOAuthURLNamesTheCallbackUnderTheBasePath(t *testing.T) {
+	manager := New(&Config{
+		BaseURL:        "https://192.168.1.10:8445",
+		GoogleRelayURL: testGoogleRelay,
+		GoogleClient:   &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
+	}, nil, testMailboxCredentialKey)
+
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://cockpit.example.com/MailClient", false))
+	if err != nil {
+		t.Fatalf("parse auth url: %v", err)
+	}
+	_, encoded, _ := strings.Cut(parsed.Query().Get("state"), ".")
+	callback, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || string(callback) != "https://cockpit.example.com/MailClient/auth/google/mailbox/callback" {
+		t.Fatalf("relayed callback = %q, %v", callback, err)
+	}
+}
+
 func TestGoogleAccountOAuthURLKeepsThePlainStateWithoutARelay(t *testing.T) {
 	manager := New(&Config{
 		BaseURL:      "https://gofer.example",
 		GoogleClient: &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
 	}, nil, testMailboxCredentialKey)
 
-	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", false))
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://gofer.example", false))
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
 	}

@@ -52,7 +52,7 @@
     var destination = new URL(path, window.location.href)
     var userID = new URL(window.location.href).searchParams.get("user_id")
     if (userID) destination.searchParams.set("user_id", userID)
-    return destination.pathname + destination.search
+    return goferPath(destination.pathname) + destination.search
   }
 
   function percent(part, total) {
@@ -447,7 +447,7 @@
 	function activeAvatarTab() {
 		var activeTrigger = qs('[data-tui-tabs-trigger][data-tui-tabs-state="active"]', root)
 		if (activeTrigger) return activeTrigger.getAttribute("data-tui-tabs-value") || "overview"
-		var suffix = window.location.pathname.replace(/^\/admin\/avatars\/?/, "").replace(/\/$/, "")
+		var suffix = goferPath().replace(/^\/admin\/avatars\/?/, "").replace(/\/$/, "")
 		return suffix || "overview"
 	}
 
@@ -579,7 +579,7 @@
       var avatarURL = inUse.avatar_url || inUse.avatar_data_url
       var avatarImageClass = "h-full w-full object-cover" + ((inUse.source === "bimi" || inUse.source === "domain_icon") ? " scale-110" : "")
       var avatar = avatarURL
-        ? '<div class="size-9 shrink-0 overflow-hidden rounded-full bg-muted/40"><img src="' + escapeHTML(avatarURL) + '" alt="" class="' + avatarImageClass + '"/></div>'
+        ? '<div class="size-9 shrink-0 overflow-hidden rounded-full bg-muted/40"><img src="' + escapeHTML(goferURL(avatarURL)) + '" alt="" class="' + avatarImageClass + '"/></div>'
         : '<div class="size-9 shrink-0 rounded-full bg-muted text-xs font-semibold text-muted-foreground flex items-center justify-center">' + escapeHTML((item.email || "?").slice(0, 1).toUpperCase()) + '</div>'
       var providerByName = new Map()
       ;(item.providers || []).forEach(function (provider) { providerByName.set(provider.provider, provider) })

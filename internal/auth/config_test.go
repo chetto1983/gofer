@@ -3,6 +3,7 @@ package auth
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,41 @@ func TestLoadConfigDefaultsToPersonalMode(t *testing.T) {
 				t.Fatalf("mode = %q enabled = %t, want %q", got, cfg.Enabled, test.want)
 			}
 		})
+	}
+}
+
+// With a base path, sign-in still binds to the origin, while the pages
+// sign-in providers send people back to are under the path.
+func TestLoadConfigKeepsTheOriginAndPutsCallbacksUnderTheBasePath(t *testing.T) {
+	t.Setenv("GOFER_AUTH_MODE", "managed")
+	t.Setenv("GOFER_GOOGLE_LOGIN_CLIENT_ID", "login-client")
+	t.Setenv("GOFER_GOOGLE_LOGIN_CLIENT_SECRET", "login-secret")
+	t.Setenv("GOFER_MICROSOFT_LOGIN_CLIENT_ID", "microsoft-client")
+	t.Setenv("GOFER_MICROSOFT_LOGIN_CLIENT_SECRET", "microsoft-secret")
+	t.Setenv("GOFER_MICROSOFT_LOGIN_TENANT", "organizations")
+	t.Setenv("GOFER_OIDC_LOGIN_CLIENT_ID", "oidc-client")
+	t.Setenv("GOFER_OIDC_LOGIN_CLIENT_SECRET", "oidc-secret")
+	t.Setenv("GOFER_OIDC_LOGIN_ISSUER", "https://id.example.com")
+
+	cfg := LoadConfig("https://cockpit.example.com/MailClient")
+	if cfg.BaseURL != "https://cockpit.example.com" {
+		t.Fatalf("BaseURL = %q, want the origin", cfg.BaseURL)
+	}
+	for name, got := range map[string]string{
+		"Google":    cfg.GoogleLoginClient.RedirectURL,
+		"Microsoft": cfg.MicrosoftLoginClient.RedirectURL,
+		"OIDC":      cfg.OIDCLoginClient.RedirectURL,
+	} {
+		if !strings.HasPrefix(got, "https://cockpit.example.com/MailClient/auth/") {
+			t.Errorf("%s callback = %q, want it under the base path", name, got)
+		}
+	}
+	for _, provider := range cfg.SignInProviders {
+		if provider.CallbackURL != "" && !strings.HasPrefix(provider.CallbackURL, "https://cockpit.example.com/MailClient/") {
+			t.Errorf("%s callback shown = %q", provider.Method, provider.CallbackURL)
+		}
+	}
+	if origin, err := canonicalAuthOrigin(cfg.BaseURL); err != nil || origin != "https://cockpit.example.com" {
+		t.Fatalf("canonicalAuthOrigin(BaseURL) = %q, %v", origin, err)
 	}
 }

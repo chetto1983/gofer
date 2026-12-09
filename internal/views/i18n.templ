@@ -6,10 +6,12 @@ import (
 	"strconv"
 )
 
-// I18nScripts loads the page language's messages for scripts and the
-// goferT/goferTn helpers that read them. It goes in each page's head, before
-// any script that shows text.
+// I18nScripts loads basepath.js, whose goferNav and goferPath Gofer's
+// scripts navigate with, then the page language's messages for scripts and
+// the goferT/goferTn helpers that read them. It goes first in each page's
+// head, before any other script.
 templ I18nScripts() {
+	<script src={ assetver.URL("/assets/js/basepath.js") }></script>
 	<script src={ i18n.ScriptURL(ctx) }></script>
 	{{ dateFormat, timeFormat := i18n.DatePrefs(ctx) }}
 	<script src={ assetver.URL("/assets/js/i18n.js") } data-date-format={ dateFormat } data-time-format={ timeFormat } data-week-start={ strconv.Itoa(int(i18n.WeekStart(ctx))) }></script>

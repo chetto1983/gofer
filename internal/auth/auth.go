@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -257,8 +258,11 @@ type Config struct {
 	OIDCLoginClient      *oauth2.Config
 	OIDCLoginIssuer      string
 	OIDCLoginName        string
-	BaseURL              string
-	SecureCookies        bool
+	// BaseURL is the origin Gofer is reached at, which sign-in binds to.
+	// Without a base path it is GOFER_BASE_URL; with one, the sign-in
+	// callbacks are under the path and BaseURL is still only the origin.
+	BaseURL       string
+	SecureCookies bool
 	// SignInProviders is how Google, Microsoft and OpenID Connect sign-in
 	// are set up, for the console's Sign-in page.
 	SignInProviders []SignInProviderSetup
@@ -275,7 +279,7 @@ func LoadConfig(baseURL string) *Config {
 		Enabled:    enabled,
 		Mode:       Mode(strings.ToLower(strings.TrimSpace(os.Getenv("GOFER_AUTH_MODE")))),
 		SetupToken: os.Getenv("GOFER_SETUP_TOKEN"),
-		BaseURL:    baseURL,
+		BaseURL:    originOf(baseURL),
 	}
 
 	// Without either setting, Gofer protects its one profile with a login.
@@ -513,4 +517,13 @@ func (m *Manager) GetUserByID(ctx context.Context, id string) (*User, error) {
 		return nil, err
 	}
 	return u, nil
+}
+
+// originOf is a base URL such as https://host/MailClient without its path.
+func originOf(baseURL string) string {
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Host == "" {
+		return baseURL
+	}
+	return parsed.Scheme + "://" + parsed.Host
 }

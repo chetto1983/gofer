@@ -120,7 +120,7 @@
         throw new Error(await readError(finish, goferT("js.settings.passkey.save_failed")));
       }
       const result = await finish.json();
-      window.location.assign(result.redirect || fallbackRedirect);
+      goferNav.assign(result.redirect || fallbackRedirect);
     } catch (error) {
       if (error?.name === "NotAllowedError") {
         status.textContent = goferT("js.settings.passkey.cancelled");
