@@ -61,6 +61,16 @@ GOOGLE_OAUTH_CLIENT_SECRET=...
 
 In Gofer, choose **Add account → Gmail**, enter the address, and approve the Google sign-in.
 
+### reaching Gofer by a LAN address
+
+Google refuses a raw IP address as a redirect URI (except `localhost`), so an install reached at, say, `https://192.168.1.10` can't register its own callback. It can register a relay page instead: one fixed https page that forwards the browser to the install named in the sign-in's `state`. Set it as the redirect URI in the Google client, and tell Gofer:
+
+```sh
+GOOGLE_OAUTH_RELAY_URL=https://relay.example/google/callback/
+```
+
+Gofer then sends Google the relay as `redirect_uri` and a `state` of the form `<nonce>.<base64url(callback URL)>`, where the callback URL is `GOFER_BASE_URL` followed by `/auth/google/mailbox/callback`. The relay forwards the browser there with Google's query string untouched. Gofer checks the nonce against the sign-in it started, for the same person and session, and redeems the code with its own client secret, so a relay never holds anything that can connect a mailbox. The relay must forward only to that callback path, and only over https, or it becomes an open redirect. **Admin console → Sign-in** shows the redirect URI to register.
+
 ### publishing an External app
 
 External apps in **Testing** are limited to listed test users. For the scopes Gofer requests, their authorizations expire after seven days, so the accounts need to be reconnected. Set up test users under **Audience** while trying the connection. See Google's [audience and publishing status guide](https://support.google.com/cloud/answer/15549945).

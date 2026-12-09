@@ -89,7 +89,7 @@ func adminMailboxSetupCards(cfg *mailauth.Config) []views.AdminSignInCard {
 			views.AdminSignInFact{Label: "admin.sign_in.client_id", Value: cfg.GoogleClient.ClientID, Code: true, Short: true},
 			views.AdminSignInFact{Label: "admin.sign_in.client_secret", ValueKey: "admin.sign_in.secret_set"})
 	}
-	gmail.Facts = append(gmail.Facts, views.AdminSignInFact{Label: "admin.sign_in.callback", Value: cfg.BaseURL + mailauth.GoogleMailboxCallbackPath, Code: true})
+	gmail.Facts = append(gmail.Facts, views.AdminSignInFact{Label: "admin.sign_in.callback", Value: cfg.GoogleRedirectURL(), Code: true})
 
 	outlook := views.AdminSignInCard{Key: "outlook", Title: "Outlook", State: views.AdminSignInReady}
 	switch client := cfg.MicrosoftClient; {

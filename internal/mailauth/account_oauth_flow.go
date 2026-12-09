@@ -73,7 +73,7 @@ func (m *Manager) CreateAccountOAuthFlow(ctx context.Context, userID, sessionTok
 }
 
 func (m *Manager) ConsumeAccountOAuthFlow(ctx context.Context, state, userID, sessionToken, provider string) (*AccountOAuthFlow, error) {
-	state = strings.TrimSpace(state)
+	state = flowNonce(state)
 	userID = strings.TrimSpace(userID)
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if state == "" {

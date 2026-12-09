@@ -111,6 +111,12 @@ func TestAdminMailboxSetupCards(t *testing.T) {
 	if fact, ok := has(own["outlook"], "admin.sign_in.connects_with"); !ok || fact.ValueKey != "admin.sign_in.redirect" {
 		t.Fatalf("Outlook on its own registration with a secret = %+v", own["outlook"])
 	}
+	// Through a relay, the address to register with Google is the relay's.
+	t.Setenv("GOOGLE_OAUTH_RELAY_URL", "https://relay.example.test/google/callback/")
+	relayed := cards(mailauth.LoadConfig("https://192.168.1.10:8445", true))
+	if fact, ok := has(relayed["gmail"], "admin.sign_in.callback"); !ok || fact.Value != "https://relay.example.test/google/callback/" {
+		t.Fatalf("Gmail through a relay = %+v", relayed["gmail"])
+	}
 	for _, card := range own {
 		for _, fact := range card.Facts {
 			if strings.Contains(fact.Value, "secret") {

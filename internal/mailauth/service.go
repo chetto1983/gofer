@@ -24,6 +24,9 @@ type Config struct {
 	BaseURL         string
 	GoogleClient    *oauth2.Config
 	MicrosoftClient *oauth2.Config
+	// GoogleRelayURL, when set, is the redirect URI Gmail sign-ins return
+	// through instead of Gofer's own callback (see google_relay.go).
+	GoogleRelayURL string
 	// MicrosoftDeviceCode connects Outlook with a device code instead of a
 	// redirect. It is used when no client secret is configured, because a
 	// secret-free registration is a public client.
@@ -61,11 +64,21 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 	case googleClientID == "" && googleClientSecret != "":
 		cfg.GoogleMissing = []string{"GOOGLE_OAUTH_CLIENT_ID"}
 	}
-	if googleClientID != "" && googleClientSecret != "" {
+	googleRelayOK := true
+	if relay := strings.TrimSpace(os.Getenv(googleRelaySetting)); relay != "" {
+		parsed, err := parseGoogleRelayURL(relay)
+		if err != nil {
+			log.Printf("Gmail stays off: %s: %v", googleRelaySetting, err)
+			cfg.GoogleMissing = append(cfg.GoogleMissing, googleRelaySetting)
+			googleRelayOK = false
+		}
+		cfg.GoogleRelayURL = parsed
+	}
+	if googleClientID != "" && googleClientSecret != "" && googleRelayOK {
 		cfg.GoogleClient = &oauth2.Config{
 			ClientID:     googleClientID,
 			ClientSecret: googleClientSecret,
-			RedirectURL:  baseURL + GoogleMailboxCallbackPath,
+			RedirectURL:  cfg.GoogleRedirectURL(),
 			Scopes:       googleAccountScopes(),
 			Endpoint:     google.Endpoint,
 		}

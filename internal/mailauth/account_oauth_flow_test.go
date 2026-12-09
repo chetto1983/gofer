@@ -112,3 +112,27 @@ func TestAccountOAuthFlowWorksForSingleUserDefaultAccount(t *testing.T) {
 		t.Fatalf("flow user = %q, want default", flow.UserID)
 	}
 }
+
+// A relayed state carries the install's callback after the nonce; only the
+// nonce names the flow, and it stays single-use.
+func TestAccountOAuthFlowAcceptsTheStateTheRelayReturns(t *testing.T) {
+	ctx := context.Background()
+	manager, db := newAccountOAuthFlowTestManager(t, true)
+	if _, err := db.Write().ExecContext(ctx, `INSERT INTO users (id, username, username_normalized, name) VALUES ('user', 'user', 'user', 'User')`); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	state, err := manager.CreateAccountOAuthFlow(ctx, "user", "session", "gmail", map[string]string{"email_address": "user@gmail.com"})
+	if err != nil {
+		t.Fatalf("CreateAccountOAuthFlow() error = %v", err)
+	}
+	relayed := state + ".aHR0cHM6Ly8xOTIuMTY4LjEuMTA6ODQ0NS9hdXRoL2dvb2dsZS9tYWlsYm94L2NhbGxiYWNr"
+	if _, err := manager.ConsumeAccountOAuthFlow(ctx, relayed, "user", "session", "gmail"); err != nil {
+		t.Fatalf("relayed consume error = %v", err)
+	}
+	if _, err := manager.ConsumeAccountOAuthFlow(ctx, relayed, "user", "session", "gmail"); !errors.Is(err, ErrAccountOAuthFlowNotFound) {
+		t.Fatalf("replayed relayed consume error = %v", err)
+	}
+	if _, err := manager.ConsumeAccountOAuthFlow(ctx, ".aHR0cHM6Ly9ldmlsLmV4YW1wbGU", "user", "session", "gmail"); !errors.Is(err, ErrAccountOAuthFlowNotFound) {
+		t.Fatalf("nonce-less relayed consume error = %v", err)
+	}
+}

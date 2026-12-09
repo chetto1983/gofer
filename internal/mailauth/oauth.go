@@ -30,7 +30,7 @@ func (m *Service) GoogleAccountOAuthURL(state string, fullCalendar bool) string 
 	if fullCalendar {
 		cfg.Scopes = append(append([]string(nil), cfg.Scopes...), GoogleCalendarFullScope)
 	}
-	return cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
+	return cfg.AuthCodeURL(m.config.googleState(state), oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
 }
 
 func (m *Service) MicrosoftAccountOAuthURL(state string) string {
@@ -75,7 +75,7 @@ func microsoftAccountTokenExchangeScopes() []string {
 
 func (m *Service) accountOAuthConfig() *oauth2.Config {
 	cfg := m.config.GoogleClient
-	return &oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: m.config.BaseURL + "/auth/google/mailbox/callback", Scopes: cfg.Scopes, Endpoint: cfg.Endpoint}
+	return &oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: m.config.GoogleRedirectURL(), Scopes: cfg.Scopes, Endpoint: cfg.Endpoint}
 }
 
 func (m *Service) microsoftAccountOAuthConfig() *oauth2.Config {
