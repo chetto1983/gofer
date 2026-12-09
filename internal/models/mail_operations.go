@@ -48,7 +48,7 @@ type MailOperationSummary struct {
 	ParkedReason string `json:"parked_reason,omitempty"`
 	CanUndo      bool   `json:"can_undo"`
 	// The action that queued the operation, when it was recorded: its ID,
-	// what it did, who started it ("you" or "rule"), and for a mail rule
+	// what it did, who started it ("you", "rule" or "mcp"), and for a mail rule
 	// its ID and current name. A rule deleted since has no name.
 	ActionID       string `json:"action_id,omitempty"`
 	ActionKind     string `json:"action_kind,omitempty"`
@@ -134,8 +134,9 @@ type MailOperationAdminTypeCount struct {
 }
 
 // MailOperationAdminOriginCount counts the work one kind of action queued,
-// such as Move or Empty folder, by who started it: a person ("you") or a mail
-// rule ("rule"). Work queued before Gofer recorded actions isn't counted.
+// such as Move or Empty folder, by who started it: a person ("you"), a mail
+// rule ("rule") or an MCP client ("mcp"). Work queued before Gofer recorded
+// actions isn't counted.
 type MailOperationAdminOriginCount struct {
 	Source         string `json:"source"`
 	Kind           string `json:"kind"`

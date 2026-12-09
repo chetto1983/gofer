@@ -33843,6 +33843,8 @@ func mailOperationOrigin(ctx context.Context, operation models.MailOperationSumm
 		return i18n.T(ctx, "settings.operations.origin.rule", "rule", operation.ActionRuleName, "action", action, "time", at)
 	case operation.ActionSource == "rule":
 		return i18n.T(ctx, "settings.operations.origin.rule_deleted", "action", action, "time", at)
+	case operation.ActionSource == "mcp":
+		return i18n.T(ctx, "settings.operations.origin.mcp", "action", action, "time", at)
 	default:
 		return i18n.T(ctx, "settings.operations.origin.you", "action", action, "time", at)
 	}
@@ -34077,6 +34079,8 @@ func mailOperationGroupOrigin(ctx context.Context, group models.MailOperationGro
 		return i18n.T(ctx, "settings.operations.group.origin.rule", "rule", group.ActionRuleName, "time", at)
 	case group.ActionSource == "rule":
 		return i18n.T(ctx, "settings.operations.group.origin.rule_deleted", "time", at)
+	case group.ActionSource == "mcp":
+		return i18n.T(ctx, "settings.operations.group.origin.mcp", "time", at)
 	default:
 		return i18n.T(ctx, "settings.operations.group.origin.you", "time", at)
 	}
@@ -34166,7 +34170,7 @@ func SettingsOperationsTab() templ.Component {
 		var templ_7745c5c3_Var1762 string
 		templ_7745c5c3_Var1762, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.title"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7152, Col: 128}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7156, Col: 128}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1762))
 		if templ_7745c5c3_Err != nil {
@@ -34179,7 +34183,7 @@ func SettingsOperationsTab() templ.Component {
 		var templ_7745c5c3_Var1763 string
 		templ_7745c5c3_Var1763, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.description"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7153, Col: 115}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7157, Col: 115}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1763))
 		if templ_7745c5c3_Err != nil {
@@ -34192,7 +34196,7 @@ func SettingsOperationsTab() templ.Component {
 		var templ_7745c5c3_Var1764 string
 		templ_7745c5c3_Var1764, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.loading"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7158, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7162, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1764))
 		if templ_7745c5c3_Err != nil {
@@ -34273,7 +34277,7 @@ func mailOperationDetailsSection(operation models.MailOperationSummary) templ.Co
 				var templ_7745c5c3_Var1768 string
 				templ_7745c5c3_Var1768, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.details"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7172, Col: 48}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7176, Col: 48}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1768))
 				if templ_7745c5c3_Err != nil {
@@ -34317,7 +34321,7 @@ func mailOperationDetailsSection(operation models.MailOperationSummary) templ.Co
 					var templ_7745c5c3_Var1770 string
 					templ_7745c5c3_Var1770, templ_7745c5c3_Err = templ.JoinStringErrs(detail.Label)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7180, Col: 67}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7184, Col: 67}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1770))
 					if templ_7745c5c3_Err != nil {
@@ -34352,7 +34356,7 @@ func mailOperationDetailsSection(operation models.MailOperationSummary) templ.Co
 					var templ_7745c5c3_Var1773 string
 					templ_7745c5c3_Var1773, templ_7745c5c3_Err = templ.JoinStringErrs(detail.Value)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7183, Col: 154}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7187, Col: 154}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1773))
 					if templ_7745c5c3_Err != nil {
@@ -34370,7 +34374,7 @@ func mailOperationDetailsSection(operation models.MailOperationSummary) templ.Co
 				var templ_7745c5c3_Var1774 string
 				templ_7745c5c3_Var1774, templ_7745c5c3_Err = templ.JoinStringErrs("mail-operation-copy-" + operation.ID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7186, Col: 57}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7190, Col: 57}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1774))
 				if templ_7745c5c3_Err != nil {
@@ -34383,7 +34387,7 @@ func mailOperationDetailsSection(operation models.MailOperationSummary) templ.Co
 				var templ_7745c5c3_Var1775 string
 				templ_7745c5c3_Var1775, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationDetailsText(ctx, operation))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7186, Col: 159}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7190, Col: 159}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1775))
 				if templ_7745c5c3_Err != nil {
@@ -34536,7 +34540,7 @@ func mailOperationUndoDialog() templ.Component {
 						var templ_7745c5c3_Var1784 string
 						templ_7745c5c3_Var1784, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "common.cancel"))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7208, Col: 36}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7212, Col: 36}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1784))
 						if templ_7745c5c3_Err != nil {
@@ -34573,7 +34577,7 @@ func mailOperationUndoDialog() templ.Component {
 					var templ_7745c5c3_Var1786 string
 					templ_7745c5c3_Var1786, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.undo"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7212, Col: 46}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7216, Col: 46}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1786))
 					if templ_7745c5c3_Err != nil {
@@ -34636,7 +34640,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 		var templ_7745c5c3_Var1788 string
 		templ_7745c5c3_Var1788, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.background"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7235, Col: 132}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7239, Col: 132}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1788))
 		if templ_7745c5c3_Err != nil {
@@ -34649,7 +34653,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 		var templ_7745c5c3_Var1789 string
 		templ_7745c5c3_Var1789, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.total", status.Total()))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7237, Col: 63}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7241, Col: 63}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1789))
 		if templ_7745c5c3_Err != nil {
@@ -34662,7 +34666,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 		var templ_7745c5c3_Var1790 string
 		templ_7745c5c3_Var1790, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.live"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7239, Col: 80}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7243, Col: 80}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1790))
 		if templ_7745c5c3_Err != nil {
@@ -34695,7 +34699,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 			var templ_7745c5c3_Var1792 string
 			templ_7745c5c3_Var1792, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.refresh"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7256, Col: 48}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7260, Col: 48}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1792))
 			if templ_7745c5c3_Err != nil {
@@ -34735,7 +34739,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 			var templ_7745c5c3_Var1793 string
 			templ_7745c5c3_Var1793, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.attention", status.ActionRequired))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7263, Col: 74}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7267, Col: 74}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1793))
 			if templ_7745c5c3_Err != nil {
@@ -34769,7 +34773,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 					var templ_7745c5c3_Var1795 string
 					templ_7745c5c3_Var1795, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.retry_all", status.Retryable))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7276, Col: 70}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7280, Col: 70}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1795))
 					if templ_7745c5c3_Err != nil {
@@ -34803,7 +34807,7 @@ func SettingsOperationsContent(status models.MailOperationsList) templ.Component
 			var templ_7745c5c3_Var1796 string
 			templ_7745c5c3_Var1796, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.empty"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7282, Col: 156}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7286, Col: 156}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1796))
 			if templ_7745c5c3_Err != nil {
@@ -34896,7 +34900,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 		var templ_7745c5c3_Var1800 string
 		templ_7745c5c3_Var1800, templ_7745c5c3_Err = templ.JoinStringErrs(group.ActionID)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7305, Col: 49}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7309, Col: 49}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1800))
 		if templ_7745c5c3_Err != nil {
@@ -34909,7 +34913,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 		var templ_7745c5c3_Var1801 string
 		templ_7745c5c3_Var1801, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationGroupTitle(ctx, group))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7311, Col: 126}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7315, Col: 126}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1801))
 		if templ_7745c5c3_Err != nil {
@@ -34947,7 +34951,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 		var templ_7745c5c3_Var1804 string
 		templ_7745c5c3_Var1804, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationGroupState(ctx, group))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7316, Col: 44}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7320, Col: 44}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1804))
 		if templ_7745c5c3_Err != nil {
@@ -34960,7 +34964,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 		var templ_7745c5c3_Var1805 string
 		templ_7745c5c3_Var1805, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationGroupAccount(ctx, group))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7318, Col: 91}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7322, Col: 91}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1805))
 		if templ_7745c5c3_Err != nil {
@@ -34973,7 +34977,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 		var templ_7745c5c3_Var1806 string
 		templ_7745c5c3_Var1806, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationGroupOrigin(ctx, group))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7319, Col: 119}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7323, Col: 119}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1806))
 		if templ_7745c5c3_Err != nil {
@@ -34991,7 +34995,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			var templ_7745c5c3_Var1807 string
 			templ_7745c5c3_Var1807, templ_7745c5c3_Err = templ.JoinStringErrs(mailActionURL(group.ActionID, "undo"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7323, Col: 120}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7327, Col: 120}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1807))
 			if templ_7745c5c3_Err != nil {
@@ -35004,7 +35008,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			var templ_7745c5c3_Var1808 string
 			templ_7745c5c3_Var1808, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.undo.group", group.Parked))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7323, Col: 214}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7327, Col: 214}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1808))
 			if templ_7745c5c3_Err != nil {
@@ -35021,7 +35025,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			var templ_7745c5c3_Var1809 string
 			templ_7745c5c3_Var1809, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.undo"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7325, Col: 47}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7329, Col: 47}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1809))
 			if templ_7745c5c3_Err != nil {
@@ -35040,7 +35044,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			var templ_7745c5c3_Var1810 string
 			templ_7745c5c3_Var1810, templ_7745c5c3_Err = templ.JoinStringErrs(mailActionURL(group.ActionID, "retry"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7329, Col: 123}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7333, Col: 123}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1810))
 			if templ_7745c5c3_Err != nil {
@@ -35057,7 +35061,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			var templ_7745c5c3_Var1811 string
 			templ_7745c5c3_Var1811, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.group.retry", group.Failed))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7331, Col: 68}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7335, Col: 68}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1811))
 			if templ_7745c5c3_Err != nil {
@@ -35085,7 +35089,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 				var templ_7745c5c3_Var1812 string
 				templ_7745c5c3_Var1812, templ_7745c5c3_Err = templ.JoinStringErrs(problem)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7339, Col: 17}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7343, Col: 17}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1812))
 				if templ_7745c5c3_Err != nil {
@@ -35104,7 +35108,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 				var templ_7745c5c3_Var1813 string
 				templ_7745c5c3_Var1813, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.parked.folder_removed"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7342, Col: 101}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7346, Col: 101}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1813))
 				if templ_7745c5c3_Err != nil {
@@ -35156,7 +35160,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 					var templ_7745c5c3_Var1816 string
 					templ_7745c5c3_Var1816, templ_7745c5c3_Err = templ.JoinStringErrs("/settings/operations/actions/" + url.PathEscape(group.ActionID))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7353, Col: 79}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7357, Col: 79}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1816))
 					if templ_7745c5c3_Err != nil {
@@ -35169,7 +35173,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 					var templ_7745c5c3_Var1817 string
 					templ_7745c5c3_Var1817, templ_7745c5c3_Err = templ.JoinStringErrs("#mail-operation-group-changes-" + group.ActionID)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7355, Col: 67}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7359, Col: 67}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1817))
 					if templ_7745c5c3_Err != nil {
@@ -35191,7 +35195,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 				var templ_7745c5c3_Var1818 string
 				templ_7745c5c3_Var1818, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.N(ctx, "settings.operations.group.messages", mailOperationGroupCount(group)))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7360, Col: 88}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7364, Col: 88}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1818))
 				if templ_7745c5c3_Err != nil {
@@ -35230,7 +35234,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 				var templ_7745c5c3_Var1820 string
 				templ_7745c5c3_Var1820, templ_7745c5c3_Err = templ.JoinStringErrs("mail-operation-group-changes-" + group.ActionID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7364, Col: 62}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7368, Col: 62}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1820))
 				if templ_7745c5c3_Err != nil {
@@ -35253,7 +35257,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 					var templ_7745c5c3_Var1821 string
 					templ_7745c5c3_Var1821, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.group.loading"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7368, Col: 101}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7372, Col: 101}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1821))
 					if templ_7745c5c3_Err != nil {
@@ -35319,7 +35323,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 			var templ_7745c5c3_Var1823 string
 			templ_7745c5c3_Var1823, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.group.no_messages"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7380, Col: 101}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7384, Col: 101}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1823))
 			if templ_7745c5c3_Err != nil {
@@ -35343,7 +35347,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 				var templ_7745c5c3_Var1824 string
 				templ_7745c5c3_Var1824, templ_7745c5c3_Err = templ.JoinStringErrs(change.Operation.ID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7385, Col: 74}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7389, Col: 74}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1824))
 				if templ_7745c5c3_Err != nil {
@@ -35356,7 +35360,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 				var templ_7745c5c3_Var1825 string
 				templ_7745c5c3_Var1825, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationChangeSubject(ctx, change))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7388, Col: 104}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7392, Col: 104}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1825))
 				if templ_7745c5c3_Err != nil {
@@ -35374,7 +35378,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 					var templ_7745c5c3_Var1826 string
 					templ_7745c5c3_Var1826, templ_7745c5c3_Err = templ.JoinStringErrs(sender)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7391, Col: 23}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7395, Col: 23}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1826))
 					if templ_7745c5c3_Err != nil {
@@ -35394,7 +35398,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 						var templ_7745c5c3_Var1827 string
 						templ_7745c5c3_Var1827, templ_7745c5c3_Err = templ.JoinStringErrs(folders)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7395, Col: 25}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7399, Col: 25}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1827))
 						if templ_7745c5c3_Err != nil {
@@ -35431,7 +35435,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 				var templ_7745c5c3_Var1830 string
 				templ_7745c5c3_Var1830, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationStateLabel(ctx, change.Operation))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7398, Col: 168}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7402, Col: 168}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1830))
 				if templ_7745c5c3_Err != nil {
@@ -35457,7 +35461,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 					var templ_7745c5c3_Var1831 string
 					templ_7745c5c3_Var1831, templ_7745c5c3_Err = templ.JoinStringErrs(change.Operation.LastError)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7407, Col: 144}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7411, Col: 144}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1831))
 					if templ_7745c5c3_Err != nil {
@@ -35491,7 +35495,7 @@ func MailOperationGroupChanges(changes []models.MailOperationGroupMessage) templ
 				var templ_7745c5c3_Var1832 string
 				templ_7745c5c3_Var1832, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.group.first", "count", MailOperationGroupChangesLimit))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7416, Col: 142}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7420, Col: 142}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1832))
 				if templ_7745c5c3_Err != nil {
@@ -35537,7 +35541,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 			var templ_7745c5c3_Var1834 string
 			templ_7745c5c3_Var1834, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationURL(operation.ID, "undo"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7424, Col: 118}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7428, Col: 118}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1834))
 			if templ_7745c5c3_Err != nil {
@@ -35550,7 +35554,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 			var templ_7745c5c3_Var1835 string
 			templ_7745c5c3_Var1835, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationUndoText(ctx, operation))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7424, Col: 190}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7428, Col: 190}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1835))
 			if templ_7745c5c3_Err != nil {
@@ -35567,7 +35571,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 			var templ_7745c5c3_Var1836 string
 			templ_7745c5c3_Var1836, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.undo"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7426, Col: 44}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7430, Col: 44}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1836))
 			if templ_7745c5c3_Err != nil {
@@ -35585,7 +35589,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 			var templ_7745c5c3_Var1837 string
 			templ_7745c5c3_Var1837, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationURL(operation.ID, "retry"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7429, Col: 121}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7433, Col: 121}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1837))
 			if templ_7745c5c3_Err != nil {
@@ -35602,7 +35606,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 			var templ_7745c5c3_Var1838 string
 			templ_7745c5c3_Var1838, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationActionLabel(ctx, operation))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7431, Col: 45}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7435, Col: 45}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1838))
 			if templ_7745c5c3_Err != nil {
@@ -35668,7 +35672,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 		var templ_7745c5c3_Var1842 string
 		templ_7745c5c3_Var1842, templ_7745c5c3_Err = templ.JoinStringErrs(operation.ID)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7443, Col: 40}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7447, Col: 40}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1842))
 		if templ_7745c5c3_Err != nil {
@@ -35681,7 +35685,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 		var templ_7745c5c3_Var1843 string
 		templ_7745c5c3_Var1843, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationKindLabel(ctx, operation.Type))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7447, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7451, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1843))
 		if templ_7745c5c3_Err != nil {
@@ -35719,7 +35723,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 		var templ_7745c5c3_Var1846 string
 		templ_7745c5c3_Var1846, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationStateLabel(ctx, operation))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7452, Col: 48}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7456, Col: 48}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1846))
 		if templ_7745c5c3_Err != nil {
@@ -35732,7 +35736,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 		var templ_7745c5c3_Var1847 string
 		templ_7745c5c3_Var1847, templ_7745c5c3_Err = templ.JoinStringErrs(operation.AccountEmail)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7455, Col: 29}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7459, Col: 29}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1847))
 		if templ_7745c5c3_Err != nil {
@@ -35750,7 +35754,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1848 string
 			templ_7745c5c3_Var1848, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationTargetLabel(operation))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7457, Col: 53}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7461, Col: 53}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1848))
 			if templ_7745c5c3_Err != nil {
@@ -35773,7 +35777,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1849 string
 			templ_7745c5c3_Var1849, templ_7745c5c3_Err = templ.JoinStringErrs(origin)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7461, Col: 90}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7465, Col: 90}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1849))
 			if templ_7745c5c3_Err != nil {
@@ -35792,7 +35796,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1850 string
 			templ_7745c5c3_Var1850, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationParkedReason(ctx, operation))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7465, Col: 49}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7469, Col: 49}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1850))
 			if templ_7745c5c3_Err != nil {
@@ -35810,7 +35814,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1851 string
 			templ_7745c5c3_Var1851, templ_7745c5c3_Err = templ.JoinStringErrs(operation.LastError)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7470, Col: 92}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7474, Col: 92}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1851))
 			if templ_7745c5c3_Err != nil {
@@ -35828,7 +35832,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 				var templ_7745c5c3_Var1852 templ.SafeURL
 				templ_7745c5c3_Var1852, templ_7745c5c3_Err = templ.JoinURLErrs(templ.SafeURL("/settings/accounts?folder_roles=" + url.QueryEscape(operation.AccountID)))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7473, Col: 105}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7477, Col: 105}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1852))
 				if templ_7745c5c3_Err != nil {
@@ -35841,7 +35845,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 				var templ_7745c5c3_Var1853 string
 				templ_7745c5c3_Var1853, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.choose_sent"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7473, Col: 257}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7477, Col: 257}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1853))
 				if templ_7745c5c3_Err != nil {
@@ -35865,7 +35869,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1854 string
 			templ_7745c5c3_Var1854, templ_7745c5c3_Err = templ.JoinStringErrs(mailOperationParkedSince(ctx, operation))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7479, Col: 48}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7483, Col: 48}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1854))
 			if templ_7745c5c3_Err != nil {
@@ -35875,7 +35879,7 @@ func mailOperationRow(operation models.MailOperationSummary) templ.Component {
 			var templ_7745c5c3_Var1855 string
 			templ_7745c5c3_Var1855, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.operations.attempt", "attempt", operation.Attempts, "time", mailOperationTimeLabel(ctx, operation.NextRetryAt)))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7481, Col: 141}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7485, Col: 141}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1855))
 			if templ_7745c5c3_Err != nil {
@@ -35937,7 +35941,7 @@ func mailCalendarSidebarSetting(uiSettings map[string]string) templ.Component {
 		var templ_7745c5c3_Var1857 string
 		templ_7745c5c3_Var1857, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.panes.mail_calendar_sidebar_title"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7500, Col: 154}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7504, Col: 154}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1857))
 		if templ_7745c5c3_Err != nil {
@@ -35950,7 +35954,7 @@ func mailCalendarSidebarSetting(uiSettings map[string]string) templ.Component {
 		var templ_7745c5c3_Var1858 string
 		templ_7745c5c3_Var1858, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.panes.mail_calendar_sidebar_description"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7501, Col: 115}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7505, Col: 115}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1858))
 		if templ_7745c5c3_Err != nil {
@@ -36006,7 +36010,7 @@ func mailCalendarSidebarSetting(uiSettings map[string]string) templ.Component {
 			var templ_7745c5c3_Var1861 string
 			templ_7745c5c3_Var1861, templ_7745c5c3_Err = templ.JoinStringErrs(i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_description"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7515, Col: 75}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/settings.templ`, Line: 7519, Col: 75}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var1861))
 			if templ_7745c5c3_Err != nil {

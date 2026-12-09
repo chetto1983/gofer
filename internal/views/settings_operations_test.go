@@ -101,6 +101,8 @@ func TestMailOperationGroupsSayWhatTheActionDid(t *testing.T) {
 			LabelName: "Reading", CreatedAt: queued, UpdatedAt: queued},
 		{ActionID: "a-gone", ActionKind: "move", ActionSource: "rule", AccountEmail: "alex@example.com", Accounts: 1, Messages: 2, Jobs: 2,
 			DestinationFolderID: "f-old", CreatedAt: queued, UpdatedAt: queued},
+		{ActionID: "a-mcp", ActionKind: "mark_read", ActionSource: "mcp", AccountEmail: "alex@example.com", Accounts: 1, Messages: 1, Jobs: 1,
+			CreatedAt: queued, UpdatedAt: queued},
 	}}
 	var out bytes.Buffer
 	if err := SettingsOperationsContent(list).Render(context.Background(), &out); err != nil {
@@ -112,6 +114,7 @@ func TestMailOperationGroupsSayWhatTheActionDid(t *testing.T) {
 		"a-empty": {"Empty Trash", "Queued"},
 		"a-rule":  {"Add the label “Reading” to 1 message", "Rule “Newsletters” · ", "2 accounts"},
 		"a-gone":  {"Move 2 messages to a deleted folder", "A rule that was deleted · "},
+		"a-mcp":   {"An MCP client · "},
 	} {
 		row := groupRowHTML(t, html, id)
 		for _, want := range wants {

@@ -6854,6 +6854,8 @@ func mailOperationOrigin(ctx context.Context, operation models.MailOperationSumm
 		return i18n.T(ctx, "settings.operations.origin.rule", "rule", operation.ActionRuleName, "action", action, "time", at)
 	case operation.ActionSource == "rule":
 		return i18n.T(ctx, "settings.operations.origin.rule_deleted", "action", action, "time", at)
+	case operation.ActionSource == "mcp":
+		return i18n.T(ctx, "settings.operations.origin.mcp", "action", action, "time", at)
 	default:
 		return i18n.T(ctx, "settings.operations.origin.you", "action", action, "time", at)
 	}
@@ -7088,6 +7090,8 @@ func mailOperationGroupOrigin(ctx context.Context, group models.MailOperationGro
 		return i18n.T(ctx, "settings.operations.group.origin.rule", "rule", group.ActionRuleName, "time", at)
 	case group.ActionSource == "rule":
 		return i18n.T(ctx, "settings.operations.group.origin.rule_deleted", "time", at)
+	case group.ActionSource == "mcp":
+		return i18n.T(ctx, "settings.operations.group.origin.mcp", "time", at)
 	default:
 		return i18n.T(ctx, "settings.operations.group.origin.you", "time", at)
 	}

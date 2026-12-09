@@ -17,7 +17,8 @@ type MailAction struct {
 	ID string
 	// Kind is what was done, one of the MailAction* kinds.
 	Kind string
-	// Source is who started it: MailActionSourceYou or MailActionSourceRule.
+	// Source is who started it: MailActionSourceYou, MailActionSourceRule or
+	// MailActionSourceMCP.
 	Source string
 	// RuleID is the mail rule's ID when a rule started it.
 	RuleID string
@@ -27,6 +28,8 @@ type MailAction struct {
 const (
 	MailActionSourceYou  = "you"
 	MailActionSourceRule = "rule"
+	// MailActionSourceMCP is an MCP client acting for the person.
+	MailActionSourceMCP = "mcp"
 )
 
 // What an action did.
@@ -50,15 +53,28 @@ const (
 
 type mailActionKey struct{}
 
+type mcpMailActionsKey struct{}
+
+// WithMCPMailActions returns ctx whose new actions an MCP client started for
+// the person, rather than the person in Gofer.
+func WithMCPMailActions(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpMailActionsKey{}, true)
+}
+
 // WithUserMailAction returns ctx carrying a new action of kind, started by
-// the person. When ctx already carries an action it is returned unchanged,
-// so a step inside a larger action, such as moving to Trash while emptying
-// a folder, stays part of that action.
+// the person, or by an MCP client under WithMCPMailActions. When ctx already
+// carries an action it is returned unchanged, so a step inside a larger
+// action, such as moving to Trash while emptying a folder, stays part of
+// that action.
 func WithUserMailAction(ctx context.Context, kind string) context.Context {
 	if _, ok := ctx.Value(mailActionKey{}).(MailAction); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, mailActionKey{}, MailAction{ID: uuid.NewString(), Kind: kind, Source: MailActionSourceYou})
+	source := MailActionSourceYou
+	if viaMCP, _ := ctx.Value(mcpMailActionsKey{}).(bool); viaMCP {
+		source = MailActionSourceMCP
+	}
+	return context.WithValue(ctx, mailActionKey{}, MailAction{ID: uuid.NewString(), Kind: kind, Source: source})
 }
 
 // withMailAction returns ctx carrying action, replacing any it carried.

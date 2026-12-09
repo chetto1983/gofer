@@ -77,10 +77,14 @@ func adminMailHealthKindLabel(ctx context.Context, kind string) string {
 
 // adminMailOriginSource says who started the work an origin counts.
 func adminMailOriginSource(ctx context.Context, source string) string {
-	if source == "rule" {
+	switch source {
+	case "rule":
 		return i18n.T(ctx, "admin.ops.origin.rule")
+	case "mcp":
+		return i18n.T(ctx, "admin.ops.origin.mcp")
+	default:
+		return i18n.T(ctx, "admin.ops.origin.you")
 	}
-	return i18n.T(ctx, "admin.ops.origin.you")
 }
 
 // AdminOperationsData is the Operations page. Everyone, when set, is the

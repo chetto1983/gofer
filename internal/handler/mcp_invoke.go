@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // mcpRequest is one call an MCP tool makes to one of Gofer's own routes, so
@@ -128,11 +130,12 @@ func (in mcpRequest) target() (string, error) {
 }
 
 // mcpInvoke sends in through the routes SetMCPDispatch set, as the user in
-// ctx.
+// ctx. The changes to mail it queues are recorded as started by MCP.
 func (h *Handler) mcpInvoke(ctx context.Context, in mcpRequest) (mcpResponse, error) {
 	if h.mcpDispatch == nil {
 		return mcpResponse{}, errors.New("the MCP tools have no routes to run through")
 	}
+	ctx = storage.WithMCPMailActions(ctx)
 	target, err := in.target()
 	if err != nil {
 		return mcpResponse{}, err

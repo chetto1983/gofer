@@ -36,9 +36,9 @@ func TestAdminMailOperationsPage(t *testing.T) {
 
 	person := render(AdminOperationsData{Status: models.MailOperationsAdminStatus{
 		Scope: models.AdminWebmailScope{SelectedUserID: "ana", SelectedUsername: "Ana"}, Total: 5, ActionRequired: 2, Parked: 1,
-		ByOrigin: []models.MailOperationAdminOriginCount{{Source: "rule", Kind: "mark_read", Total: 2, ActionRequired: 2, Parked: 1}},
+		ByOrigin: []models.MailOperationAdminOriginCount{{Source: "rule", Kind: "mark_read", Total: 2, ActionRequired: 2, Parked: 1}, {Source: "mcp", Kind: "star", Total: 1}},
 	}})
-	for _, want := range []string{`data-admin-ops-origin="rule:mark_read"`, "1 can&#39;t be completed", `data-admin-ops-parked><div class="rounded-lg border bg-card px-4 py-3 border-amber-500/30" data-admin-stat-tone="warning">`} {
+	for _, want := range []string{`data-admin-ops-origin="rule:mark_read"`, "Started by an MCP client", "1 can&#39;t be completed", `data-admin-ops-parked><div class="rounded-lg border bg-card px-4 py-3 border-amber-500/30" data-admin-stat-tone="warning">`} {
 		if !strings.Contains(person, want) {
 			t.Errorf("one person's Operations is missing %s", want)
 		}
