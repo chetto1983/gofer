@@ -447,8 +447,7 @@ ORDER BY updated_at DESC`, args...)
 }
 
 // SortMailOperationAdminOrigins puts the origins with the most work that
-// needs attention first, then people, mail rules and MCP clients in that
-// order, then by action.
+// needs attention first, then people, rules and MCP clients, then by action.
 func SortMailOperationAdminOrigins(origins []models.MailOperationAdminOriginCount) {
 	sort.Slice(origins, func(i, j int) bool {
 		a, b := origins[i], origins[j]
