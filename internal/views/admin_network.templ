@@ -70,6 +70,22 @@ templ AdminNetworkPage(network httpguard.NetworkSummary) {
 									@adminNetworkList(network.TrustedProxyCIDRs)
 								}
 							}
+							@adminNetworkFact("admin.network.trusted_hosts", "GOFER_TRUSTED_HOSTS") {
+								if len(network.TrustedHosts) == 0 {
+									{ i18n.T(ctx, "admin.network.trusted_hosts_none") }
+								} else {
+									@adminNetworkList(network.TrustedHosts)
+								}
+							}
+							@adminNetworkFact("admin.network.mcp_issuer", "GOFER_MCP_ISSUER") {
+								<span data-admin-network-mcp-issuer={ network.MCPIssuer }>
+									if network.MCPIssuer == "" {
+										{ i18n.T(ctx, "admin.network.mcp_issuer_none") }
+									} else {
+										<code class="break-all text-xs">{ network.MCPIssuer }</code>
+									}
+								</span>
+							}
 							@adminNetworkFact("admin.network.insecure_lan", "GOFER_ALLOW_INSECURE_LAN") {
 								@adminNetworkOnOff(network.AllowInsecureLAN)
 							}

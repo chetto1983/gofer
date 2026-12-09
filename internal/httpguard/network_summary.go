@@ -1,5 +1,7 @@
 package httpguard
 
+import "slices"
+
 // NetworkSummary is how Gofer is reached, as the console's Network page
 // shows it: the settings as Gofer understood them at start.
 type NetworkSummary struct {
@@ -15,7 +17,13 @@ type NetworkSummary struct {
 	AllowedCIDRs []string
 	// TrustedProxyCIDRs are the reverse proxies whose forwarded client
 	// addresses Gofer believes.
-	TrustedProxyCIDRs          []string
+	TrustedProxyCIDRs []string
+	// TrustedHosts are the other host:port names GOFER_TRUSTED_HOSTS lets
+	// services on Gofer's network reach it by.
+	TrustedHosts []string
+	// MCPIssuer is the issuer whose MCP tokens Gofer accepts
+	// (GOFER_MCP_ISSUER), or "" for none. The handler fills it in.
+	MCPIssuer                  string
 	AllowInsecureLAN           bool
 	AllowUnauthenticatedRemote bool
 	OutlookWebhooks            bool
@@ -66,6 +74,10 @@ func (c *Config) Summary(authEnabled bool) NetworkSummary {
 	for _, prefix := range c.trustedProxyCIDRs {
 		summary.TrustedProxyCIDRs = append(summary.TrustedProxyCIDRs, prefix.String())
 	}
+	for origin := range c.trustedHosts {
+		summary.TrustedHosts = append(summary.TrustedHosts, formatHostPort(origin.host, origin.port))
+	}
+	slices.Sort(summary.TrustedHosts)
 	if c.WarnInsecureLAN(authEnabled) {
 		summary.Warnings = append(summary.Warnings, NetworkWarningInsecureLAN)
 	}
