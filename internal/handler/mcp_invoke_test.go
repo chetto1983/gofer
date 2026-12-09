@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -44,5 +45,24 @@ func TestMCPInvokeKeepsASlashInOneValue(t *testing.T) {
 	resp, err := h.mcpInvoke(t.Context(), mcpRequest{Path: "/api/folders/{id}/rename", PathValues: map[string]string{"id": "Archive/2026"}})
 	if err != nil || !resp.OK() || got != "Archive/2026" {
 		t.Fatalf("status %d, id %q, %v", resp.Status, got, err)
+	}
+}
+
+// A tool's request reaches its route with the headers a browser's would
+// carry, and no mark of Gofer's own: nothing reads one, so a mark would only
+// suggest a check that does not exist.
+func TestMCPInvokeSendsNoHeaderOfItsOwn(t *testing.T) {
+	mux := http.NewServeMux()
+	var got http.Header
+	mux.HandleFunc("POST /api/accounts/discover", func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() })
+	h := &Handler{}
+	h.SetMCPDispatch(mux)
+	if _, err := h.mcpInvoke(t.Context(), mcpRequest{Path: "/api/accounts/discover", Form: url.Values{"email_address": {"ines@example.com"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for name := range got {
+		if name != "Accept" && name != "Content-Type" {
+			t.Errorf("the route got header %s: %q", name, got.Get(name))
+		}
 	}
 }

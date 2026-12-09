@@ -34,8 +34,3 @@ func isTokenAuthenticated(path string) bool {
 // IsTokenAuthenticated is isTokenAuthenticated for the sign-in middleware,
 // which leaves these paths to their own token check.
 func IsTokenAuthenticated(path string) bool { return isTokenAuthenticated(path) }
-
-// MCPInvocationHeader marks a request an MCP tool makes to one of Gofer's
-// own handlers inside the process (handler/mcp_invoke.go). It never comes
-// from the network: those requests are not served by the HTTP stack.
-const MCPInvocationHeader = "X-Gofer-MCP-Invocation"

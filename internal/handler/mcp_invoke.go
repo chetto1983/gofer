@@ -13,8 +13,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-
-	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 )
 
 // mcpRequest is one call an MCP tool makes to one of Gofer's own routes, so
@@ -182,7 +180,6 @@ func (h *Handler) mcpInvoke(ctx context.Context, in mcpRequest) (mcpResponse, er
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set(httpguard.MCPInvocationHeader, "1")
 	rec := httptest.NewRecorder()
 	h.mcpDispatch.ServeHTTP(rec, req)
 	return mcpResponse{Status: rec.Code, Body: rec.Body.Bytes(), Header: rec.Header()}, nil
