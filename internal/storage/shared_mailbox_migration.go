@@ -62,11 +62,17 @@ func ensurePolicyTables(db *sql.DB) error {
 //
 // Earlier builds of this fork numbered shared mailboxes 151, then 156, both
 // numbers upstream Gofer later took. A database those builds made skipped
-// upstream's migration of that number, so this one also adds what those
-// would have, where it is missing: the action columns of the mail queues
-// (151, mail_actions.go), the policy tables (156) and the move of the allowed
-// mail lists into them (157, done once). The shared mailbox objects already
-// there are kept.
+// upstream's migration of that number, so this one adds the action columns
+// of the mail queues (151, mail_actions.go) where they are missing. The
+// shared mailbox objects already there are kept.
+//
+// The repair of a fork-156 database is ensurePolicyTables, which runs before
+// upstream's 157 so that 157, 160 and 161 find the policy tables. This one
+// also creates the policy tables and moves the allowed mail lists (157,
+// once) only as the existence checks the fork's migrations repair by
+// (CONTRIBUTING.md): on a database that reached 161 both find their work
+// done and change nothing. Moving the repair here would run 157 to 161 on a
+// fork-156 database without the tables.
 //
 // Upstream's 159 to 161 need nothing from it: 159 makes the administrator
 // roles from the users table alone, and 160 and 161 find the policy tables
