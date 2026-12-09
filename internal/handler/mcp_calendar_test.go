@@ -143,6 +143,14 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 			t.Fatalf("created %v", bad)
 		}
 	}
+	// The client chooses the request ID, so it is checked before anything
+	// else and the answer says what to do instead.
+	notAUUID := map[string]any{"calendar_id": "one-source", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+		"time_zone": "Europe/Rome", "request_id": "lunch-friday"}
+	if _, r := mcpCall[mcpCreateEventOut](t, session, "create_event", notAUUID); !r.IsError ||
+		!strings.Contains(mcpResultText(r), "request_id must be a UUID; omit it and one is made") {
+		t.Fatalf("a request_id that is not a UUID: %s", mcpResultText(r))
+	}
 	if writes != 1 {
 		t.Fatalf("a refused event reached the provider: %d writes", writes)
 	}

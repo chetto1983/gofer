@@ -423,15 +423,21 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
+			// Only this tool takes a request ID from the client; the route
+			// would refuse a malformed one without saying why.
+			if in.RequestID == "" {
+				in.RequestID = uuid.NewString()
+			} else if id, err := uuid.Parse(in.RequestID); err == nil {
+				in.RequestID = id.String()
+			} else {
+				return nil, mcpCreateEventOut{}, errors.New("request_id must be a UUID; omit it and one is made")
+			}
 			sources, err := h.mcpEventSources(ctx, userID)
 			if err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
 			if _, ok := sources[in.CalendarID]; !ok {
 				return nil, mcpCreateEventOut{}, errors.New("no such calendar: find its ID with list_calendars")
-			}
-			if in.RequestID == "" {
-				in.RequestID = uuid.NewString()
 			}
 			location, err := h.mcpUserLocation(ctx, userID)
 			if err != nil {
