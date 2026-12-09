@@ -1,8 +1,10 @@
 package httpguard
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +86,36 @@ func TestTrustedHostsRejectMalformedValues(t *testing.T) {
 		if _, err := trustedHostsConfig(t, value); err == nil {
 			t.Errorf("GOFER_TRUSTED_HOSTS=%q accepted", value)
 		}
+	}
+}
+
+// Host names match whatever their case, and an IPv6 address in brackets
+// is a host like any other.
+func TestTrustedHostsMatchCaseAndIPv6(t *testing.T) {
+	cfg, err := trustedHostsConfig(t, "AURA-GOFER:8090,[::1]:8090")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"aura-gofer:8090": true, "AURA-GOFER:8090": true, "[::1]:8090": true,
+		"[::1]:8091": false, "[::2]:8090": false, "aura-gofer:8091": false,
+	} {
+		if got := cfg.trustsHost(host); got != want {
+			t.Errorf("trustsHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// The limit counts the hosts named, not the commas around them.
+func TestTrustedHostsLimitCountsOnlyNamedHosts(t *testing.T) {
+	hosts := make([]string, maximumNetworkEntries)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("gofer-%d:8090", i)
+	}
+	if _, err := trustedHostsConfig(t, strings.Join(hosts, ", ,")); err != nil {
+		t.Fatalf("%d hosts with empty entries between them refused: %v", maximumNetworkEntries, err)
+	}
+	if _, err := trustedHostsConfig(t, strings.Join(append(hosts, "gofer-extra:8090"), ",")); err == nil {
+		t.Fatalf("%d hosts accepted", maximumNetworkEntries+1)
 	}
 }
