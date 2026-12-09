@@ -82,32 +82,17 @@ func (h *Handler) mcpDiscover(ctx context.Context, email string) ([]mailautodisc
 	return out.Candidates, nil
 }
 
-func (h *Handler) mcpTestConnection(ctx context.Context, email string, s mcpServerSettings) mcpTestConnectionOut {
-	f := s.form(email)
-	port := func(key string) int { n, _ := strconv.Atoi(f.Get(key)); return n }
-	cfg := &models.AccountConfig{
-		Provider: "imap", AuthMethod: "plain", Username: f.Get("username"), SmtpUsername: f.Get("smtp_username"),
-		IMAPHost: f.Get("imap_host"), IMAPPort: port("imap_port"), SMTPHost: f.Get("smtp_host"), SMTPPort: port("smtp_port"),
-	}
-	smtpPassword := s.Password
-	if s.SMTPUsername != "" {
-		smtpPassword = s.SMTPPassword
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	out := mcpTestConnectionOut{Results: []models.ConnectionTestResult{
-		h.testNewAccountService(ctx, "imap", cfg, f.Get("imap_tls_mode"), s.Password),
-		h.testNewAccountService(ctx, "smtp", cfg, f.Get("smtp_tls_mode"), smtpPassword),
-	}}
-	out.OK = out.Results[0].Success && out.Results[1].Success
-	return out
+// mcpJMAPForm is the add-account form the web app posts for a JMAP login.
+func mcpJMAPForm(email, username, password, server string) url.Values {
+	return url.Values{"email_address": {email}, "username": {firstNonEmptyString(username, email)}, "password": {password},
+		"auth_method": {"plain"}, "provider": {providers.ProviderJMAP}, "mail_service": {providers.ProviderJMAP}, "jmap_server": {server}}
 }
 
-// mcpTestJMAPConnection tests a JMAP login as the add-account wizard does.
-func (h *Handler) mcpTestJMAPConnection(ctx context.Context, in mcpTestConnectionIn) mcpTestConnectionOut {
-	email := strings.TrimSpace(in.Email)
-	form := url.Values{"email_address": {email}, "username": {firstNonEmptyString(in.Username, email)}, "password": {in.Password},
-		"auth_method": {"plain"}, "provider": {providers.ProviderJMAP}, "mail_service": {providers.ProviderJMAP}, "jmap_server": {in.JMAPServer}}
+// mcpTestConnection tests an account's sign-in through the add-account
+// wizard's route, so the test follows its rules: the account types the
+// person may add, and the proxy their policy chooses. form is the wizard's
+// form, as mcpServerSettings.form or mcpJMAPForm make it.
+func (h *Handler) mcpTestConnection(ctx context.Context, form url.Values) mcpTestConnectionOut {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/api/accounts/test", Form: form})

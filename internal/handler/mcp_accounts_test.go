@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/transport"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -122,5 +124,29 @@ func TestMCPAccountToolsNameEveryConnectionSecurity(t *testing.T) {
 	// add_account, update_account and test_account_connection, two each.
 	if checked != 6 {
 		t.Fatalf("%d security fields described, want 6", checked)
+	}
+}
+
+// A connection test from MCP goes through the add-account wizard's route,
+// so it follows the same rules: an account type the person may not add is
+// not tested at all, and the answer says why.
+func TestMCPConnectionTestFollowsTheWizardsRules(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+	setTestMailList(t, db, policy.MailAccountTypes, "dav")
+	settings := map[string]any{"email": "new@example.com", "imap_host": "imap.example.com", "smtp_host": "smtp.example.com", "password": "x"}
+
+	test, r := mcpCall[map[string]any](t, session, "test_account_connection", settings)
+	if r.IsError || test["ok"] != false || !strings.Contains(fmt.Sprint(test["message"]), "doesn't allow") {
+		t.Fatalf("test_account_connection with IMAP not allowed = %+v %s", test, mcpResultText(r))
+	}
+	settings["name"] = "Team"
+	if _, r := mcpCall[map[string]any](t, session, "add_account", settings); !r.IsError || !strings.Contains(mcpResultText(r), "doesn't allow") {
+		t.Fatalf("add_account with IMAP not allowed: %s", mcpResultText(r))
 	}
 }

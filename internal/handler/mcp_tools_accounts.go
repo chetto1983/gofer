@@ -11,7 +11,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mailautodiscover "github.com/cristianadrielbraun/gofer/internal/mail/autodiscover"
-	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -32,9 +31,9 @@ type mcpTestConnectionIn struct {
 }
 
 type mcpTestConnectionOut struct {
-	OK      bool                          `json:"ok"`
-	Results []models.ConnectionTestResult `json:"results,omitempty"`
-	// Message is the JMAP test's outcome, as the add-account wizard shows it.
+	OK bool `json:"ok"`
+	// Message is each service's outcome, as the add-account wizard shows it,
+	// or why the test was not run.
 	Message string `json:"message,omitempty"`
 }
 
@@ -144,12 +143,12 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 				if strings.TrimSpace(in.Email) == "" || in.Password == "" {
 					return nil, mcpTestConnectionOut{}, errors.New("email and password are required")
 				}
-				return nil, h.mcpTestJMAPConnection(ctx, in), nil
+				return nil, h.mcpTestConnection(ctx, mcpJMAPForm(strings.TrimSpace(in.Email), in.Username, in.Password, in.JMAPServer)), nil
 			}
 			if strings.TrimSpace(in.Email) == "" || in.IMAPHost == "" || in.SMTPHost == "" || in.Password == "" {
 				return nil, mcpTestConnectionOut{}, errors.New("email, imap_host, smtp_host and password are required")
 			}
-			return nil, h.mcpTestConnection(ctx, in.Email, in.mcpServerSettings), nil
+			return nil, h.mcpTestConnection(ctx, in.form(in.Email)), nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: changes,
@@ -166,8 +165,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			out := mcpAddAccountOut{Settings: "given"}
 			form := in.form(email)
 			if strings.EqualFold(in.Provider, providers.ProviderJMAP) {
-				form = url.Values{"email_address": {email}, "username": {firstNonEmptyString(in.Username, email)}, "password": {in.Password},
-					"auth_method": {"plain"}, "provider": {providers.ProviderJMAP}, "mail_service": {providers.ProviderJMAP}, "jmap_server": {in.JMAPServer}}
+				form = mcpJMAPForm(email, in.Username, in.Password, in.JMAPServer)
 			} else {
 				if in.IMAPHost == "" || in.SMTPHost == "" {
 					candidates, err := h.mcpDiscover(ctx, email)
@@ -195,14 +193,8 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 					out.Settings = "found (" + found.Source + "): " + found.IMAPHost + ", " + found.SMTPHost
 				}
 				if !in.SkipTest {
-					if test := h.mcpTestConnection(ctx, email, in.mcpServerSettings); !test.OK {
-						var problems []string
-						for _, r := range test.Results {
-							if !r.Success {
-								problems = append(problems, strings.ToUpper(r.Service)+": "+firstNonEmptyString(r.Error, r.Message))
-							}
-						}
-						return nil, out, fmt.Errorf("the account could not sign in, so it was not added: %s", strings.Join(problems, "; "))
+					if test := h.mcpTestConnection(ctx, form); !test.OK {
+						return nil, out, fmt.Errorf("the account could not sign in, so it was not added: %s", test.Message)
 					}
 				}
 			}

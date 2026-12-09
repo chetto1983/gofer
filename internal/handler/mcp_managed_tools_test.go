@@ -141,7 +141,8 @@ var mcpSeededNotFound = map[string]bool{"rename_tag": true, "delete_tag": true}
 // mcpSeededReachesRoute are the tools whose seeded call must reach a route:
 // the ones that refuse placeholder arguments before they dispatch. Many
 // others read the user's store without a route. test_account_connection
-// never reaches one: it signs in to the servers it is given itself.
+// asks for server settings the seeded call does not give, so it stops
+// before its route.
 var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_message": true, "forward_message": true,
 	"save_draft": true, "mark_messages": true, "add_account": true}
 
