@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"database/sql"
 	"encoding/json"
 	"testing"
 
@@ -65,6 +66,7 @@ func TestSyncJMAPSharedMailbox(t *testing.T) {
 	server.setMailboxes(
 		jmap.Mailbox{ID: "mb-in", Name: "Inbox", Role: "inbox", TotalEmails: 1, UnreadEmails: 1, MyRights: readable()},
 		jmap.Mailbox{ID: "mb-sent", Name: "Sent Items", Role: "sent", MyRights: readable()},
+		jmap.Mailbox{ID: "mb-snoozed", Name: "Snoozed", Role: "snoozed", MyRights: readable()},
 	)
 	server.addEmail(testJMAPEmail("e1", "Hello", 5, "mb-in"))
 	useFakeJMAPAccount(t, f, server)
@@ -73,6 +75,20 @@ func TestSyncJMAPSharedMailbox(t *testing.T) {
 		t.Fatalf("Sync() error = %v", err)
 	}
 	folders := jmapFolders(t, f)
+	// Mailbox attributes name the account's own special folders, so the
+	// shared mailbox's Snoozed folder keeps none.
+	attributes := map[string]string{}
+	for _, id := range []string{"mb-snoozed", "a2:mb-snoozed"} {
+		f.local(t, "alice", func(db *storage.DB) error {
+			var stored sql.NullString
+			err := db.Read().QueryRow(`SELECT mailbox_attributes FROM folders WHERE id = ?`, folders[id].ID).Scan(&stored)
+			attributes[id] = stored.String
+			return err
+		})
+	}
+	if attributes["mb-snoozed"] != `["snoozed"]` || attributes["a2:mb-snoozed"] != "[]" {
+		t.Fatalf("mailbox attributes = %q", attributes)
+	}
 	own, shared := folders["mb-in"], folders["a2:mb-in"]
 	if own.Role != "inbox" || own.ID == "" {
 		t.Fatalf("own inbox = %+v", own)

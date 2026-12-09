@@ -867,6 +867,9 @@ func (o *SyncOrchestrator) syncJMAPFolders(ctx context.Context, accountID string
 			input.Role = "custom"
 			input.Name = strings.TrimSpace(mailbox.Name)
 			input.SharedMailbox = target.mailbox
+			// Mailbox attributes name the account's own special folders;
+			// the shared mailbox's are found by SharedRole instead.
+			input.MailboxAttributes = []keywords.MailboxAttribute{}
 			if role != "custom" {
 				input.SharedRole = role
 			}
