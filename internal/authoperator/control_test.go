@@ -2,11 +2,13 @@ package authoperator
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/runtimeguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -32,7 +34,12 @@ func startTestControlServer(t *testing.T, databasePath string) {
 	}
 	stop := ServeControl(listener, db)
 	t.Cleanup(func() {
-		if err := stop(t.Context()); err != nil {
+		// t.Context is already canceled when cleanups run, and Shutdown
+		// gives up at once on a canceled context if a connection is still
+		// finishing, which happens under load.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := stop(ctx); err != nil {
 			t.Errorf("stop control server: %v", err)
 		}
 	})
