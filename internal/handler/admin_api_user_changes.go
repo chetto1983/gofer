@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/admin"
@@ -116,7 +115,7 @@ func (h *Handler) handleAPIInviteUser(w http.ResponseWriter, r *http.Request, ac
 	writeAdminAPIJSON(w, http.StatusCreated, map[string]any{
 		"data": adminAPIUserDetailFrom(person),
 		"invitation": adminAPILink{
-			URL: h.adminAPIBaseURL() + invitationEnrollmentPath, Token: invitation.Token.Token, ExpiresAt: invitation.Token.ExpiresAt,
+			URL: h.publicURL(r) + invitationEnrollmentPath, Token: invitation.Token.Token, ExpiresAt: invitation.Token.ExpiresAt,
 		},
 	})
 }
@@ -197,7 +196,7 @@ func (h *Handler) handleAPIResetToken(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	writeAdminAPIJSON(w, http.StatusCreated, map[string]any{"reset": adminAPILink{
-		URL: h.adminAPIBaseURL() + credentialRedemptionPath, Token: token.Token, ExpiresAt: token.ExpiresAt,
+		URL: h.publicURL(r) + credentialRedemptionPath, Token: token.Token, ExpiresAt: token.ExpiresAt,
 	}})
 }
 
@@ -276,9 +275,4 @@ func (h *Handler) handleAPIDeleteUser(w http.ResponseWriter, r *http.Request, ac
 		state = "queued"
 	}
 	writeAdminAPIJSON(w, http.StatusAccepted, map[string]any{"deletion": state})
-}
-
-// adminAPIBaseURL is Gofer's address, for the links the API hands out.
-func (h *Handler) adminAPIBaseURL() string {
-	return strings.TrimRight(h.auth.Config().BaseURL, "/")
 }
