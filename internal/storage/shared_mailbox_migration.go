@@ -56,15 +56,17 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV161ToV162 adds shared mailboxes: the shared mailbox a folder is in
+// migrateV162ToV163 adds shared mailboxes: the shared mailbox a folder is in
 // and its role there, and the shared_mailboxes and shared_mailbox_identities
 // tables. Both tables start empty; the next folder sync fills them.
 //
-// Earlier builds of this fork numbered shared mailboxes 151, then 156, both
-// numbers upstream Gofer later took. A database those builds made skipped
-// upstream's migration of that number, so this one adds the action columns
-// of the mail queues (151, mail_actions.go) where they are missing. The
-// shared mailbox objects already there are kept.
+// Earlier builds of this fork numbered shared mailboxes 151, 156, then 162,
+// all numbers upstream Gofer later took. A database those builds made
+// skipped upstream's migration of that number, so this one adds what those
+// migrations add where it is missing: the action columns of the mail queues
+// (151, mail_actions.go) and the service accounts and their API tokens
+// (162, service_accounts.go). The shared mailbox objects already there are
+// kept.
 //
 // The repair of a fork-156 database is ensurePolicyTables, which runs before
 // upstream's 157 so that 157, 160 and 161 find the policy tables. This one
@@ -79,8 +81,8 @@ func ensurePolicyTables(db *sql.DB) error {
 // that ensurePolicyTables made before 157. Their moves are recorded only
 // when something moved, and Open runs them again each time
 // (moveCopiedServerExceptions, moveCopiedProxyAccess), so nothing is left
-// for this one to redo.
-func migrateV161ToV162(db *sql.DB) error {
+// for this one to redo. Upstream's 162 only creates two empty tables.
+func migrateV162ToV163(db *sql.DB) error {
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -91,11 +93,14 @@ func migrateV161ToV162(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 162 {
+	if version >= 163 {
 		return nil
 	}
 	if err := addMailActionColumnsTx(tx); err != nil {
 		return fmt.Errorf("add mail action columns: %w", err)
+	}
+	if _, err := tx.Exec(serviceAccountTablesSQL); err != nil {
+		return fmt.Errorf("create the service accounts: %w", err)
 	}
 	if _, err := tx.Exec(policyTablesSQL); err != nil {
 		return fmt.Errorf("create policy tables: %w", err)
@@ -139,7 +144,7 @@ func migrateV161ToV162(db *sql.DB) error {
 	if _, err := tx.Exec(sharedMailboxTablesSQL); err != nil {
 		return fmt.Errorf("create shared mailbox tables: %w", err)
 	}
-	if err := markSchemaVersion(tx, 162); err != nil {
+	if err := markSchemaVersion(tx, 163); err != nil {
 		return err
 	}
 	return tx.Commit()

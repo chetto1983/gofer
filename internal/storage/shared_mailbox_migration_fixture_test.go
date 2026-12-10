@@ -138,13 +138,13 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema162 checks that db has everything schema 162 holds that came
+// requireSchema163 checks that db has everything schema 163 holds that came
 // after upstream's 150: the action columns and indexes (151), upstream's 152
-// to 161 additions, and the shared mailboxes.
-func requireSchema162(t *testing.T, db *DB) {
+// to 162 additions, and the shared mailboxes.
+func requireSchema163(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 162 {
-		t.Fatalf("schema version = %d, want 162", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 163 {
+		t.Fatalf("schema version = %d, want 163", v)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    mailActionColumns,
@@ -178,6 +178,8 @@ func requireSchema162(t *testing.T, db *DB) {
 		{"table", "user_health"},
 		{"table", "admin_role_assignments"},
 		{"table", "admin_role_scope_groups"},
+		{"table", "service_accounts"},
+		{"table", "api_tokens"},
 	} {
 		if countRows(t, db, `SELECT COUNT(*) FROM sqlite_schema WHERE type = ? AND name = ?`, object.kind, object.name) != 1 {
 			t.Errorf("%s %s is missing", object.kind, object.name)
