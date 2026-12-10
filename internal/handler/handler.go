@@ -321,12 +321,13 @@ func (h *Handler) SetNetworkConfig(config *httpguard.Config) {
 	h.network = config
 }
 
-// publicURL is where links to Gofer's pages start for r. A handler that was
-// given no network settings, as in some tests, is served at the root of its
-// sign-in origin.
+// publicURL is where links to Gofer's pages start for r. Every server gives
+// its handlers the network settings before serving; a handler without them
+// is a wiring bug, and a link made from the sign-in origin instead would
+// silently drop GOFER_BASE_URL's path, so it panics.
 func (h *Handler) publicURL(r *http.Request) string {
 	if h.network == nil {
-		return strings.TrimRight(h.auth.Config().BaseURL, "/")
+		panic("handler: links made without the network settings (SetNetworkConfig)")
 	}
 	return h.network.PublicURL(r)
 }

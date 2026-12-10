@@ -65,7 +65,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		return errors.New("account lifecycle hooks require a scoped account repository")
 	}
 	// Share immutable services, not Handler mutexes or mutable worker state.
-	routed := &Handler{db: h.db, auth: h.auth, syncer: h.syncer, userStorage: routing,
+	routed := &Handler{db: h.db, auth: h.auth, syncer: h.syncer, network: h.network, userStorage: routing,
 		blobStore: h.blobStore,
 		userIMAP:  option.IMAP, userCredentials: option.Credentials, userAccounts: option.Accounts, userAccountHooks: option.Hooks, userStorageContext: ctx, userDeletions: make(map[string]*userAccountDeletionJob),
 		vapidPublicKey: h.vapidPublicKey, testPush: h.testPush, userBackfillQueue: make(chan userContactBackfillJob, 32),

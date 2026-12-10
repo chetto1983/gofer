@@ -11,6 +11,18 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
+// testNetworkConfig is the network settings of a Gofer served at baseURL:
+// every server gives them to its handlers before they make links.
+func testNetworkConfig(t *testing.T, baseURL string) *httpguard.Config {
+	t.Helper()
+	t.Setenv("GOFER_BASE_URL", baseURL)
+	network, err := httpguard.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return network
+}
+
 // Served under a base path, the links Gofer shows people lead to its pages
 // under the path, while the MCP server and its metadata stay at the root of
 // the origin, where Aura dials them.
@@ -21,18 +33,21 @@ func TestLinksFollowTheBasePathAndMCPStaysAtTheRoot(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	keepDAVServerPolicy(t)
-	t.Setenv("GOFER_BASE_URL", "https://cockpit.example.com/MailClient")
-	network, err := httpguard.LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	network := testNetworkConfig(t, "https://cockpit.example.com/MailClient")
 	h := New(db, nil, nil, nil, auth.NewManager(auth.LoadConfig(network.BaseURL), db), "")
 	r := httptest.NewRequest(http.MethodPost, "/admin/users/invitations", nil)
 	invitation := &auth.AdministratorUserInvitation{User: auth.AdministratorUserSummary{Username: "ines.varga", UserType: auth.UserTypeManagement}}
 
-	if got := h.adminInvitationResult(r, invitation, false).RedemptionURL; got != "https://cockpit.example.com/admin/enroll" {
-		t.Fatalf("without the network settings, RedemptionURL = %q", got)
-	}
+	// Without the network settings a link would lose the path; that is a
+	// wiring bug, and it fails loudly instead.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("a link made without the network settings did not fail")
+			}
+		}()
+		h.adminInvitationResult(r, invitation, false)
+	}()
 	h.SetNetworkConfig(network)
 	if got := h.adminInvitationResult(r, invitation, false).RedemptionURL; got != "https://cockpit.example.com/MailClient/admin/enroll" {
 		t.Fatalf("RedemptionURL = %q, want it under the base path", got)

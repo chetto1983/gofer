@@ -122,7 +122,7 @@ func newUserOAuthFixtureWithConfig(t *testing.T, block func(http.ResponseWriter,
 			t.Fatal(err)
 		}
 	}
-	f.h = &Handler{db: db, auth: manager, userStorage: routing, userAccounts: accounts, userCredentials: credentials, userStorageContext: ctx, userAccountHooks: UserAccountHooks{Created: func(context.Context, string) error { f.starts.Add(1); return nil }, Updated: func(context.Context, string) error { f.starts.Add(1); return nil }}}
+	f.h = &Handler{db: db, auth: manager, network: testNetworkConfig(t, cfg.BaseURL), userStorage: routing, userAccounts: accounts, userCredentials: credentials, userStorageContext: ctx, userAccountHooks: UserAccountHooks{Created: func(context.Context, string) error { f.starts.Add(1); return nil }, Updated: func(context.Context, string) error { f.starts.Add(1); return nil }}}
 	return f
 }
 
@@ -404,7 +404,7 @@ func TestUserOAuthRoutesUseScopedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.cancel(); worker.Wait() })
-	base := &Handler{db: f.h.db, auth: f.h.auth, syncer: syncer}
+	base := &Handler{db: f.h.db, auth: f.h.auth, syncer: syncer, network: f.h.network}
 	mux := http.NewServeMux()
 	if err := base.RegisterUserStorageRoutes(f.h.userStorageContext, mux, f.h.userStorage, UserStorageOptions{Accounts: f.h.userAccounts, IMAP: worker, Credentials: f.h.userCredentials}); err != nil {
 		t.Fatal(err)

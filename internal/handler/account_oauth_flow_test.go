@@ -30,7 +30,7 @@ func newAccountOAuthFlowTestHandler(t *testing.T) (*Handler, *mailauth.Service, 
 			Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/authorize"},
 		},
 	}, db, testMailboxCredentialKey)
-	return &Handler{db: db, auth: manager, mailboxAuth: mailCredentials}, mailCredentials, db
+	return &Handler{db: db, auth: manager, mailboxAuth: mailCredentials, network: testNetworkConfig(t, "https://gofer.example")}, mailCredentials, db
 }
 
 func accountOAuthUserRequest(req *http.Request, userID, sessionToken string) *http.Request {
