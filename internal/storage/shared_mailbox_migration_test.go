@@ -166,33 +166,19 @@ func TestUpstreamSchema161DatabaseMigratesTo163(t *testing.T) {
 	}
 }
 
-// A database this fork's earlier builds marked 162, with shared mailboxes but
+// A database v0.25.0-aura.6 left, marked 162 by its shared mailboxes and
 // without upstream's 162 service accounts, gets them at 163 and keeps its
-// shared mailboxes.
+// shared mailboxes and queued changes. Opening it again changes nothing.
 func TestForkSchema162DatabaseGetsTheServiceAccounts(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gofer.db")
+	path := forkDatabase(t, "schema_fork_v162.sql")
 	db := openStorage(t, path)
-	for _, statement := range []string{
-		`INSERT INTO accounts (id, email_address) VALUES ('a1', 'alex@example.com')`,
-		`INSERT INTO shared_mailboxes (account_id, email) VALUES ('a1', 'team@example.com')`,
-		`DROP TABLE api_tokens`,
-		`DROP TABLE service_accounts`,
-		`DELETE FROM schema_version`,
-		`INSERT INTO schema_version (version) VALUES (162)`,
-	} {
-		if _, err := db.Write().Exec(statement); err != nil {
-			t.Fatal(statement, err)
-		}
-	}
+	requireSchema163(t, db)
+	requireSameShape(t, schemaShape(t, db), freshSchemaShape(t))
+	requireForkDataKept(t, db)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db = openStorage(t, path)
-	requireSchema163(t, db)
-	requireSameShape(t, schemaShape(t, db), freshSchemaShape(t))
-	if n := countRows(t, db, `SELECT COUNT(*) FROM shared_mailboxes`); n != 1 {
-		t.Fatalf("shared mailboxes = %d, want the one kept", n)
-	}
+	requireSameShape(t, schemaShape(t, openStorage(t, path)), freshSchemaShape(t))
 }
 
 // Running the migration twice from upstream's 162 adds everything once.
