@@ -38,7 +38,7 @@ rules=(
 
 files=$(list)
 if [ -z "$files" ]; then
-  echo "no scripts found under assets/js: nothing was checked"
+  echo "no scripts found under $dir: nothing was checked"
   exit 1
 fi
 
