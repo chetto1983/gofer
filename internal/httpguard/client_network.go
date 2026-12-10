@@ -63,7 +63,7 @@ func (c *Config) ClientNetworkMiddleware(authEnabled bool, next http.Handler) ht
 			allowed = ok && (address.IsLoopback() || c.AllowUnauthenticatedRemote)
 		}
 		if !allowed {
-			setSecurityHeaders(w)
+			SetSecurityHeaders(w)
 			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "client network is not allowed", http.StatusForbidden)
 			return

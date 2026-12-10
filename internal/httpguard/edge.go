@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 
@@ -81,6 +82,31 @@ func EdgeAsserted(r *http.Request) bool {
 // Only the servers hosting Gofer dial them, with their own credentials.
 func RootExempt(path string) bool { return rootExempt(path) }
 
+// MessageFilePath is where signed message-file links answer
+// (handler.signMessageFileLinks).
+const MessageFilePath = "/api/message-file/"
+
+// SignedFileRequest reports whether r reads a signed message-file link. The
+// message frame counts as another site and sends no cookie, so the edge lets
+// these through without an assertion: the link itself names its owner,
+// session and expiry. The path must already be clean, so no "../" walks
+// out of the route.
+func SignedFileRequest(r *http.Request) bool {
+	p := r.URL.Path
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		strings.HasPrefix(p, MessageFilePath) && path.Clean(p) == p
+}
+
+// EventStream reports whether r opens a server-sent event stream, which in
+// edge mode must end when its assertion does.
+func EventStream(r *http.Request) bool {
+	return isEventStreamPath(r.URL.Path) || strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+}
+
+func isEventStreamPath(p string) bool {
+	return p == "/api/events" || p == "/api/admin/events"
+}
+
 // LoopbackHost reports whether a Host header names this machine.
 func LoopbackHost(rawHost string) bool {
 	origin, err := originFromHost(rawHost, "http")
@@ -128,11 +154,12 @@ func assertedOrigin(rawHost, scheme string) (requestOrigin, bool) {
 	return origin, true
 }
 
-// trustsRequestHost is the Host check. In edge mode an asserted request is
-// trusted on any well-formed host, and loopback names on any port.
+// trustsRequestHost is the Host check. In edge mode an asserted request, or
+// a signed file the edge passed on, is trusted on any well-formed host, and
+// loopback names on any port.
 func (c *Config) trustsRequestHost(r *http.Request) bool {
 	if c.edgeHeader != "" {
-		if EdgeAsserted(r) {
+		if EdgeAsserted(r) || SignedFileRequest(r) {
 			_, ok := assertedOrigin(r.Host, c.baseOrigin.scheme)
 			return ok
 		}

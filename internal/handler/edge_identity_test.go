@@ -36,7 +36,25 @@ type edgeFixture struct {
 // reached the routes.
 func newEdgeFixture(t *testing.T) *edgeFixture {
 	t.Helper()
+	return newEdgeFixtureServing(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, auth.GetCurrentUser(r.Context()).ID)
+	}))
+}
+
+// newEdgeFixtureServing is newEdgeFixture in front of routes.
+func newEdgeFixtureServing(t *testing.T, routes http.Handler) *edgeFixture {
+	t.Helper()
 	f := newManagedMCPFixture(t)
+	network := edgeNetwork(t)
+	f.h.SetNetworkConfig(network)
+	app := network.ServeUnderBasePath(f.h.EdgeIdentity(network.Middleware(f.h.auth.Middleware(routes))))
+	return &edgeFixture{managedMCPFixture: f, app: app}
+}
+
+// edgeNetwork is the HTTP configuration of a Gofer at https://localhost/MailClient
+// behind the edge, dialed by Aura as aura-gofer:8090.
+func edgeNetwork(t *testing.T) *httpguard.Config {
+	t.Helper()
 	t.Setenv("GOFER_ADDR", "0.0.0.0:8090")
 	t.Setenv("GOFER_BASE_URL", "https://localhost/MailClient")
 	t.Setenv("GOFER_TRUSTED_HOSTS", "aura-gofer:8090")
@@ -48,12 +66,7 @@ func newEdgeFixture(t *testing.T) *edgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.SetNetworkConfig(network)
-	who := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, auth.GetCurrentUser(r.Context()).ID)
-	})
-	app := network.ServeUnderBasePath(f.h.EdgeIdentity(network.Middleware(f.h.auth.Middleware(who))))
-	return &edgeFixture{managedMCPFixture: f, app: app}
+	return network
 }
 
 // get sends a GET for path on host, with each assertion as one header
@@ -134,13 +147,17 @@ func TestEdgeAssertionRebindsSessionToNewSubject(t *testing.T) {
 	if sam := sessionCookie(t, response); sam == "" || sam == alex {
 		t.Fatalf("Sam's cookie = %q", sam)
 	}
+	// Alex left this browser: the session the cookie named is signed out, not left alive.
+	if session, err := f.h.auth.PeekSessionByToken(t.Context(), alex); err != nil || session != nil {
+		t.Fatalf("Alex's session after the rebind = %+v, %v", session, err)
+	}
 }
 
 func TestEdgeModeRefusesSessionWithoutAssertion(t *testing.T) {
 	f := newEdgeFixture(t)
 	cookie := sessionCookie(t, f.get(t, "10.0.0.5", "/MailClient/", "", f.assertion(t, managedMCPAlex)))
 	for _, host := range []string{"10.0.0.5", "tunnel.example", "aura-gofer:8090"} {
-		if response := f.get(t, host, "/MailClient/", cookie); response.Code != http.StatusUnauthorized {
+		if response := f.get(t, host, "/MailClient/", cookie); response.Code != http.StatusUnauthorized || response.Header().Get("X-Content-Type-Options") != "nosniff" || response.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: a session with no assertion = %d %q", host, response.Code, response.Body.String())
 		}
 	}
@@ -292,8 +309,10 @@ func TestEdgeStepUpIsRefreshedOnlyWhenAging(t *testing.T) {
 	}
 }
 
-// One browser, two identities: whatever order the assertions arrive in,
-// each request is served as the identity its own assertion names.
+// One browser, two identities: whatever order the assertions arrive in, no
+// request is served as anyone but the identity its own assertion names. A
+// request still holding a session that a racing switch of person has just
+// revoked is refused rather than served; the next one signs in again.
 func TestEdgeAssertionsRacingOnOneCookieJar(t *testing.T) {
 	f := newEdgeFixture(t)
 	alex, sam := f.assertion(t, managedMCPAlex), f.assertion(t, managedMCPSam)
@@ -323,7 +342,8 @@ func TestEdgeAssertionsRacingOnOneCookieJar(t *testing.T) {
 			}
 			response := httptest.NewRecorder()
 			f.app.ServeHTTP(response, request)
-			if response.Code != http.StatusOK || response.Body.String() != subject {
+			served := response.Code == http.StatusOK
+			if served && response.Body.String() != subject || !served && response.Code != http.StatusSeeOther {
 				t.Errorf("request %d as %s served %d %q", i, subject, response.Code, response.Body.String())
 			}
 			for _, set := range response.Result().Cookies() {
@@ -336,6 +356,11 @@ func TestEdgeAssertionsRacingOnOneCookieJar(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	for subject, assertion := range map[string]string{managedMCPAlex: alex, managedMCPSam: sam} {
+		if response := f.get(t, "10.0.0.5", "/MailClient/", jar.cookie, assertion); response.Code != http.StatusOK || response.Body.String() != subject {
+			t.Errorf("after the race, %s = %d %q", subject, response.Code, response.Body.String())
+		}
+	}
 }
 
 // The assertion reaches no handler: Gofer's routes never see the header.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 )
 
 // A message is shown in a sandboxed frame that the browser treats as another
@@ -32,7 +33,7 @@ import (
 // block known trackers inside other sites still show the images.
 
 const (
-	messageFileRoute        = "/api/message-file/"
+	messageFileRoute        = httpguard.MessageFilePath
 	messageFileLinkLifetime = 12 * time.Hour
 	messageFileInline       = "inline"
 	messageFileRemote       = "remote"

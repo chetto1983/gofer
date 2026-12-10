@@ -13,7 +13,7 @@ import (
 
 func (c *Config) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setSecurityHeaders(w)
+		SetSecurityHeaders(w)
 		r = c.withClientAddress(r)
 
 		if !c.trustsRequestHost(r) && !(c.isOutlookWebhook(r.URL.Path) && c.trustsOutlookWebhookHost(r.Host)) {
@@ -77,7 +77,7 @@ func isAdminAPI(path string) bool {
 }
 
 func requiresSameOrigin(r *http.Request) bool {
-	if r.URL.Path == "/api/events" || r.URL.Path == "/api/admin/events" {
+	if isEventStreamPath(r.URL.Path) {
 		return true
 	}
 	switch r.Method {
@@ -116,7 +116,8 @@ func (c *Config) isSameOriginRequest(r *http.Request) bool {
 	return r.Header.Get(automationHeader) == "1"
 }
 
-func setSecurityHeaders(w http.ResponseWriter) {
+// SetSecurityHeaders sets the headers every answer of Gofer's carries.
+func SetSecurityHeaders(w http.ResponseWriter) {
 	headers := w.Header()
 	setPagePolicy(headers)
 	headers.Set("Cross-Origin-Resource-Policy", "same-origin")

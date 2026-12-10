@@ -200,14 +200,21 @@ as an MCP token is, except that its `aud` must be this audience and nothing
 else, so a token made for the MCP server never signs a browser in. Its subject
 is the Gofer user, created on first sight. Gofer then opens a session for that
 user, or moves the browser's session to them when its cookie names someone
-else, and counts the sign-in as recent, so the Security page asks for no
-password the person never had. If the person's policy or their own second
-factor requires more than one step, Gofer opens no new session for them.
+else, signing that other person's session out, and counts the sign-in as
+recent, so the Security page asks for no password the person never had. If
+the person's policy or their own second factor requires more than one step,
+Gofer opens no new session for them. An event stream ends when its token
+expires, so the browser reconnects through the proxy, which asks again who is
+signed in.
 
 The proxy must remove any copy of the header the browser sent before adding its
 own. Every request without the header is refused, except:
 
 - `/mcp`, its metadata and `/healthz`, which carry their own credentials;
+- `GET` and `HEAD` on `/api/message-file/`, the signed links of a message's
+  images and attachments, which name their owner, session and expiry and are
+  loaded from the message frame without the cookie (the proxy should let them
+  through without asking who is signed in);
 - requests to this machine's own names (`localhost`, `127.0.0.1`, `[::1]`) on
   any port, which keep Gofer's own sign-in, for the administrator reaching the
   published port through an SSH tunnel.

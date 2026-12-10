@@ -10,7 +10,8 @@ import (
 // EdgeSession is the session for userID, whom an edge in front of Gofer has
 // just signed in (handler.EdgeIdentity), given the browser's session token.
 // The browser's own session is kept when it belongs to userID; otherwise a
-// new one is made, and created is true. Each assertion counts as a fresh
+// new one is made, and created is true, and a session of another person
+// that the browser held is revoked. Each assertion counts as a fresh
 // sign-in, so the session's step-up is kept within its window, written at
 // most once per half window rather than on every request.
 //
@@ -23,6 +24,12 @@ func (m *Manager) EdgeSession(ctx context.Context, token, userID, userAgent stri
 		return nil, false, err
 	}
 	if session == nil || session.UserID != userID {
+		// Another person had this browser: their session ends with the switch.
+		if session != nil {
+			if _, err := m.RevokeSession(ctx, session.UserID, session.ID, session.UserID, SessionRevocationLogout); err != nil {
+				return nil, false, fmt.Errorf("sign the browser's previous person out: %w", err)
+			}
+		}
 		session, err = m.CreateAuthenticatedSession(ctx, userID, boundedUserAgent(userAgent), AuthenticationMethodFederatedOIDC, AssuranceLevelSingleFactor)
 		if err != nil {
 			return nil, false, err

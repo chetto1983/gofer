@@ -202,3 +202,42 @@ func TestEdgeIdentitySettings(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedFileRequestIsOnlyAReadOfACleanSignedPath(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodGet, "/api/message-file/inline/7/logo.png", true},
+		{http.MethodHead, "/api/message-file/web/7/0123abcd", true},
+		{http.MethodPost, "/api/message-file/inline/7/logo.png", false},
+		{http.MethodGet, "/api/message-file/../email/7", false},
+		{http.MethodGet, "/api/message-file//inline/7/logo.png", false},
+		{http.MethodGet, "/api/inline-content/7/logo.png", false},
+		{http.MethodGet, "/API/message-file/inline/7/logo.png", false},
+	} {
+		request := httptest.NewRequest(tc.method, "http://10.0.0.5/", nil)
+		request.URL.Path = tc.path
+		if got := SignedFileRequest(request); got != tc.want {
+			t.Errorf("%s %s = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestEventStreamByPathOrAccept(t *testing.T) {
+	for _, tc := range []struct {
+		path, accept string
+		want         bool
+	}{
+		{"/api/events", "", true},
+		{"/api/admin/events", "", true},
+		{"/calendar/live", "text/event-stream", true},
+		{"/", "text/html,application/xhtml+xml", false},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "http://10.0.0.5"+tc.path, nil)
+		request.Header.Set("Accept", tc.accept)
+		if got := EventStream(request); got != tc.want {
+			t.Errorf("%s (%q) = %v, want %v", tc.path, tc.accept, got, tc.want)
+		}
+	}
+}
