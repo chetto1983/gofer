@@ -412,6 +412,8 @@
   "admin.configuration.setting.GOFER_AVATAR_PROVIDERS": "Wo Gofer nach Absenderbildern sucht.",
   "admin.configuration.setting.GOFER_BASE_URL": "Die Adresse, unter der Gofer geöffnet wird. Anmeldelinks und die Rücksprungadressen der Anbieter verwenden sie.",
   "admin.configuration.setting.GOFER_DB_PATH": "Wo Gofer seine Systemdatenbank speichert. Die übrigen Daten liegen daneben.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "Die Zielgruppe (Audience), die diese Bestätigungen nennen müssen, und keine andere.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "Der Header, in dem der Proxy vor Gofer eine signierte Bestätigung sendet, wer angemeldet ist. Ist er gesetzt, meldet Gofer Personen darüber an und lehnt Anfragen ohne ihn ab, außer an den eigenen Adressen dieses Computers.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "Alle wie viele Sekunden die Gmail-Postfächer von Personen geprüft werden, die Gofer gerade nutzen.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Prüft Gmail-Postfächer über die Gmail-API auf Änderungen.",
   "admin.configuration.setting.GOFER_GOOGLE_FONTS": "Lässt Schriften aus der Google-Fonts-Bibliothek auswählen.",

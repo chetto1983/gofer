@@ -183,3 +183,40 @@ GOFER_MCP_ISSUER: http://127.0.0.1:9080
 GOFER_MCP_JWKS_URL: http://assistant:9080/oauth/jwks
 GOFER_MCP_AUDIENCES: http://127.0.0.1:8097/mcp,http://gofer:8090/mcp
 ```
+
+### Signed in by the issuer's proxy
+
+When the same service also fronts Gofer's web pages through its own proxy,
+which already knows who is signed in, Gofer can take the person from it instead
+of asking them to sign in again. Set:
+
+| Variable | |
+| --- | --- |
+| `GOFER_EDGE_IDENTITY_HEADER` | The request header the proxy puts the person's token in, such as `X-Aura-Identity`. Needs managed mode and `GOFER_MCP_ISSUER`. |
+| `GOFER_EDGE_IDENTITY_AUDIENCE` | The audience those tokens name, such as `http://gofer:8090/MailClient/edge`. Required with the header. |
+
+The proxy sends, with every request, one token from the trusted issuer, checked
+as an MCP token is, except that its `aud` must be this audience and nothing
+else, so a token made for the MCP server never signs a browser in. Its subject
+is the Gofer user, created on first sight. Gofer then opens a session for that
+user, or moves the browser's session to them when its cookie names someone
+else, and counts the sign-in as recent, so the Security page asks for no
+password the person never had. If the person's policy or their own second
+factor requires more than one step, Gofer opens no new session for them.
+
+The proxy must remove any copy of the header the browser sent before adding its
+own. Every request without the header is refused, except:
+
+- `/mcp`, its metadata and `/healthz`, which carry their own credentials;
+- requests to this machine's own names (`localhost`, `127.0.0.1`, `[::1]`) on
+  any port, which keep Gofer's own sign-in, for the administrator reaching the
+  published port through an SSH tunnel.
+
+The proxy may be reached at several addresses, such as an IP address and a
+tunnel's host name. Gofer takes its public address from the request: the
+scheme of `GOFER_BASE_URL` with the request's `Host`, or `http://` on this
+machine's own names. A browser's `Origin` and `Referer` must be that address,
+and links and Google's relay state are built from it. A request with the
+header is accepted on any well-formed host; one without it on a host outside
+`GOFER_TRUSTED_HOSTS` and this machine's names is refused, so a page that
+points another name at Gofer gets nothing, because the proxy gives it no token.

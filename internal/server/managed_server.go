@@ -72,6 +72,9 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if err != nil {
 		return nil, err
 	}
+	if err := app.httpConfig.ValidateEdge(true, mcpIssuer != nil); err != nil {
+		return nil, err
+	}
 	authConfig.SecureCookies = app.httpConfig.SecureCookies()
 	if err := app.httpConfig.ValidateExposure(authConfig.Enabled); err != nil {
 		return nil, err
@@ -200,7 +203,7 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	app.auth.StartSessionCleanup(ctx)
 	app.flows.StartCleanup(ctx)
 	app.notifications.Start(ctx)
-	app.handler = app.httpConfig.ServeUnderBasePath(app.httpConfig.ClientNetworkMiddleware(authConfig.Enabled, app.httpConfig.Middleware(handler.CompressResponses(app.httpConfig.RewriteBasePathBodies(app.auth.Middleware(app.mailbox.LocaleMiddleware(app.mailbox.BrandingMiddleware(views.WithListViewCookie(mux)))))))))
+	app.handler = app.httpConfig.ServeUnderBasePath(app.httpConfig.ClientNetworkMiddleware(authConfig.Enabled, app.mailbox.EdgeIdentity(app.httpConfig.Middleware(handler.CompressResponses(app.httpConfig.RewriteBasePathBodies(app.auth.Middleware(app.mailbox.LocaleMiddleware(app.mailbox.BrandingMiddleware(views.WithListViewCookie(mux))))))))))
 	return app, nil
 }
 

@@ -412,6 +412,8 @@
   "admin.configuration.setting.GOFER_AVATAR_PROVIDERS": "Unde caută Gofer pozele expeditorilor.",
   "admin.configuration.setting.GOFER_BASE_URL": "Adresa la care se deschide Gofer. O folosesc linkurile de autentificare și adresele de întoarcere ale furnizorilor.",
   "admin.configuration.setting.GOFER_DB_PATH": "Unde își ține Gofer baza de date a sistemului. Restul datelor stau lângă ea.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "Audiența pe care acele aserțiuni trebuie să o numească, și nicio alta.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "Antetul în care proxy-ul din fața Gofer trimite o aserțiune semnată despre cine este autentificat. Când este setat, Gofer autentifică persoanele pe baza ei și refuză cererile fără ea, cu excepția adreselor acestui computer.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "La câte secunde sunt verificate căsuțele Gmail ale celor care folosesc Gofer acum.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Verifică modificările din căsuțele Gmail prin API-ul Gmail.",
   "admin.configuration.setting.GOFER_GOOGLE_FONTS": "Permite alegerea fonturilor din biblioteca Google Fonts.",

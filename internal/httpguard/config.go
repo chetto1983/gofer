@@ -51,6 +51,10 @@ type Config struct {
 	// trustedHosts (GOFER_TRUSTED_HOSTS) pass the Host check only: they are
 	// never trusted as the origin of a request signed with the session cookie.
 	trustedHosts map[requestOrigin]struct{}
+	// edgeHeader and edgeAudience are GOFER_EDGE_IDENTITY_HEADER and
+	// GOFER_EDGE_IDENTITY_AUDIENCE (edge.go); edgeHeader is "" off the edge.
+	edgeHeader   string
+	edgeAudience string
 }
 
 func LoadConfig() (*Config, error) {
@@ -93,6 +97,9 @@ func LoadConfig() (*Config, error) {
 	}
 	cfg.trustedHosts, err = parseTrustedHosts(os.Getenv("GOFER_TRUSTED_HOSTS"), cfg.baseOrigin.scheme)
 	if err != nil {
+		return nil, err
+	}
+	if err := cfg.setEdgeIdentity(os.Getenv("GOFER_EDGE_IDENTITY_HEADER"), os.Getenv("GOFER_EDGE_IDENTITY_AUDIENCE")); err != nil {
 		return nil, err
 	}
 	// A scoped allowlist takes precedence over the old unrestricted override.
@@ -187,24 +194,6 @@ func (c *Config) trustsHost(rawHost string) bool {
 	}
 	if _, ok := c.trustedHosts[origin]; ok {
 		return true
-	}
-	_, ok := c.trustedOrigins[origin]
-	return ok
-}
-
-func (c *Config) trustsOrigin(rawOrigin string) bool {
-	origin, err := originFromURL(rawOrigin, false)
-	if err != nil {
-		return false
-	}
-	_, ok := c.trustedOrigins[origin]
-	return ok
-}
-
-func (c *Config) trustsReferer(rawReferer string) bool {
-	origin, err := originFromURL(rawReferer, true)
-	if err != nil {
-		return false
 	}
 	_, ok := c.trustedOrigins[origin]
 	return ok

@@ -25,9 +25,15 @@ import (
 func (c *Config) BasePath() string { return c.basePath }
 
 // PublicURL is where links to Gofer's pages start: GOFER_BASE_URL with its
-// path and no trailing slash. r is the request the link is made for, nil when
-// it is made outside one, such as in the startup notice.
-func (c *Config) PublicURL(r *http.Request) string { return c.BaseURL }
+// path and no trailing slash, or in edge mode r's public origin with the path
+// (edge.go). r is the request the link is made for, nil when it is made
+// outside one, such as in the startup notice.
+func (c *Config) PublicURL(r *http.Request) string {
+	if c.edgeHeader == "" || r == nil {
+		return c.BaseURL
+	}
+	return c.PublicOrigin(r) + c.basePath
+}
 
 var basePathSegment = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
 

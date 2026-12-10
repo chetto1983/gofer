@@ -412,6 +412,8 @@
   "admin.configuration.setting.GOFER_AVATAR_PROVIDERS": "Gofer 从哪里查找发件人头像。",
   "admin.configuration.setting.GOFER_BASE_URL": "用户打开 Gofer 的地址。登录链接和提供商的返回地址都使用它。",
   "admin.configuration.setting.GOFER_DB_PATH": "Gofer 存放系统数据库的位置。其余数据存放在它旁边。",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "这些声明必须指明且只能指明的受众（audience）。",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "Gofer 前面的代理用来发送已签名登录身份声明的请求头。设置后，Gofer 据此让用户登录，并拒绝不带该声明的请求（本机地址除外）。",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "正在使用 Gofer 的用户的 Gmail 邮箱每隔多少秒检查一次。",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "通过 Gmail API 检查 Gmail 邮箱的变化。",
   "admin.configuration.setting.GOFER_GOOGLE_FONTS": "允许用户从 Google Fonts 字体库中选择字体。",

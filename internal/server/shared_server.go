@@ -49,6 +49,9 @@ func RunShared(rootCtx context.Context) error {
 	if err != nil {
 		log.Fatalf("invalid HTTP configuration: %v", err)
 	}
+	if err := httpConfig.ValidateEdge(false, false); err != nil {
+		log.Fatalf("invalid HTTP configuration: %v", err)
+	}
 	authConfig := auth.LoadConfig(httpConfig.BaseURL)
 	if err := authConfig.ValidateMode(); err != nil {
 		log.Fatalf("invalid authentication configuration: %v", err)

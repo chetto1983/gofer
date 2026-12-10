@@ -69,7 +69,7 @@ Google refuses a raw IP address as a redirect URI (except `localhost`), so an in
 GOOGLE_OAUTH_RELAY_URL=https://relay.example/google/callback/
 ```
 
-Gofer then sends Google the relay as `redirect_uri` and a `state` of the form `<nonce>.<base64url(callback URL)>`, where the callback URL is `GOFER_BASE_URL` followed by `/auth/google/mailbox/callback`. The relay forwards the browser there with Google's query string untouched. Gofer checks the nonce against the sign-in it started, for the same person and session, and redeems the code with its own client secret, so a relay never holds anything that can connect a mailbox. The relay must forward only to that callback path, and only over https, or it becomes an open redirect. **Admin console → Sign-in** shows the redirect URI to register.
+Gofer then sends Google the relay as `redirect_uri` and a `state` of the form `<nonce>.<base64url(callback URL)>`, where the callback URL is `GOFER_BASE_URL` followed by `/auth/google/mailbox/callback` (behind a signing-in proxy, the address the person used instead: docs/mcp.md). The relay forwards the browser there with Google's query string untouched. Gofer checks the nonce against the sign-in it started, for the same person and session, and redeems the code with its own client secret, so a relay never holds anything that can connect a mailbox. The relay must forward only to that callback path, and only over https, or it becomes an open redirect. **Admin console → Sign-in** shows the redirect URI to register.
 
 ### publishing an External app
 

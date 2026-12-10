@@ -412,6 +412,8 @@
   "admin.configuration.setting.GOFER_AVATAR_PROVIDERS": "Onde o Gofer procura fotos dos remetentes.",
   "admin.configuration.setting.GOFER_BASE_URL": "O endereço em que as pessoas abrem o Gofer. Links de entrada e endereços de retorno dos provedores o usam.",
   "admin.configuration.setting.GOFER_DB_PATH": "Onde o Gofer guarda seu banco de dados do sistema. O resto dos dados fica ao lado dele.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "O público (audience) que essas declarações devem indicar, e nenhum outro.",
+  "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "O cabeçalho em que o proxy à frente do Gofer envia uma declaração assinada de quem está conectado. Quando definido, o Gofer inicia a sessão das pessoas a partir dela e recusa solicitações sem ela, exceto nos endereços deste computador.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "De quantos em quantos segundos as caixas do Gmail de quem está usando o Gofer agora são verificadas.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Verifica mudanças nas caixas do Gmail pela API do Gmail.",
   "admin.configuration.setting.GOFER_GOOGLE_FONTS": "Permite escolher fontes da biblioteca Google Fonts.",

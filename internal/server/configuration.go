@@ -137,6 +137,8 @@ func configurationSettings(in configurationInputs) []models.ConfigSetting {
 		word(g, "GOFER_TRUSTED_PROXY_CIDRS", models.ConfigValueNone)
 	}
 	plain(g, "GOFER_TRUSTED_HOSTS")
+	plain(g, "GOFER_EDGE_IDENTITY_HEADER")
+	plain(g, "GOFER_EDGE_IDENTITY_AUDIENCE")
 	onOff(g, "GOFER_ALLOW_INSECURE_LAN", network.AllowInsecureLAN)
 	onOff(g, "GOFER_ALLOW_UNAUTHENTICATED_REMOTE", network.AllowUnauthenticatedRemote)
 

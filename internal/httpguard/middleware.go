@@ -16,7 +16,7 @@ func (c *Config) Middleware(next http.Handler) http.Handler {
 		setSecurityHeaders(w)
 		r = c.withClientAddress(r)
 
-		if !c.trustsHost(r.Host) && !(c.isOutlookWebhook(r.URL.Path) && c.trustsOutlookWebhookHost(r.Host)) {
+		if !c.trustsRequestHost(r) && !(c.isOutlookWebhook(r.URL.Path) && c.trustsOutlookWebhookHost(r.Host)) {
 			requestBlocked(w, r, "httpguard.untrusted_host", http.StatusMisdirectedRequest)
 			return
 		}
@@ -105,10 +105,10 @@ func (c *Config) isSameOriginRequest(r *http.Request) bool {
 		if strings.TrimSpace(origins[0]) == "null" {
 			return fetchSite == "same-origin"
 		}
-		return c.trustsOrigin(origins[0])
+		return c.trustsRequestOrigin(r, origins[0], false)
 	}
 	if referers := r.Header.Values("Referer"); len(referers) != 0 {
-		return len(referers) == 1 && c.trustsReferer(referers[0])
+		return len(referers) == 1 && c.trustsRequestOrigin(r, referers[0], true)
 	}
 	if fetchSite == "same-origin" {
 		return true
