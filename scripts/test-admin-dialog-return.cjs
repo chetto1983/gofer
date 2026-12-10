@@ -19,6 +19,9 @@ function page(location, returnAddress) {
     removeAttribute(name) { assert.equal(name, 'data-admin-dialog-return'); attribute = null },
   }
   const context = {
+    // basepath.js's goferPath, as it is at the root; test-basepath.cjs
+    // checks this hook under a base path.
+    goferPath: () => context.window.location.pathname,
     document: {
       addEventListener(name, callback, capture) {
         assert.equal(capture, true, 'close is caught on its way down')

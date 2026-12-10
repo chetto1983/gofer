@@ -174,6 +174,31 @@ link.setAttribute('class', '/not-a-url')
 assert.equal(link.href, '/MailClient/settings')
 assert.equal(link.class, '/not-a-url')
 
+// A closed admin dialog gives the page behind it its own address back, under
+// the path, and leaves alone an address the bar already shows.
+{
+  const admin = page('/MailClient', '/MailClient/admin/groups')
+  admin.location.search = '?tab=settings'
+  let address = '/admin/groups?tab=settings'
+  const listeners = {}
+  const main = { getAttribute: () => address, removeAttribute() {} }
+  admin.window.addEventListener = () => {}
+  admin.window.document = {
+    baseURI: admin.location.href,
+    readyState: 'loading',
+    addEventListener(name, callback) { (listeners[name] ||= []).push(callback) },
+    querySelector: (selector) => (selector === '[data-admin-dialog-return]' ? main : null),
+    getElementById: () => null,
+  }
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/admin.js'), 'utf8'), admin.window)
+  const close = () => listeners.close.forEach((callback) => callback({ target: { tagName: 'DIALOG' } }))
+  close()
+  assert.deepEqual(admin.calls.splice(0), [], 'the address the bar shows is not set again')
+  address = '/admin/groups'
+  close()
+  assert.deepEqual(admin.calls.splice(0), [['replaceState', '/MailClient/admin/groups']])
+}
+
 // A link written without the setters gets the path when it is followed, and
 // one that leads out of it is not followed at all.
 function click(href) {

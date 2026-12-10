@@ -69,6 +69,24 @@ func TestManagedApplicationServesUnderTheBasePath(t *testing.T) {
 		t.Fatal("stylesheet links outside the path")
 	}
 
+	// The admin API answers scripts under the path: without a token they get
+	// its own refusal, not the sign-in page, and a browser's request from
+	// another site is still refused.
+	if response := get("/MailClient/api/admin/v1/users"); response.Code != http.StatusUnauthorized ||
+		!strings.HasPrefix(response.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("admin API without a token = %d %q %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+	}
+	if response := get("/api/admin/v1/users"); response.Code != http.StatusNotFound {
+		t.Fatalf("admin API outside the path = %d", response.Code)
+	}
+	crossSite := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8097/MailClient/api/admin/v1/users", nil)
+	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	refused := httptest.NewRecorder()
+	app.ServeHTTP(refused, crossSite)
+	if refused.Code != http.StatusForbidden {
+		t.Fatalf("cross-site admin API request = %d %s", refused.Code, refused.Body.String())
+	}
+
 	metadata := get("/.well-known/oauth-protected-resource/mcp")
 	var resource struct {
 		Resource string `json:"resource"`

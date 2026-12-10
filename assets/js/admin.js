@@ -140,7 +140,7 @@
     var address = main.getAttribute("data-admin-dialog-return")
     main.removeAttribute("data-admin-dialog-return")
     if (!address || address.charAt(0) !== "/" || address.charAt(1) === "/") return
-    if (window.location.pathname + window.location.search === address) return
+    if (goferPath() + window.location.search === address) return
     window.history.replaceState(window.history.state, "", address)
   }, true)
 })();
