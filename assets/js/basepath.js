@@ -10,9 +10,10 @@
 // or relative, is refused with an error: Gofer's scripts address their own
 // routes by root path. URLs of other sites and schemes pass untouched.
 //
-// goferNav and goferPath are defined at the root too, where they change
-// nothing: Gofer's scripts navigate with goferNav and read the current route
-// with goferPath(), and scripts/basepath_guard.sh keeps it that way.
+// goferNav, goferPath and goferCookiePath are defined at the root too, where
+// they change nothing: Gofer's scripts navigate with goferNav, read the
+// current route with goferPath() and set cookies on goferCookiePath, and
+// scripts/basepath_guard.sh keeps it that way.
 (function () {
   var meta = document.querySelector('meta[name="gofer-base-path"]')
   var base = meta ? meta.getAttribute("content") || "" : ""
@@ -49,6 +50,12 @@
     assign: function (value) { location.assign(goferURL(value)) },
     replace: function (value) { location.replace(goferURL(value)) },
   }
+  // The server moves its own cookies from Path=/ to the base path, so a
+  // script's cookie must name the same path: a cookie is known by its name
+  // and path, and the server could not clear or replace one set at the root,
+  // which would also ride every request of the site Gofer shares its origin
+  // with.
+  window.goferCookiePath = base || "/"
   if (!base) return
 
   var nativeFetch = window.fetch

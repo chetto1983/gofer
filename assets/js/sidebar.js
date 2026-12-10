@@ -124,6 +124,6 @@
   }
 
   function saveSidebarState(sidebarId, cookieValue) {
-    document.cookie = `${SIDEBAR_COOKIE_NAME}=${cookieValue}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
+    document.cookie = `${SIDEBAR_COOKIE_NAME}=${cookieValue}; path=${window.goferCookiePath}; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
   }
 })();

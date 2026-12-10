@@ -7,22 +7,28 @@
 # string is not covered, so markup-url finds the URLs written into it, unless
 # goferURL( follows on the line. A line that is right as it is says so with
 # a "basepath-guard: ok" comment. scripts/basepath_codemod.sh fixes most hits.
+# cookie-path finds cookies a script sets for the whole site: they must use
+# goferCookiePath, the path the server moves its own cookies to.
 #
 # usage: scripts/basepath_guard.sh [git revision]   (default: the working tree)
+# BASEPATH_GUARD_DIR, an absolute path, checks that folder of the working tree
+# instead of assets/js; scripts/test-basepath-guard.cjs uses it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 rev=${1:-}
+dir=${BASEPATH_GUARD_DIR:-assets/js}
 
 list() {
-  if [ -n "$rev" ]; then git ls-tree -r --name-only "$rev" assets/js; else ls assets/js/*.js; fi |
+  if [ -n "$rev" ]; then git ls-tree -r --name-only "$rev" assets/js; else ls "$dir"/*.js 2>/dev/null; fi |
     grep -E '\.js$' | grep -v -e '\.min\.js$' -e '/htmx' -e '/floating_ui' -e '/basepath\.js$' -e '/sw\.js$' -e '/notification-avatar\.js$'
 }
 show() { if [ -n "$rev" ]; then git show "$rev:$1"; else cat "$1"; fi; }
 
 rules=(
-  'nav-assign|(?<![\w.])(?:window\.|document\.|top\.|parent\.)?location\.href\s*=(?!=)'
-  'nav-call|(?<![\w.])(?:window\.|document\.)?location\.(?:assign|replace)\('
-  'nav-location|(?<![\w.])(?:window|document)\.location\s*=(?!=)'
+  'nav-assign|(?<![\w.])(?:window\.|document\.|self\.|top\.|parent\.)?location\.href\s*=(?!=)'
+  'nav-call|(?<![\w.])(?:window\.|document\.|self\.|top\.|parent\.)?location\.(?:assign|replace)\('
+  'nav-location|(?<![\w.$?&-])(?<!var )(?<!let )(?<!const )(?:(?:window|document|self|top|parent)\.)?location\s*=(?!=)'
+  'cookie-path|(?i)\bpath=/'
   'path-read|(?<![\w.])(?:window\.)?location\.pathname(?!\s*=(?!=))'
   'url-path-read|(?<![\w.])(?<!goferPath\()(?!(?:window|location)\b)[A-Za-z_]\w*\.pathname\b(?!\s*=(?!=))'
   'frame-nav|\.contentWindow\.location\.(?:assign|replace)\((?!goferURL\()'
@@ -30,12 +36,18 @@ rules=(
   "markup-url|(?<![\\w-])(?:src|href|action|formaction|poster)=\\\\?[\"'][\"']\\s*\\+(?!.*goferURL\\()"
 )
 
+files=$(list)
+if [ -z "$files" ]; then
+  echo "no scripts found under assets/js: nothing was checked"
+  exit 1
+fi
+
 total=0
 for rule in "${rules[@]}"; do
   name=${rule%%|*}
   re=${rule#*|}
   n=0
-  for f in $(list); do
+  for f in $files; do
     hits=$(show "$f" | RE="$re" FILE="$f" perl -ne 'print "$ENV{FILE}:$.: $_" if /$ENV{RE}/ && !/basepath-guard: ok/')
     if [ -n "$hits" ]; then
       n=$((n + $(printf '%s\n' "$hits" | wc -l)))

@@ -1083,8 +1083,8 @@ var GoferSettings;
       // Pages shown before sign-in read the cookie, so they keep the chosen
       // language after signing out. Automatic leaves them to the browser.
       document.cookie = value && value !== "auto"
-        ? "gofer_lang=" + encodeURIComponent(value) + "; path=/; max-age=31536000; samesite=lax"
-        : "gofer_lang=; path=/; max-age=0; samesite=lax";
+        ? "gofer_lang=" + encodeURIComponent(value) + "; path=" + window.goferCookiePath + "; max-age=31536000; samesite=lax"
+        : "gofer_lang=; path=" + window.goferCookiePath + "; max-age=0; samesite=lax";
     }
   }
 

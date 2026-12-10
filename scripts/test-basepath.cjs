@@ -77,10 +77,29 @@ for (const base of [null, '']) {
   assert.deepEqual(root.calls.pop(), ['assign', '/login'])
   root.window.fetch('/api/x')
   assert.deepEqual(root.calls.pop(), ['fetch', '/api/x'])
+  assert.equal(root.window.goferCookiePath, '/')
 }
 
 const app = page('/MailClient', '/MailClient/folder/inbox')
 const { goferURL, goferPath, goferNav } = app.window
+
+// Scripts set their cookies on the path the server moves its own to, so the
+// server can clear the language pick a page set.
+assert.equal(app.window.goferCookiePath, '/MailClient')
+{
+  const cookies = []
+  const listeners = {}
+  const window = { goferCookiePath: app.window.goferCookiePath, location: { reload() {} } }
+  window.document = {
+    addEventListener(name, callback) { listeners[name] = callback },
+    set cookie(value) { cookies.push(value) },
+  }
+  window.window = window
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/js/public-language.js'), 'utf8'), window)
+  listeners.change({ target: { value: 'it', closest: () => ({}) } })
+  assert.equal(cookies.length, 2)
+  for (const cookie of cookies) assert.match(cookie, /; path=\/MailClient;/, cookie)
+}
 
 // Root paths get the path once; URLs under it are left alone.
 assert.equal(goferURL('/settings'), '/MailClient/settings')

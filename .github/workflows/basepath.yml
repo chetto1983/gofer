@@ -18,7 +18,11 @@ jobs:
       - name: Base path guard
         run: bash scripts/basepath_guard.sh
 
-      # The runner's own Node runs the script tests; they need no packages.
+      # The script tests need no packages, only a known Node.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.18.0
+
       - name: Script tests
         run: |
           for test in scripts/test-*.cjs; do

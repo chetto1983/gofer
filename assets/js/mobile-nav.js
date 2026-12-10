@@ -54,8 +54,8 @@
   // Phones only have the card layout for the mail and contact lists. The server reads
   // this cookie to render cards whatever the saved setting; desktop keeps the setting.
   function syncListViewCookie() {
-    document.cookie = desktop.matches ? "gofer_list_view=; path=/; max-age=0; samesite=lax" :
-      "gofer_list_view=cards; path=/; max-age=31536000; samesite=lax"
+    document.cookie = desktop.matches ? "gofer_list_view=; path=" + window.goferCookiePath + "; max-age=0; samesite=lax" :
+      "gofer_list_view=cards; path=" + window.goferCookiePath + "; max-age=31536000; samesite=lax"
   }
   syncListViewCookie()
   desktop.addEventListener("change", syncListViewCookie)

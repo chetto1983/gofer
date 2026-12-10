@@ -7,10 +7,10 @@
     if (!target || !target.closest || !target.closest("[data-public-language-input]")) return
     var value = String(target.value || "").trim()
     if (!value) return
-    document.cookie = "gofer_lang=" + encodeURIComponent(value) + "; path=/; max-age=31536000; samesite=lax"
+    document.cookie = "gofer_lang=" + encodeURIComponent(value) + "; path=" + window.goferCookiePath + "; max-age=31536000; samesite=lax"
     // A day is enough to finish signing in; an unused pick shouldn't wait for
     // the next person to sign in on this browser.
-    document.cookie = "gofer_lang_pick=1; path=/; max-age=86400; samesite=lax"
+    document.cookie = "gofer_lang_pick=1; path=" + window.goferCookiePath + "; max-age=86400; samesite=lax"
     window.location.reload()
   })
 })()
