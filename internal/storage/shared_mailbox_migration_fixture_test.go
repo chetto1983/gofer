@@ -85,7 +85,20 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 	statements := []string{
 		string(schema),
 		`INSERT INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`,
-		`INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('a1', 'default', 'imap', 'alex@example.com')`,
+	}
+	statements = append(statements, forkData("default")...)
+	if schemaFile == "schema_fork_v156.sql" {
+		statements = append(statements, forkSchema156Settings...)
+	}
+	execFixture(t, raw, statements)
+	return path
+}
+
+// forkData is the mail every fork fixture holds for owner: an account with a
+// shared mailbox, one of its folders and queued changes.
+func forkData(owner string) []string {
+	return []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('a1', '` + owner + `', 'imap', 'alex@example.com')`,
 		`INSERT INTO folders (id, account_id, name, role) VALUES ('own', 'a1', 'INBOX', 'inbox')`,
 		`INSERT INTO folders (id, account_id, name, role, shared_mailbox, shared_role) VALUES ('team', 'a1', 'Inbox', 'custom', 'team@example.com', 'inbox')`,
 		`INSERT INTO shared_mailboxes (account_id, email, custom_name) VALUES ('a1', 'team@example.com', 'Team')`,
@@ -93,15 +106,15 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 		`INSERT INTO message_mutations (id, account_id, message_id, folder_id, provider_type, kind, target_value) VALUES ('queued', 'a1', 1, 'own', 'imap', 'read', 1)`,
 		`INSERT INTO label_mutation_queue (account_id, message_id, folder_id, provider_type, operation, label_name) VALUES ('a1', 1, 'own', 'keyword', 'add', 'Travel')`,
 	}
-	if schemaFile == "schema_fork_v156.sql" {
-		statements = append(statements, forkSchema156Settings...)
-	}
+}
+
+func execFixture(t *testing.T, raw *sql.DB, statements []string) {
+	t.Helper()
 	for _, statement := range statements {
 		if _, err := raw.Exec(statement); err != nil {
 			t.Fatal(firstLine(statement), err)
 		}
 	}
-	return path
 }
 
 func firstLine(statement string) string {

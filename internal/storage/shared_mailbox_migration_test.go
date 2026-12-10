@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -398,6 +399,116 @@ func TestUpgradeStorageDatabaseMigratesForkSchema156(t *testing.T) {
 		}
 		if _, err := raw.Exec(`INSERT INTO users (id, username, username_normalized, name) VALUES ('mallory', 'mallory', 'mallory', 'Mallory')`); err == nil {
 			t.Fatal("the user database's guards are gone after the upgrade")
+		}
+		lease, err := m.Acquire(t.Context(), "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease.Release()
+	})
+}
+
+// Managed mode's central and user databases v0.25.0-aura.5 and .6 left at
+// 162, with shared mailboxes but no service accounts, reach 163 in place
+// with both and keep their mail; the user database keeps its guards.
+func TestUpgradeStorageDatabaseMigratesForkSchema162(t *testing.T) {
+	upgrade := func(t *testing.T, path, owner string) *sql.DB {
+		t.Helper()
+		for run := 1; run <= 2; run++ {
+			if err := upgradeStorageDatabase(t.Context(), path, owner); err != nil {
+				t.Fatal("run", run, err)
+			}
+		}
+		raw := openRaw(t, path)
+		t.Cleanup(func() { _ = raw.Close() })
+		if version := rawVersion(t, raw); version != 163 {
+			t.Fatalf("version = %d", version)
+		}
+		for _, table := range []string{"service_accounts", "api_tokens", "shared_mailboxes", "shared_mailbox_identities"} {
+			var n int
+			if err := raw.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("%s after the upgrade = %d, %v", table, n, err)
+			}
+		}
+		var mailbox, name string
+		if err := raw.QueryRow(`SELECT f.shared_mailbox, m.custom_name FROM folders f JOIN shared_mailboxes m ON m.account_id = f.account_id AND m.email = f.shared_mailbox WHERE f.id = 'team'`).Scan(&mailbox, &name); err != nil || mailbox != "team@example.com" || name != "Team" {
+			t.Fatalf("shared folder = %q %q, %v", mailbox, name, err)
+		}
+		for _, table := range []string{"message_mutations", "label_mutation_queue"} {
+			var n int
+			if err := raw.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("%s after the upgrade = %d, %v", table, n, err)
+			}
+		}
+		return raw
+	}
+	layOut := func(t *testing.T, raw *sql.DB, steps []layoutSchemaStep, guards bool) {
+		t.Helper()
+		tx, err := raw.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := applyLayoutSchemaTx(t.Context(), tx, steps); err != nil {
+			t.Fatal(err)
+		}
+		if guards {
+			if err := ensureUserStoreGuards(t.Context(), tx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("central", func(t *testing.T) {
+		path := forkDatabase(t, "schema_fork_v162.sql")
+		raw := openRaw(t, path)
+		layOut(t, raw, centralLayoutSchema, false)
+		if err := raw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		upgrade(t, path, "")
+	})
+	t.Run("user", func(t *testing.T) {
+		m := newUserStoreTestManager(t, newUserStoreTestSystem(t), UserStoreOptions{MaxOpen: 1})
+		for _, owner := range []string{"alice", "bob"} {
+			lease, err := m.Acquire(t.Context(), owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease.Release()
+		}
+		// alice's database, closed once bob's took the one open slot, is
+		// replaced with one made as aura.6 made it from its schema.
+		path := m.userPath("alice")
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+		schema, err := os.ReadFile(filepath.Join("testdata", "schema_fork_v162.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := openRaw(t, path)
+		execFixture(t, raw, []string{string(schema)})
+		if err := initializeUserStore(t.Context(), &DB{write: raw, read: raw, path: path}, userStoreOwner{id: "alice", username: "alice", normalized: "alice", name: "Alice"}); err != nil {
+			t.Fatal(err)
+		}
+		layOut(t, raw, userLayoutSchema, true)
+		execFixture(t, raw, forkData("alice"))
+		if err := raw.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		raw = upgrade(t, path, "alice")
+		if _, err := raw.Exec(`INSERT INTO users (id, username, username_normalized, name) VALUES ('mallory', 'mallory', 'mallory', 'Mallory')`); err == nil {
+			t.Fatal("the user database's guards are gone after the upgrade")
+		}
+		if err := raw.Close(); err != nil {
+			t.Fatal(err)
 		}
 		lease, err := m.Acquire(t.Context(), "alice")
 		if err != nil {
