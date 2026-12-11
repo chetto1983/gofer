@@ -106,6 +106,10 @@ func TestGmailAlreadyImportedHealsMissingCalendars(t *testing.T) {
 		t.Fatalf("token after a failed list = %q %v", token, err)
 	}
 
+	// By the next push the redeemed access token has expired.
+	if _, err := f.app.storage.central.Write().Exec(`UPDATE gofer_mailbox_credentials SET expires_at=? WHERE account_id=?`, time.Now().Add(-time.Hour), first.AccountID); err != nil {
+		t.Fatal(err)
+	}
 	f.google.answerCalendarList(0)
 	f.restart()
 	code, again := f.importAccount(edgeAlex, gmailImport("google-1", "pim-refresh"))
@@ -113,8 +117,11 @@ func TestGmailAlreadyImportedHealsMissingCalendars(t *testing.T) {
 		t.Fatalf("rerun = %d %+v", code, again)
 	}
 	f.waitForPrimaryCalendar(owner, first.AccountID)
-	if f.google.calendarListCalls() != 2 || f.ledgerRows(edgeAlex) != 1 {
-		t.Fatalf("%d calendar lists, %d ledger rows", f.google.calendarListCalls(), f.ledgerRows(edgeAlex))
+	f.google.mu.Lock()
+	listedWith := f.google.calendarAuth
+	f.google.mu.Unlock()
+	if f.google.calendarListCalls() != 2 || f.ledgerRows(edgeAlex) != 1 || listedWith == "Bearer access-1" || f.google.tokenCalls() < 2 {
+		t.Fatalf("%d calendar lists, %d ledger rows, listed with %q after %d redeems", f.google.calendarListCalls(), f.ledgerRows(edgeAlex), listedWith, f.google.tokenCalls())
 	}
 
 	// A person's own choice stands: with calendars listed, a rerun reads none.

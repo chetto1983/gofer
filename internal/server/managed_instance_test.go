@@ -42,6 +42,7 @@ type fakeGoogle struct {
 	other          []string
 	calendarLists  int
 	calendarStatus int
+	calendarAuth   string
 }
 
 // pimGoogleScopes is the grant the PIM holds, measured on the VM 2026-12-11.
@@ -69,6 +70,7 @@ func (g *fakeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]any{"access_token": fmt.Sprintf("access-%d", g.redeems), "token_type": "Bearer", "expires_in": 3600, "scope": pimGoogleScopes})
 	case r.URL.Host == "www.googleapis.com" && r.URL.Path == "/calendar/v3/users/me/calendarList":
 		g.calendarLists++
+		g.calendarAuth = r.Header.Get("Authorization")
 		if g.calendarStatus != 0 {
 			return answer(g.calendarStatus, map[string]any{"error": map[string]any{"code": g.calendarStatus}})
 		}
