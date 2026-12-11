@@ -20875,10 +20875,7 @@ function _sanitizeComposeHTML(html, allowDataImages) {
     } else if (tag === "IMG") {
       var src = node.getAttribute("src") || ""
       var remoteSrc = node.getAttribute("data-remote-src") || ""
-      if (!src && /^https?:/i.test(remoteSrc)) {
-        src = remoteSrc
-        node.setAttribute("src", src)
-      }
+      if (!src && /^https?:/i.test(remoteSrc)) src = remoteSrc
       // A quoted remote image left out until the user includes it.
       if (!src && /^https?:/i.test(node.getAttribute("data-compose-remote-src") || "")) {
         node.removeAttribute("src")
@@ -20886,7 +20883,15 @@ function _sanitizeComposeHTML(html, allowDataImages) {
         continue
       }
       var dataImage = allowDataImages && /^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)[;,]/i.test(src)
-      if (!dataImage && !/^(cid:|https?:|\/api\/attachments\/|\/api\/inline-content\/|\/compose\/attachments\/|\/api\/remote-assets\/)/i.test(src)) {
+      if (!dataImage && !/^(cid:|https?:|\/api\/attachments\/|\/api\/inline-content\/|\/compose\/attachments\/|\/api\/remote-assets\/)/i.test(goferPath(src))) {
+        node.remove()
+        continue
+      }
+      // Written again through basepath.js, a root path goes under the base
+      // path, and an address of this origin outside it is refused.
+      try {
+        node.setAttribute("src", src)
+      } catch (_) {
         node.remove()
         continue
       }
