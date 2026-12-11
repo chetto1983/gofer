@@ -214,4 +214,26 @@ function page(base, code, extra) {
   }
 }
 
+// A contact's picture that changed is set again on the avatars showing it,
+// and only on those: the address the page shows is under the path, the
+// one the event names is at the root.
+{
+  const from = app.indexOf('function applyAvatarURLToNode(')
+  const code = app.slice(from, app.indexOf('\n  }\n', from)) + '\n}'
+  for (const base of ['', '/MailClient']) {
+    const window = page(base, code, { hideContactAvatarFallback() {} })
+    const img = Object.create(window.HTMLImageElement.prototype)
+    img._attrs = []
+    img.setAttribute('src', '/api/avatars/alex')
+    const sets = []
+    const setAttribute = img.setAttribute
+    img.setAttribute = function (name, value) { sets.push(value); return setAttribute.call(this, name, value) }
+    const node = { querySelector: () => img }
+    window.applyAvatarURLToNode(node, '/api/avatars/alex')
+    assert.deepEqual(sets, [], `the same picture is not set again under "${base}"`)
+    window.applyAvatarURLToNode(node, '/api/avatars/alex?v=2')
+    assert.equal(img.getAttribute('src'), base + '/api/avatars/alex?v=2')
+  }
+}
+
 console.log('basepath DOM reads ok')

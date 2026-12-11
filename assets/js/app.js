@@ -9625,7 +9625,7 @@ document.addEventListener("DOMContentLoaded", function () {
       img.className = "absolute inset-0 h-full w-full object-cover"
       node.appendChild(img)
     }
-    if (img.getAttribute("src") !== avatarURL) {
+    if (goferPath(img.getAttribute("src") || "") !== goferPath(avatarURL)) {
       img.setAttribute("src", avatarURL)
     }
   }
