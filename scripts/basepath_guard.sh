@@ -10,6 +10,9 @@
 # scripts/basepath_codemod.sh fixes most hits.
 # cookie-path finds cookies a script sets for the whole site: they must use
 # goferCookiePath, the path the server moves its own cookies to.
+# url-selector finds CSS selectors that compare an address the server writes
+# the path on, such as a form's action, with a root path: under the path they
+# match nothing. Select such elements by a data-* attribute instead.
 #
 # usage: scripts/basepath_guard.sh [git revision]   (default: the working tree)
 # BASEPATH_GUARD_DIR, an absolute path, checks that folder of the working tree
@@ -35,6 +38,7 @@ rules=(
   'frame-nav|\.contentWindow\.location\.(?:assign|replace)\((?!goferURL\()'
   'origin-url|location\.origin\s*\+(?!\s*goferURL\()'
   "markup-url|(?<![\\w-])(?:src|href|action|formaction|poster)=\\\\?[\"'][\"']\\s*\\+(?!.*goferURL\\()"
+  "url-selector|\\[(?:href|src|action|formaction|poster)\\s*[\\^\$*~|]?=\\s*\\\\?[\"']/"
 )
 
 files=$(list)

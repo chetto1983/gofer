@@ -29,7 +29,8 @@ const empty = run({})
 assert.notEqual(empty.status, 0, empty.stdout)
 assert.match(empty.stdout, /nothing was checked/)
 
-const clean = run({ 'ok.js': 'goferNav.href = "/settings"\nvar location = goferPath()\ndocument.cookie = "a=1; path=" + window.goferCookiePath\n' })
+const clean = run({ 'ok.js': 'goferNav.href = "/settings"\nvar location = goferPath()\ndocument.cookie = "a=1; path=" + window.goferCookiePath\n' +
+  'document.querySelectorAll(\'a[hx-get^="/folder/"], [data-href="/x"], img[src^="data:"], [data-contact-backfill-form] button\')\n' })
 assert.equal(clean.status, 0, clean.stdout)
 
 for (const [line, rule] of [
@@ -41,6 +42,9 @@ for (const [line, rule] of [
   ['top.location.replace("/settings")', 'nav-call'],
   ['document.cookie = "gofer_lang=it; path=/; max-age=60"', 'cookie-path'],
   ['document.cookie = `sidebar=true; Path=/; max-age=60`', 'cookie-path'],
+  ['document.querySelector(\'form[action="/admin/contacts/backfill"] button\')', 'url-selector'],
+  ['document.querySelectorAll("a[href^=\'/folder/\']")', 'url-selector'],
+  ['el.matches("img[src = \\"/assets/logo.png\\"]")', 'url-selector'],
 ]) {
   const hit = run({ 'bad.js': line + '\n' })
   assert.notEqual(hit.status, 0, line)

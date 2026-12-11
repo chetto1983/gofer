@@ -20941,7 +20941,7 @@ function _composeHTMLForSending(editor) {
   }
   // Remote images the user did not include, and any image still on a Gofer
   // address, which the recipient could not load.
-  var leftOut = template.content.querySelectorAll("img[data-compose-remote-src], img[src^='/']")
+  var leftOut = template.content.querySelectorAll("img[data-compose-remote-src], img[src^='/']") // basepath-guard: ok, any address on this origin's paths, under the base path or not
   for (var k = 0; k < leftOut.length; k++) leftOut[k].remove()
   return _sanitizeComposeHTML(template.innerHTML).trim()
 }

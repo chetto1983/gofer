@@ -208,7 +208,7 @@
     }
     var description = qs("[data-contact-run-description]", root)
     if (description) description.textContent = contactRunDescription(backfill)
-    var button = document.querySelector('form[action="/admin/contacts/backfill"] button')
+    var button = document.querySelector("[data-contact-backfill-form] button")
     if (button) button.disabled = !!backfill.in_progress
     setDetail("contacts_started", fmtTime(backfill.started_at))
     setDetail("contacts_finished", fmtTime(backfill.finished_at))
