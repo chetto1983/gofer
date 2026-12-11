@@ -31,7 +31,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	owner := h.userID(r.Context())
-	form := map[string]string{"provider": provider, "email_address": strings.TrimSpace(r.FormValue("email_address")), "display_name": r.FormValue("display_name"), "flow_action": accountOAuthFlowAction(r.FormValue("flow_action")), "return_to": accountOAuthReturnPath(r.FormValue("return_to"))}
+	form := map[string]string{"provider": provider, "email_address": strings.TrimSpace(r.FormValue("email_address")), "display_name": r.FormValue("display_name"), "flow_action": accountOAuthFlowAction(r.FormValue("flow_action")), "return_to": accountOAuthReturnPath(r.FormValue("return_to")), "oauth_tab": oauthTabFlag(r.FormValue("oauth_tab"))}
 	addProxyChoiceToFlow(r, form)
 	// Refuse a provider or address the allowed mail lists leave out before
 	// sending the person to sign in.
@@ -92,6 +92,10 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 			return
 		}
 		form["account_id"], form["provider_account_id"] = id, data.ProviderAccountID
+		// A form that names only the account keeps the name it has.
+		if strings.TrimSpace(form["display_name"]) == "" {
+			form["display_name"] = data.DisplayName
+		}
 	}
 	// Signing in goes through the proxy the account will use.
 	proxyCtx, err := h.oauthFlowProxyContext(r.Context(), owner, form)
@@ -137,18 +141,18 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
-		http.Redirect(w, r, "/settings/accounts?error=oauth_no_code", http.StatusSeeOther)
+		http.Redirect(w, r, oauthTabLocation(flow.FormData, "/settings/accounts?error=oauth_no_code"), http.StatusSeeOther)
 		return
 	}
 	ctx, err := h.oauthFlowProxyContext(r.Context(), owner, flow.FormData)
 	if err != nil {
-		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
+		http.Redirect(w, r, oauthTabLocation(flow.FormData, "/settings/accounts?error=proxy_unavailable"), http.StatusSeeOther)
 		return
 	}
 	location := h.finishUserAccountOAuth(w, ctx, owner, provider, flow, func(ctx context.Context) (*models.CreateAccountRequest, *oauth2.Token, error) {
 		return h.userCredentials.ExchangeMailboxCode(ctx, provider, code)
 	})
-	http.Redirect(w, r, location, http.StatusSeeOther)
+	http.Redirect(w, r, oauthTabLocation(flow.FormData, location), http.StatusSeeOther)
 }
 
 // finishUserAccountOAuth saves the mailbox a consumed flow authorized and
@@ -156,6 +160,7 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 // mailbox identity it belongs to.
 func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Context, owner, provider string, flow *mailauth.AccountOAuthFlow, grant func(context.Context) (*models.CreateAccountRequest, *oauth2.Token, error)) string {
 	failure := "create_failed"
+	var saved, accessToken string
 	err := h.userCredentials.WithMailboxSetup(ctx, owner, func(ctx context.Context) error {
 		complete := func() error {
 			failure = "oauth_exchange_failed"
@@ -163,6 +168,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 			if err != nil {
 				return err
 			}
+			accessToken = token.AccessToken
 			id := flow.FormData["account_id"]
 			// Signing an account in again is bound to its Google or Microsoft
 			// account, checked below, and that account's address may have
@@ -176,8 +182,14 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				return errors.New("the allowed mail lists refuse this mailbox")
 			}
 			failure = "oauth_identity_mismatch"
-			if id != "" && req.ProviderAccountID != flow.FormData["provider_account_id"] {
-				return errors.New("authorized provider identity does not match reconnect mailbox")
+			if stored := flow.FormData["provider_account_id"]; id != "" && req.ProviderAccountID != stored {
+				// An imported Gmail account learns Google's id for it here.
+				if provider != providers.ProviderGmail || !strings.HasPrefix(stored, importedGmailSubjectPrefix) {
+					return errors.New("authorized provider identity does not match reconnect mailbox")
+				}
+				if err := h.userAccounts.ClaimImportedSubject(ctx, owner, id, stored, req); err != nil {
+					return err
+				}
 			}
 			if name := strings.TrimSpace(flow.FormData["display_name"]); name != "" {
 				req.DisplayName = name
@@ -206,6 +218,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				id = account.ID
 			}
 			w.Header().Set("X-Gofer-Account-ID", id)
+			saved = id
 			return h.userStorage.WithAccountActivityForUser(ctx, owner, id, func() error {
 				// Missing credentials fail closed in provider workers. If this save
 				// fails, the persisted mailbox is recoverable by authorizing the same
@@ -249,6 +262,9 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 	if err != nil {
 		log.Printf("routed mailbox OAuth callback: %v", err)
 		return "/settings/accounts?error=" + failure
+	}
+	if provider == providers.ProviderGmail {
+		h.startGoogleAccountServices(ctx, owner, saved, accessToken)
 	}
 	return accountOAuthSuccessRedirect(flow.FormData)
 }

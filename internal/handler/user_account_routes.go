@@ -57,6 +57,9 @@ func (h *Handler) handleUserAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleUserAccountSettings(w http.ResponseWriter, r *http.Request) {
+	if h.serveOAuthTabLanding(w, r) {
+		return
+	}
 	h.handleUserSyncSettingsView(w, r, "accounts")
 }
 

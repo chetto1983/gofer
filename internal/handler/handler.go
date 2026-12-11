@@ -3941,6 +3941,9 @@ func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if tab == "accounts" && h.serveOAuthTabLanding(w, r) {
+		return
+	}
 	if tab == "security" {
 		if h.auth == nil || !h.auth.IsEnabled() {
 			h.renderOpenSecurityTab(w, r)

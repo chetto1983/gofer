@@ -5039,6 +5039,9 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 		return nil, err
 	}
 	db.attachImportedAccountsPending(ctx, userID, accounts)
+	if err := db.attachGmailMailAccess(ctx, userID, accounts); err != nil {
+		return nil, err
+	}
 	if err := db.attachAccountIdentities(ctx, userID, accounts); err != nil {
 		return nil, err
 	}
@@ -5108,6 +5111,9 @@ func (db *DB) GetAccountsIncludingDeleting(ctx context.Context, userID string) (
 		return nil, err
 	}
 	db.attachImportedAccountsPending(ctx, userID, accounts)
+	if err := db.attachGmailMailAccess(ctx, userID, accounts); err != nil {
+		return nil, err
+	}
 
 	return accounts, nil
 }

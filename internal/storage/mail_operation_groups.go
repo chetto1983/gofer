@@ -40,6 +40,7 @@ const mailOperationGroupColumns = `
     SUM(CASE WHEN next_retry_at = ? THEN 1 ELSE 0 END) AS parked,
     SUM(CASE WHEN state = 'blocked' THEN 1 ELSE 0 END) AS blocked,
     SUM(CASE WHEN state IN ('processing', 'syncing') THEN 1 ELSE 0 END) AS active,
+    SUM(CASE WHEN can_retry = 1 AND provider = 'gmail' AND substr(last_error, 1, ?) = ? THEN 1 ELSE 0 END) AS needs_mail_access,
     CASE WHEN COUNT(DISTINCT NULLIF(folder_id, '')) = 1 THEN MAX(folder_id) ELSE '' END AS folder_id,
     CASE WHEN COUNT(DISTINCT NULLIF(destination_folder_id, '')) = 1 THEN MAX(destination_folder_id) ELSE '' END AS destination_folder_id,
     CASE WHEN COUNT(DISTINCT NULLIF(label_name, '')) = 1 THEN MAX(label_name) ELSE '' END AS label_name,
@@ -54,7 +55,7 @@ func (db *DB) ListMailOperationGroupsForUser(ctx context.Context, userID string)
 	rows, err := db.Read().QueryContext(ctx, `
 SELECT g.action_id, g.action_kind, g.action_source, g.action_rule_id, g.action_rule_name,
        g.account_id, g.account_email, g.accounts, g.messages, g.jobs,
-       g.failed, g.parked, g.blocked, g.active,
+       g.failed, g.parked, g.blocked, g.active, g.needs_mail_access,
        g.folder_id, COALESCE(sf.name, ''), COALESCE(sf.role, ''),
        g.destination_folder_id, COALESCE(df.name, ''), COALESCE(df.role, ''),
        g.label_name, g.created_at, g.updated_at
@@ -69,7 +70,7 @@ LEFT JOIN folders sf ON sf.id = g.folder_id
 LEFT JOIN folders df ON df.id = g.destination_folder_id
 ORDER BY (g.failed + g.parked + g.blocked > 0) DESC, g.updated_at DESC, g.action_id
 LIMIT ?`,
-		append([]any{parkedRetryAt, parkedRetryAt}, mailOperationArgs(strings.TrimSpace(userID), mailOperationListLimit)...)...)
+		append([]any{parkedRetryAt, parkedRetryAt, len(models.GmailMailAccessError), models.GmailMailAccessError}, mailOperationArgs(strings.TrimSpace(userID), mailOperationListLimit)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ LIMIT ?`,
 		if err := rows.Scan(
 			&group.ActionID, &group.ActionKind, &group.ActionSource, &group.ActionRuleID, &group.ActionRuleName,
 			&group.AccountID, &group.AccountEmail, &group.Accounts, &group.Messages, &group.Jobs,
-			&group.Failed, &group.Parked, &group.Blocked, &group.Active,
+			&group.Failed, &group.Parked, &group.Blocked, &group.Active, &group.NeedsMailAccess,
 			&group.FolderID, &group.FolderName, &group.FolderRole,
 			&group.DestinationFolderID, &group.DestinationName, &group.DestinationRole,
 			&group.LabelName, &createdAt, &updatedAt,

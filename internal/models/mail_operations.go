@@ -47,6 +47,9 @@ type MailOperationSummary struct {
 	Parked       bool   `json:"parked"`
 	ParkedReason string `json:"parked_reason,omitempty"`
 	CanUndo      bool   `json:"can_undo"`
+	// NeedsMailAccess is a failed Gmail change Google refused until the
+	// person grants mail access; Retry then sends it with the new grant.
+	NeedsMailAccess bool `json:"needs_mail_access"`
 	// The action that queued the operation, when it was recorded: its ID,
 	// what it did, who started it ("you", "rule" or "mcp"), and for a mail rule
 	// its ID and current name. A rule deleted since has no name.
@@ -80,6 +83,9 @@ type MailOperationGroup struct {
 	CreatedAt, UpdatedAt               time.Time
 	Changes                            []MailOperationGroupMessage
 	ChangesLoaded                      bool
+	// NeedsMailAccess counts the failed changes that wait for the person to
+	// grant mail access to the action's Gmail account.
+	NeedsMailAccess int
 }
 
 // NeedsAttention reports whether some of the action's changes failed, can't
@@ -116,6 +122,11 @@ func (l MailOperationsList) Total() int {
 // NoSentFolderError is why a sent copy failed when its IMAP account has no
 // Sent folder; the failure offers to choose one.
 const NoSentFolderError = "This account has no Sent folder."
+
+// GmailMailAccessError starts the error of a Gmail change Google refused
+// because the account's grant lacks mail access, such as a delete for good
+// with a grant that only modifies mail. The failure offers to grant it.
+const GmailMailAccessError = "Gmail needs mail access: "
 
 type MailOperationsStatus struct {
 	Operations     []MailOperationSummary `json:"operations"`

@@ -1404,7 +1404,8 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 }
 
 templ GmailReauthForm(account models.Account) {
-	<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
+	<form method="POST" action="/api/accounts/oauth2/authorize" target="_blank" class="contents">
+		@oauthTabField()
 		<input type="hidden" name="flow_action" value="reconnect"/>
 		<input type="hidden" name="account_id" value={ account.ID }/>
 		<input type="hidden" name="provider" value="gmail"/>
@@ -2132,6 +2133,9 @@ templ SettingsAccountCard(account models.Account) {
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
 							</p>
 						}
+						if account.NeedsMailAccess && !account.IsDeleting {
+							@gmailMailAccessNote()
+						}
 					</div>
 				</div>
 				<div class="flex shrink-0 items-center justify-end gap-2" data-account-actions>
@@ -2143,6 +2147,9 @@ templ SettingsAccountCard(account models.Account) {
 					} else {
 						if account.ReconnectPending {
 							@AccountReconnectButton(account)
+						}
+						if account.NeedsMailAccess {
+							@GmailMailAccessButton(account.ID, account.Email, "")
 						}
 						if accountHasNoMail(account) {
 							@AccountAddMailButton(account.ID, account.Name, accountReconnectButtonClass)
@@ -2296,7 +2303,17 @@ const accountReconnectButtonClass = "inline-flex h-[30px] items-center gap-1.5 r
 // take the password.
 templ AccountReconnectButton(account models.Account) {
 	if slices.Contains(account.ReconnectNeeds, reconnectSignIn) {
-		<form method="POST" action="/api/accounts/oauth2/authorize" class="contents">
+		<form
+			method="POST"
+			action="/api/accounts/oauth2/authorize"
+			if account.Provider == "gmail" {
+				target="_blank"
+			}
+			class="contents"
+		>
+			if account.Provider == "gmail" {
+				@oauthTabField()
+			}
 			<input type="hidden" name="flow_action" value="reconnect"/>
 			<input type="hidden" name="account_id" value={ account.ID }/>
 			<input type="hidden" name="provider" value={ account.Provider }/>
@@ -4031,7 +4048,8 @@ templ GmailAccountDialog() {
 					{ i18n.T(ctx, "settings.add_account.gmail_authorize") }
 				}
 			}
-			<form id="gmail-form" method="POST" action="/api/accounts/oauth2/authorize" class="px-1 pt-2 pb-4 space-y-4">
+			<form id="gmail-form" method="POST" action="/api/accounts/oauth2/authorize" target="_blank" class="px-1 pt-2 pb-4 space-y-4">
+				@oauthTabField()
 				<input type="hidden" name="flow_action" value="add"/>
 				<div>
 					<label class="text-xs font-medium text-muted-foreground mb-1.5 block">{ i18n.T(ctx, "settings.add_account.email") }</label>
@@ -5690,7 +5708,8 @@ templ GoogleCalendarManageAccess(data models.EditAccountData) {
 					<p class="font-semibold text-foreground">{ i18n.T(ctx, "settings.calendar_sync.created_only_title") }</p>
 					<p class="mt-0.5">{ i18n.T(ctx, "settings.calendar_sync.created_only") }</p>
 				</div>
-				<form method="POST" action="/api/accounts/oauth2/authorize" class="shrink-0">
+				<form method="POST" action="/api/accounts/oauth2/authorize" target="_blank" class="shrink-0">
+					@oauthTabField()
 					<input type="hidden" name="flow_action" value="reconnect"/>
 					<input type="hidden" name="provider" value="gmail"/>
 					<input type="hidden" name="email_address" value={ data.EmailAddress }/>
@@ -6747,6 +6766,9 @@ func mailOperationKindLabel(ctx context.Context, operationType string) string {
 }
 
 func mailOperationStateLabel(ctx context.Context, operation models.MailOperationSummary) string {
+	if operation.NeedsMailAccess {
+		return i18n.T(ctx, "settings.operations.state.needs_permission")
+	}
 	if operation.Parked {
 		return i18n.T(ctx, "settings.operations.state.parked")
 	}
@@ -7045,6 +7067,8 @@ func mailOperationGroupTitle(ctx context.Context, group models.MailOperationGrou
 // changes.
 func mailOperationGroupState(ctx context.Context, group models.MailOperationGroup) string {
 	switch {
+	case group.NeedsMailAccess > 0:
+		return i18n.T(ctx, "settings.operations.state.needs_permission")
 	case group.Failed > 0:
 		return i18n.T(ctx, "settings.operations.state.failed")
 	case group.Parked > 0:
@@ -7070,6 +7094,9 @@ func mailOperationGroupProblems(ctx context.Context, group models.MailOperationG
 	}
 	if group.Blocked > 0 {
 		problems = append(problems, i18n.N(ctx, "settings.operations.group.blocked", group.Blocked, "total", group.Jobs))
+	}
+	if group.NeedsMailAccess > 0 {
+		problems = append(problems, i18n.T(ctx, "settings.mail_access.needed"))
 	}
 	return problems
 }
@@ -7323,6 +7350,9 @@ templ mailOperationGroupRow(group models.MailOperationGroup) {
 				<div class="mt-0.5 text-xs text-muted-foreground" data-mail-operation-origin>{ mailOperationGroupOrigin(ctx, group) }</div>
 			</div>
 			<div class="flex shrink-0 flex-wrap items-center gap-2">
+				if group.NeedsMailAccess > 0 && group.Accounts == 1 {
+					@GmailMailAccessButton(group.AccountID, group.AccountEmail, "/settings/operations")
+				}
 				if group.Parked > 0 {
 					<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailActionURL(group.ActionID, "undo") } data-mail-operation-undo-text={ i18n.N(ctx, "settings.operations.undo.group", group.Parked) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
 						@icon.Undo2(icon.Props{Class: "size-3.5"})
@@ -7424,6 +7454,9 @@ templ MailOperationGroupChanges(changes []models.MailOperationGroupMessage) {
 
 // mailOperationButtons are a change's own Undo or Retry.
 templ mailOperationButtons(operation models.MailOperationSummary) {
+	if operation.NeedsMailAccess && operation.ActionID == "" {
+		@GmailMailAccessButton(operation.AccountID, operation.AccountEmail, "/settings/operations")
+	}
 	if operation.CanUndo {
 		<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailOperationURL(operation.ID, "undo") } data-mail-operation-undo-text={ mailOperationUndoText(ctx, operation) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
 			@icon.Undo2(icon.Props{Class: "size-3.5"})

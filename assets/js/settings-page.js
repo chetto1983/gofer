@@ -2341,6 +2341,7 @@ function setupMailDiscoveryOAuthSubmit(form) {
       input.value = value;
       oauthForm.appendChild(input);
     });
+    openGoogleConsentInTab(oauthForm, provider);
     document.body.appendChild(oauthForm);
     oauthForm.submit();
   }, true);

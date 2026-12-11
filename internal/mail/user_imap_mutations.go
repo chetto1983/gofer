@@ -105,7 +105,7 @@ func (s *UserIMAP) recordMutationFailure(ctx context.Context, scope *userIMAPSco
 		if scope.retryAt.After(next) {
 			next = scope.retryAt
 		}
-		return db.FinishMessageMutationAttempt(ctx, mutation, err.Error(), next)
+		return db.FinishMessageMutationAttempt(ctx, mutation, mutationFailureText(scope.config.Provider, err), next)
 	})
 }
 

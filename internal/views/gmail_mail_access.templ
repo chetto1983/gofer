@@ -1,0 +1,68 @@
+package views
+
+import (
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/internal/assetver"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// GmailMailAccessButton signs a Gmail account in again asking Google for
+// mail access, which a change of the account was refused for. Google refuses
+// to be framed, so the consent runs in a tab of its own, and Google keeps
+// what was granted before (include_granted_scopes): calendars and contacts
+// stay allowed. returnTo is the page the frame shows once it is done.
+templ GmailMailAccessButton(accountID, email, returnTo string) {
+	<form method="POST" action="/api/accounts/oauth2/authorize" target="_blank" class="contents" data-gmail-mail-access={ accountID }>
+		<input type="hidden" name="flow_action" value="reconnect"/>
+		<input type="hidden" name="account_id" value={ accountID }/>
+		<input type="hidden" name="provider" value="gmail"/>
+		<input type="hidden" name="email_address" value={ email }/>
+		<input type="hidden" name="return_to" value={ returnTo }/>
+		@oauthTabField()
+		<button type="submit" class={ accountReconnectButtonClass }>
+			@icon.KeyRound(icon.Props{Class: "size-3.5"})
+			{ i18n.T(ctx, "settings.mail_access.grant") }
+		</button>
+	</form>
+}
+
+// oauthTabField asks a sign-in that runs in a tab of its own to end on the
+// page that closes the tab.
+templ oauthTabField() {
+	<input type="hidden" name="oauth_tab" value="1"/>
+}
+
+templ gmailMailAccessNote() {
+	<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-gmail-mail-access-needed>
+		@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+		<span>{ i18n.T(ctx, "settings.mail_access.needed") }</span>
+	</p>
+}
+
+// OAuthTabLanding is where a sign-in that ran in a tab of its own ends.
+// oauth-tab.js tells the frame to show back, then closes the tab; a tab the
+// browser won't let it close says it can be closed.
+templ OAuthTabLanding(back string) {
+	<!DOCTYPE html>
+	<html lang={ pageLang(ctx) } class="dark" data-theme="classic">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			@I18nScripts()
+			<title>{ i18n.T(ctx, "oauth_tab.title") }</title>
+			@AppIcon()
+			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
+		</head>
+		<body class="bg-background text-foreground antialiased surface-desk">
+			<main class="min-h-screen flex items-center justify-center p-4" data-oauth-tab-landing data-oauth-tab-return={ back }>
+				<div class="max-w-sm text-center text-sm text-muted-foreground">
+					<p data-oauth-tab-closing>{ i18n.T(ctx, "oauth_tab.closing") }</p>
+					<div data-oauth-tab-fallback hidden>
+						<p>{ i18n.T(ctx, "oauth_tab.close_hint") }</p>
+						<a class="mt-3 inline-block font-medium text-primary hover:underline" href={ templ.SafeURL(back) }>{ i18n.T(ctx, "oauth_tab.continue") }</a>
+					</div>
+				</div>
+			</main>
+		</body>
+	</html>
+}

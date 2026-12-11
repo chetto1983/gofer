@@ -38,6 +38,9 @@ func (h *Handler) startGoogleAccountServices(ctx context.Context, owner, account
 }
 
 func (h *Handler) startUserGoogleCalendars(ctx context.Context, account string) {
+	if h.userIMAP == nil {
+		return
+	}
 	var owner string
 	listed := true
 	err := h.userAccounts.WithAccount(ctx, account, func(_ *config.AccountStore, db *storage.DB, user string) error {

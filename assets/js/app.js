@@ -18255,6 +18255,7 @@ function offerFullCalendarAccess(data, action) {
       input.value = fields[key]
       form.appendChild(input)
     })
+    openGoogleConsentInTab(form, "gmail")
     document.body.appendChild(form)
     form.submit()
   })
@@ -28507,6 +28508,7 @@ function showEmailBodyError(failure) {
       input.value = fields[name]
       form.appendChild(input)
     })
+    openGoogleConsentInTab(form, failure.provider)
     var reconnect = document.createElement("button")
     reconnect.type = "submit"
     reconnect.className = buttonClass + " bg-ink/[0.04]"

@@ -237,8 +237,13 @@ func TestGoogleStateUsesRequestPublicURL(t *testing.T) {
 // page embeds it.
 func csrfFor(t *testing.T, app *managedApplication, session, action string) string {
 	t.Helper()
+	return csrfForMethod(t, app, session, http.MethodPost, action)
+}
+
+func csrfForMethod(t *testing.T, app *managedApplication, session, method, action string) string {
+	t.Helper()
 	probe := app.auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, auth.CSRFToken(r.Context(), http.MethodPost, action))
+		_, _ = io.WriteString(w, auth.CSRFToken(r.Context(), method, action))
 	}))
 	request := httptest.NewRequest(http.MethodGet, "/settings/security", nil)
 	request.AddCookie(&http.Cookie{Name: "gofer_session", Value: session})

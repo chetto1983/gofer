@@ -246,6 +246,7 @@ func scanMailOperation(row mailOperationRowScanner) (models.MailOperationSummary
 	if nextRetry.Valid {
 		operation.NextRetryAt = nextRetry.Time
 	}
+	operation.NeedsMailAccess = operation.CanRetry && operation.Provider == "gmail" && strings.HasPrefix(operation.LastError, models.GmailMailAccessError)
 	if operation.NextRetryAt.Equal(parkedRetryAt) {
 		// Retrying can't help: what the operation needs is gone.
 		operation.Parked = true
