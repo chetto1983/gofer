@@ -28369,8 +28369,11 @@ function emailBodyFrameFor(source) {
 function downloadEmailFile(emailId, href) {
   var url
   try { url = new URL(String(href || ""), window.location.href) } catch (err) { return }
-  var match = goferPath(url.pathname).match(/^\/api\/message-file\/(?:inline|remote)\/(\d+)\//)
-  if (url.origin !== window.location.origin || !match || match[1] !== String(emailId)) return
+  // goferURL leaves exactly the paths under the base path as they are: the
+  // file must be one of Gofer's, not the same route elsewhere on the site.
+  var ours = url.origin === window.location.origin && goferURL(url.pathname) === url.pathname // basepath-guard: ok, the test is whether the path is under the base path
+  var match = ours && goferPath(url.pathname).match(/^\/api\/message-file\/(?:inline|remote)\/(\d+)\//)
+  if (!match || match[1] !== String(emailId)) return
   var link = document.createElement("a")
   link.href = url.href
   link.download = ""

@@ -192,4 +192,26 @@ function page(base, code, extra) {
   assert.equal(remote(origin + '/api/conversations'), undefined)
 }
 
+// A message frame asks the page to save one of the message's own files; the
+// page saves only a file of that message under the path.
+{
+  const code = slice('function downloadEmailFile(', 'window.addEventListener("message"')
+  for (const base of ['', '/MailClient']) {
+    const window = page(base, code)
+    window.downloadEmailFile('42', base + '/api/message-file/inline/42/report.pdf')
+    window.downloadEmailFile('42', origin + base + '/api/message-file/remote/42/photo.png')
+    assert.deepEqual(window.clicks.splice(0), [origin + base + '/api/message-file/inline/42/report.pdf', origin + base + '/api/message-file/remote/42/photo.png'], `"${base}"`)
+    window.downloadEmailFile('41', base + '/api/message-file/inline/42/report.pdf')
+    assert.deepEqual(window.clicks, [], 'another message\'s file is not saved')
+  }
+  const window = page('/MailClient', code)
+  for (const outside of ['/api/message-file/inline/42/report.pdf', origin + '/api/message-file/inline/42/report.pdf',
+    '/MailClientX/api/message-file/inline/42/report.pdf', '/mailclient/api/message-file/inline/42/report.pdf',
+    '/MailClient/../api/message-file/inline/42/report.pdf', '/MailClient/%2e%2e/api/message-file/inline/42/report.pdf',
+    '//evil.example.net/MailClient/api/message-file/inline/42/report.pdf', '/MailClient', 'javascript:alert(1)']) {
+    assert.doesNotThrow(() => window.downloadEmailFile('42', outside), outside)
+    assert.deepEqual(window.clicks, [], outside)
+  }
+}
+
 console.log('basepath DOM reads ok')
