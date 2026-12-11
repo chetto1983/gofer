@@ -8268,20 +8268,7 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 
 	h.closeBodyClient(accountID)
 	h.syncer.RestartAccount(accountID)
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-			log.Printf("contacts sync %s after gmail connect: %v", accountID, err)
-		}
-	}()
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if _, err := h.discoverGoogleCalendarSources(bg, userID, accountID, token.AccessToken, nil); err != nil {
-			log.Printf("calendar discovery %s after gmail connect: %v", accountID, err)
-		}
-	}()
+	h.startGoogleAccountServices(r.Context(), userID, accountID, token.AccessToken)
 
 	http.Redirect(w, r, accountOAuthSuccessRedirect(formData), http.StatusSeeOther)
 }

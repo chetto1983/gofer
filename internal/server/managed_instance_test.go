@@ -31,15 +31,21 @@ const (
 	instanceHost   = "aura-gofer:8090"
 )
 
-// fakeGoogle answers Google's token endpoint and Gmail's API in place of
-// Google, and records what Gofer sent them.
+// fakeGoogle answers Google's token endpoint, Gmail's API and Calendar's
+// calendar list in place of Google, and records what Gofer sent them.
+// calendarStatus, when set, is the calendar list's answer instead of the list.
 type fakeGoogle struct {
-	mu        sync.Mutex
-	redeems   int
-	clients   []string
-	gmailAuth []string
-	other     []string
+	mu             sync.Mutex
+	redeems        int
+	clients        []string
+	gmailAuth      []string
+	other          []string
+	calendarLists  int
+	calendarStatus int
 }
+
+// pimGoogleScopes is the grant the PIM holds, measured on the VM 2026-12-11.
+const pimGoogleScopes = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts"
 
 func (g *fakeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 	g.mu.Lock()
@@ -60,8 +66,18 @@ func (g *fakeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 			return answer(http.StatusBadRequest, map[string]string{"error": "invalid_grant", "error_description": "refresh-refused-detail"})
 		}
 		g.redeems++
-		return answer(http.StatusOK, map[string]any{"access_token": fmt.Sprintf("access-%d", g.redeems), "token_type": "Bearer", "expires_in": 3600,
-			"scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/contacts"})
+		return answer(http.StatusOK, map[string]any{"access_token": fmt.Sprintf("access-%d", g.redeems), "token_type": "Bearer", "expires_in": 3600, "scope": pimGoogleScopes})
+	case r.URL.Host == "www.googleapis.com" && r.URL.Path == "/calendar/v3/users/me/calendarList":
+		g.calendarLists++
+		if g.calendarStatus != 0 {
+			return answer(g.calendarStatus, map[string]any{"error": map[string]any{"code": g.calendarStatus}})
+		}
+		return answer(http.StatusOK, map[string]any{"items": []map[string]any{
+			{"id": "alex-primary", "summary": "Alex", "primary": true, "accessRole": "owner"},
+			{"id": "team", "summary": "Team", "accessRole": "reader"},
+		}})
+	case r.URL.Host == "www.googleapis.com" && strings.HasPrefix(r.URL.Path, "/calendar/v3/calendars/"):
+		return answer(http.StatusOK, map[string]any{"items": []any{}})
 	case r.URL.Host == "gmail.googleapis.com" && r.URL.Path == "/gmail/v1/users/me/profile":
 		return answer(http.StatusOK, map[string]any{"emailAddress": "alex@example.com", "messagesTotal": 1})
 	case r.URL.Host == "gmail.googleapis.com":

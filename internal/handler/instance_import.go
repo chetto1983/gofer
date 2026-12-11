@@ -108,7 +108,7 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 		h.failInstanceImport(w, in.Provider, err)
 		return
 	} else if done {
-		writeInstanceJSON(w, http.StatusOK, map[string]string{"account_id": account, "status": "already-imported"})
+		h.answerInstanceImport(ctx, w, &in, http.StatusOK, map[string]string{"account_id": account, "status": "already-imported"})
 		return
 	}
 	if in.Provider == importGmail && !h.userCredentials.HasProviderApp(mailauth.ProviderAppGoogle) {
@@ -150,6 +150,17 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.failInstanceImport(w, in.Provider, err)
 		return
+	}
+	h.answerInstanceImport(ctx, w, &in, status, answer)
+}
+
+// answerInstanceImport answers an import that is done. A Gmail account gets
+// the services Gofer's own connect starts; on a rerun that also heals an
+// account imported before they were started, since the ledger alone would
+// never revisit it.
+func (h *Handler) answerInstanceImport(ctx context.Context, w http.ResponseWriter, in *instanceImport, status int, answer map[string]string) {
+	if in.Provider == importGmail && answer["account_id"] != "" {
+		h.startGoogleAccountServices(ctx, "", answer["account_id"], "")
 	}
 	writeInstanceJSON(w, status, answer)
 }
