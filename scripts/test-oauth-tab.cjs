@@ -19,7 +19,7 @@ function element(attributes = {}) {
 }
 
 function run({ landing, channels = true, closes = true }) {
-  const posted = [], listeners = [], navigations = []
+  const posted = [], listeners = [], navigations = [], submits = []
   let closed = false
   class BroadcastChannel {
     constructor(name) { this.name = name; listeners.push(this) }
@@ -36,7 +36,7 @@ function run({ landing, channels = true, closes = true }) {
       readyState: 'complete',
       querySelector: (selector) => (selector === '[data-oauth-tab-landing]' ? landing || null : null),
       createElement: () => element(),
-      addEventListener() {},
+      addEventListener(type, handler) { if (type === 'submit') submits.push(handler) },
     },
     setTimeout: (fn) => fn(),
     BroadcastChannel: channels ? BroadcastChannel : undefined,
@@ -44,8 +44,15 @@ function run({ landing, channels = true, closes = true }) {
   context.window.goferNav = { assign: (url) => navigations.push(url) }
   context.goferNav = context.window.goferNav
   vm.runInContext(source, context)
-  return { context, posted, listeners, navigations, closed: () => closed }
+  const submit = (form) => submits.forEach((handler) => handler({ target: form }))
+  return { context, posted, listeners, navigations, submit, closed: () => closed }
 }
+
+function form(oauthTab) {
+  return { elements: oauthTab === undefined ? {} : { oauth_tab: { value: oauthTab } } }
+}
+
+const ending = { type: 'accounts-changed', target: '/settings/operations' }
 
 function landingPage(target) {
   const page = element({ 'data-oauth-tab-landing': '', 'data-oauth-tab-return': target })
@@ -72,12 +79,23 @@ for (const options of [{ closes: false }, { channels: false, closes: false }]) {
   if (options.channels === false) assert.deepEqual(tab.posted, [])
 }
 
-// Every other page listens, and goes only to a path of Gofer's own.
+// Only the page that started a Google sign-in follows it, so another Gofer
+// tab, one mid-compose say, stays where it is.
+{
+  const other = run({})
+  other.submit(form())
+  other.submit(form('0'))
+  other.listeners[0].onmessage({ data: ending })
+  assert.deepEqual(other.navigations, [])
+}
+
+// It goes only to a path of Gofer's own.
 {
   const frame = run({})
   assert.equal(frame.listeners.length, 1)
   const channel = frame.listeners[0]
   assert.equal(channel.name, 'gofer-accounts')
+  frame.submit(form('1'))
   for (const data of [
     { type: 'accounts-changed', target: '//evil.example/x' },
     { type: 'accounts-changed', target: 'https://evil.example/x' },
@@ -89,7 +107,7 @@ for (const options of [{ closes: false }, { channels: false, closes: false }]) {
     channel.onmessage({ data })
   }
   assert.deepEqual(frame.navigations, [])
-  channel.onmessage({ data: { type: 'accounts-changed', target: '/settings/operations' } })
+  channel.onmessage({ data: ending })
   assert.deepEqual(frame.navigations, ['/settings/operations'])
 }
 
@@ -108,5 +126,15 @@ assert.equal(run({ channels: false }).listeners.length, 0)
   page.context.window.openGoogleConsentInTab(outlook, 'outlook')
   assert.equal(outlook.target, undefined)
   assert.equal(outlook.children.length, 0)
+  // A form a script submits fires no submit event: opening the consent is
+  // what makes the page follow it.
+  page.listeners[0].onmessage({ data: ending })
+  assert.deepEqual(page.navigations, ['/settings/operations'])
+}
+{
+  const page = run({})
+  page.context.window.openGoogleConsentInTab(element(), 'outlook')
+  page.listeners[0].onmessage({ data: ending })
+  assert.deepEqual(page.navigations, [])
 }
 console.log('OAuth tab checks passed')

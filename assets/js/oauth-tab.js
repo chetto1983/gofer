@@ -2,10 +2,12 @@
 // Gofer may run in a frame, so a Google sign-in opens in a tab of its own
 // (openGoogleConsentInTab) and ends on /settings/accounts?oauth_tab=1. That
 // page tells the other Gofer pages of the browser, on the gofer-accounts
-// channel, which page the sign-in ends on, then closes itself. Every other
-// page listens and goes there, as the frame would have after a sign-in in
-// the same tab.
+// channel, which page the sign-in ends on, then closes itself. The page that
+// started the sign-in goes there, as it would have after a sign-in in the
+// same tab; any other Gofer page, one mid-compose say, stays.
 (function () {
+  var startedConsent = false
+
   function openChannel() {
     return typeof BroadcastChannel === "function" ? new BroadcastChannel("gofer-accounts") : null
   }
@@ -23,6 +25,14 @@
     flag.name = "oauth_tab"
     flag.value = "1"
     form.appendChild(flag)
+    startedConsent = true
+  }
+
+  // A form a script submits fires no submit event; those go through
+  // openGoogleConsentInTab above.
+  function noteConsentForm(event) {
+    var field = event.target && event.target.elements && event.target.elements.oauth_tab
+    if (field && field.value === "1") startedConsent = true
   }
 
   function land(page) {
@@ -44,9 +54,10 @@
   function listen() {
     var channel = openChannel()
     if (!channel) return
+    document.addEventListener("submit", noteConsentForm, true)
     channel.onmessage = function (event) {
       var data = event.data
-      if (!data || data.type !== "accounts-changed" || !ownPath(data.target)) return
+      if (!startedConsent || !data || data.type !== "accounts-changed" || !ownPath(data.target)) return
       goferNav.assign(data.target)
     }
   }
