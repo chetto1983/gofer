@@ -146,8 +146,9 @@ func TestUserStorageMigrationInventoryCoversActualRuntimeTablesColumnsAndForeign
 	}
 	// Upstream has 129 tables and 161 links. Shared mailboxes add 2 tables
 	// and 2 links (shared_mailbox_migration.go), MCP tokens 1 and 1
-	// (mcp_tokens.go), MCP OAuth 3 and 4 (mcp_oauth.go).
-	if len(actualTables) != 129+2+1+3 || len(actualLinks) != 161+2+1+4 {
+	// (mcp_tokens.go), MCP OAuth 3 and 4 (mcp_oauth.go), the host's instance
+	// routes 2 and 0 (mailauth/instance_provider_apps.go, instance_imports.go).
+	if len(actualTables) != 129+2+1+3+2 || len(actualLinks) != 161+2+1+4 {
 		t.Fatal("runtime inventory changed", len(actualTables), len(actualLinks))
 	}
 }
