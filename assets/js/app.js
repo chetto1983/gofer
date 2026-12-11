@@ -20815,6 +20815,26 @@ function _inlineComposeStyleRules(root) {
   }
 }
 
+var _composeImageRoutes = /^(\/api\/attachments\/|\/api\/inline-content\/|\/compose\/attachments\/|\/api\/remote-assets\/)/i
+
+// _composeImageSourceAllowed reports whether a compose image may load from
+// src: a cid: part, an image of another site, or one of Gofer's image
+// routes. An address of this origin is judged by the path the browser
+// loads, with its dot segments resolved, so ".." cannot lead from an image
+// route to any other route; a path is also judged as written.
+function _composeImageSourceAllowed(src) {
+  if (/^cid:/i.test(src)) return true
+  var url
+  try {
+    url = new URL(src, location.href)
+  } catch (_) {
+    return false
+  }
+  var full = /^https?:/i.test(src)
+  if (url.origin !== location.origin) return full
+  return _composeImageRoutes.test(goferPath(url.pathname)) && (full || _composeImageRoutes.test(goferPath(src)))
+}
+
 // allowDataImages keeps data: images, which only signature insertion wants:
 // uploadComposeSignatureImages then turns them into inline attachments.
 function _sanitizeComposeHTML(html, allowDataImages) {
@@ -20883,7 +20903,7 @@ function _sanitizeComposeHTML(html, allowDataImages) {
         continue
       }
       var dataImage = allowDataImages && /^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)[;,]/i.test(src)
-      if (!dataImage && !/^(cid:|https?:|\/api\/attachments\/|\/api\/inline-content\/|\/compose\/attachments\/|\/api\/remote-assets\/)/i.test(goferPath(src))) {
+      if (!dataImage && !_composeImageSourceAllowed(src)) {
         node.remove()
         continue
       }

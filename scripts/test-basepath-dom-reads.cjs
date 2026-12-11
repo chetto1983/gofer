@@ -142,7 +142,7 @@ function page(base, code, extra) {
 // basepath.js writes under the path.
 {
   const code = [
-    slice('function _sanitizeComposeHTML(', 'function _composeEditorText('),
+    slice('var _composeImageRoutes =', 'function _composeEditorText('),
     slice('function _composeHTMLForEditor(', 'function syncComposeEditor('),
     slice('function _composeHoldRemoteImages(', 'function syncComposeRemoteImagesNotice('),
   ].join('\n')
@@ -176,12 +176,25 @@ function page(base, code, extra) {
   assert.equal(clean(origin + '/MailClient/api/attachments/7/preview'), origin + '/MailClient/api/attachments/7/preview')
   assert.equal(clean('https://cdn.example.net/logo.png'), 'https://cdn.example.net/logo.png')
   assert.equal(clean('cid:logo@example.com'), 'cid:logo@example.com')
-  assert.equal(clean('/MailClient/api/attachments/../../../api/conversations'), '/MailClient/api/conversations', 'dot segments cannot lead out of the path')
-  assert.equal(clean('/MailClient/api/attachments/%2e%2e/%2e%2e/%2e%2e/api/conversations'), '/MailClient/api/conversations')
   for (const outside of [origin + '/api/attachments/7/preview', '//cockpit.example.com/api/attachments/7/preview', '//evil.example.net/api/attachments/7',
     '/MailClient', '/MailClientX/api/attachments/7/preview', '/mailclient/api/attachments/7/preview', '/MailClient/../api/attachments/7/preview',
     '/MailClient/%2e%2e/api/attachments/7/preview', '/api/conversations', 'javascript:alert(1)']) {
     assert.equal(clean(outside), undefined, outside)
+  }
+
+  // Dot segments cannot lead from an image route to another of Gofer's
+  // routes, under the path or at the root: the browser would load the
+  // resolved one, with the person's cookies.
+  for (const base of ['', '/MailClient']) {
+    const cleanAt = (src) => srcOf(compose(base)._sanitizeComposeHTML('<img src="' + src + '">'))
+    for (const dotted of [base + '/api/attachments/../../../api/conversations', base + '/api/attachments/%2e%2e/%2e%2e/%2e%2e/api/conversations',
+      base + '/api/attachments/.%2E/.%2e/api/conversations', base + '/api/inline-content/1/../../../api/conversations',
+      origin + base + '/api/attachments/../../api/conversations', origin + '/api/conversations', 'javascript:alert(1)']) {
+      assert.equal(cleanAt(dotted), undefined, `"${base}": ${dotted}`)
+    }
+    assert.equal(cleanAt(base + '/api/attachments/7/preview'), base + '/api/attachments/7/preview', `"${base}"`)
+    assert.equal(cleanAt(origin + base + '/api/attachments/7/preview'), origin + base + '/api/attachments/7/preview', `"${base}"`)
+    assert.equal(cleanAt('/MailClientX/api/attachments/7/preview'), undefined, `"${base}"`)
   }
 
   // A remote image the message names only by data-remote-src is held to the
