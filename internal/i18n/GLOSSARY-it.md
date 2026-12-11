@@ -58,6 +58,8 @@ The Italian text addresses the reader informally using **tu** ("Scegli", "il tuo
 | Administrator | Amministratore |
 | User | Utente |
 | Invitation | Invito |
+| Activity (the log of what people did) | Attività |
+| Job (long-running work on the server) | Lavoro |
 
 ## Style notes
 
