@@ -166,6 +166,9 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if err := app.mailbox.RegisterManagedMCPRoutes(ctx, mux, mcpIssuer); err != nil {
 		return nil, err
 	}
+	if err := app.mailbox.RegisterInstanceRoutes(mux, os.Getenv("GOFER_ADMIN_SECRET")); err != nil {
+		return nil, err
+	}
 	app.mailbox.RegisterAuthenticationRoutes(mux)
 	app.mailbox.RegisterAdministrationRoutes(mux)
 	if app.httpConfig.OutlookWebhooks {

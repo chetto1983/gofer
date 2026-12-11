@@ -76,7 +76,7 @@ func microsoftAccountTokenExchangeScopes() []string {
 }
 
 func (m *Service) accountOAuthConfig() *oauth2.Config {
-	cfg := m.config.GoogleClient
+	cfg := m.config.GoogleOAuthClient()
 	return &oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, RedirectURL: m.config.GoogleRedirectURL(), Scopes: cfg.Scopes, Endpoint: cfg.Endpoint}
 }
 

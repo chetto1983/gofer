@@ -22,7 +22,8 @@ import (
 // It runs before the HTTP guard, which trusts the request's Host only once
 // this has marked the request as asserted. A request without an assertion
 // is refused, except at the root exemptions, which carry their own tokens,
-// signed message-file reads (httpguard.SignedFileRequest), and on a
+// signed message-file reads (httpguard.SignedFileRequest), the two instance
+// routes, which carry the host's secret (httpguard.InstanceRequest), and on a
 // loopback Host, the admin door, which keeps Gofer's own sign-in. An event
 // stream ends when its assertion expires.
 // Every failure refuses: a bad assertion or unknown person is a 401, a
@@ -33,7 +34,7 @@ func (h *Handler) EdgeIdentity(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if httpguard.RootExempt(r.URL.Path) || httpguard.SignedFileRequest(r) {
+		if httpguard.RootExempt(r.URL.Path) || httpguard.SignedFileRequest(r) || httpguard.InstanceRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

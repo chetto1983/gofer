@@ -413,6 +413,7 @@
   "admin.configuration.setting.GOFER_BASE_URL": "The address people open Gofer at. Sign-in links and providers' return addresses use it.",
   "admin.configuration.setting.GOFER_DB_PATH": "Where Gofer keeps its system database. The rest of its data sits next to it.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "The audience those assertions must name, and nothing else.",
+  "admin.configuration.setting.GOFER_ADMIN_SECRET": "The secret the service hosting Gofer sends to store its sign-in apps and to move in accounts it already holds. Empty turns those two requests off.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "The header in which the proxy in front of Gofer sends a signed assertion of who is signed in. When set, Gofer signs people in from it and refuses requests without it, except on this machine's own addresses.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "How often, in seconds, the Gmail mailboxes of people using Gofer right now are checked.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Checks Gmail mailboxes for changes through the Gmail API.",

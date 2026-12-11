@@ -38,6 +38,11 @@ type Config struct {
 	GoogleMissing   []string
 	MicrosoftOff    bool
 	MicrosoftTenant string
+	// pushed are the provider apps the instance route stored
+	// (PutProviderApp). googleRelayBroken keeps Gmail off whatever app is
+	// pushed, as it does for GOOGLE_OAUTH_*.
+	pushed            *providerApps
+	googleRelayBroken bool
 }
 
 // BuiltInMicrosoftClientID is Gofer's verified, multi-tenant public client for
@@ -54,7 +59,7 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 	if baseURL == "" {
 		baseURL = "http://local.localhost:8090"
 	}
-	cfg := &Config{Enabled: authenticationEnabled, BaseURL: baseURL}
+	cfg := &Config{Enabled: authenticationEnabled, BaseURL: baseURL, pushed: &providerApps{}}
 
 	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID"))
 	googleClientSecret := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET"))
@@ -70,7 +75,7 @@ func LoadConfig(baseURL string, authenticationEnabled bool) *Config {
 		if err != nil {
 			log.Printf("Gmail stays off: %s: %v", googleRelaySetting, err)
 			cfg.GoogleMissing = append(cfg.GoogleMissing, googleRelaySetting)
-			googleRelayOK = false
+			googleRelayOK, cfg.googleRelayBroken = false, true
 		}
 		cfg.GoogleRelayURL = parsed
 	}
@@ -175,7 +180,7 @@ func (m *Service) Config() *Config {
 	return m.config
 }
 
-func (m *Service) HasGoogleOAuth() bool { return m != nil && m.config.GoogleClient != nil }
+func (m *Service) HasGoogleOAuth() bool { return m != nil && m.config.GoogleOAuthClient() != nil }
 
 func (m *Service) HasMicrosoftOAuth() bool { return m != nil && m.config.MicrosoftClient != nil }
 

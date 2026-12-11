@@ -20,6 +20,10 @@ import (
 
 var ErrMailboxAuthorizationChanged = errors.New("mailbox authorization changed during refresh")
 
+// ErrMailboxNeedsRelink is a grant the provider issued to a client Gofer no
+// longer uses: only signing the account in again replaces it.
+var ErrMailboxNeedsRelink = errors.New("mailbox authorization needs re-link: it was issued to an earlier client")
+
 // UserCredentials keeps encrypted mailbox grants in the system DB, referencing
 // the central account directory instead of shared mailbox rows. Managed startup
 // uses this service; personal/open mode retains the shared credential service.
@@ -43,6 +47,7 @@ type userCredentialRecord struct {
 	owner         string
 	revision      int64
 	grantedScopes string
+	clientID      string
 }
 
 func NewUserCredentials(ctx context.Context, cfg *Config, routing *storage.AccountRouting, key []byte) (*UserCredentials, error) {
@@ -61,43 +66,63 @@ func NewUserCredentials(ctx context.Context, cfg *Config, routing *storage.Accou
 		return nil, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, userMailboxCredentialSchema+userMailboxCredentialGuards)
+	_, err = tx.ExecContext(ctx, userMailboxCredentialSchema+userMailboxCredentialGuards+instanceProviderAppSchema+instanceImportSchema)
 	if err != nil {
 		return nil, fmt.Errorf("initialize user mailbox credentials: %w", err)
 	}
-	// Older opt-in stores have only the cached token scope. Preserve only that
-	// recorded evidence on reads; missing historical grants require reconnect.
-	columns, err := tx.QueryContext(ctx, `PRAGMA table_info(gofer_mailbox_credentials)`)
-	if err != nil {
+	if err := addMissingCredentialColumns(ctx, tx); err != nil {
 		return nil, err
 	}
-	hasGrants := false
+	if codec.config.pushed == nil {
+		codec.config.pushed = &providerApps{}
+	}
+	credentials := &UserCredentials{routing: routing, codec: codec, ctx: ctx, gates: make(map[string]*userCredentialGate)}
+	if err := credentials.loadProviderApps(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return credentials, nil
+}
+
+// addMissingCredentialColumns brings an older store's credentials up to the
+// columns of userMailboxCredentialSchema. Older opt-in stores have only the
+// cached token scope: reads keep only that recorded evidence, and missing
+// historical grants require reconnect. A grant from before client_id was
+// recorded has none, and never reads as minted by another client.
+func addMissingCredentialColumns(ctx context.Context, tx *sql.Tx) error {
+	columns, err := tx.QueryContext(ctx, `PRAGMA table_info(gofer_mailbox_credentials)`)
+	if err != nil {
+		return err
+	}
+	missing := map[string]string{
+		"granted_scopes": `ALTER TABLE gofer_mailbox_credentials ADD COLUMN granted_scopes TEXT NOT NULL DEFAULT ''`,
+		"client_id":      `ALTER TABLE gofer_mailbox_credentials ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
+	}
 	for columns.Next() {
 		var cid, notNull, pk int
 		var name, kind string
 		var defaultValue sql.NullString
 		if err := columns.Scan(&cid, &name, &kind, &notNull, &defaultValue, &pk); err != nil {
 			columns.Close()
-			return nil, err
+			return err
 		}
-		if name == "granted_scopes" {
-			hasGrants = true
-		}
+		delete(missing, name)
 	}
 	scanErr := columns.Err()
 	columns.Close()
 	if scanErr != nil {
-		return nil, scanErr
+		return scanErr
 	}
-	if !hasGrants {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE gofer_mailbox_credentials ADD COLUMN granted_scopes TEXT NOT NULL DEFAULT ''`); err != nil {
-			return nil, err
+	for _, column := range []string{"granted_scopes", "client_id"} {
+		if statement, ok := missing[column]; ok {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &UserCredentials{routing: routing, codec: codec, ctx: ctx, gates: make(map[string]*userCredentialGate)}, nil
+	return nil
 }
 
 func (s *UserCredentials) Routing() *storage.AccountRouting { return s.routing }
@@ -193,10 +218,17 @@ func (s *UserCredentials) withIdentity(ctx context.Context, owner, id string, wr
 	})
 }
 
+// UpsertForUser saves a grant the provider has just issued, recording the
+// client it was issued to: the provider's client in effect now, which
+// exchanged or redeemed it moments before.
 func (s *UserCredentials) UpsertForUser(ctx context.Context, owner, id, provider, subject, access, refresh, tokenType string, expires *time.Time, scopes string) error {
 	provider, subject = strings.TrimSpace(provider), strings.TrimSpace(subject)
 	if strings.TrimSpace(access) == "" || subject == "" {
 		return errors.New("mailbox access token and provider identity are required")
+	}
+	var clientID string
+	if client, err := s.codec.oauthConfigForProvider(provider); err == nil {
+		clientID = client.ClientID
 	}
 	if tokenType == "" {
 		tokenType = "Bearer"
@@ -244,9 +276,9 @@ func (s *UserCredentials) UpsertForUser(ctx context.Context, owner, id, provider
 				}
 			}
 			if existing {
-				_, err = tx.ExecContext(ctx, `UPDATE gofer_mailbox_credentials SET provider=?,provider_account_id=?,access_token_ciphertext=?,refresh_token_ciphertext=?,token_type=?,expires_at=?,scopes=?,granted_scopes=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND user_id=?`, provider, subject, accessBytes, refreshBytes, tokenType, expires, scopes, scopes, id, owner)
+				_, err = tx.ExecContext(ctx, `UPDATE gofer_mailbox_credentials SET provider=?,provider_account_id=?,access_token_ciphertext=?,refresh_token_ciphertext=?,token_type=?,expires_at=?,scopes=?,granted_scopes=?,client_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND user_id=?`, provider, subject, accessBytes, refreshBytes, tokenType, expires, scopes, scopes, clientID, id, owner)
 			} else {
-				_, err = tx.ExecContext(ctx, `INSERT INTO gofer_mailbox_credentials(id,account_id,user_id,provider,provider_account_id,access_token_ciphertext,refresh_token_ciphertext,key_version,token_type,expires_at,scopes,granted_scopes) VALUES(?,?,?,?,?,?,?,2,?,?,?,?)`, credential.ID, id, owner, provider, subject, accessBytes, refreshBytes, tokenType, expires, scopes, scopes)
+				_, err = tx.ExecContext(ctx, `INSERT INTO gofer_mailbox_credentials(id,account_id,user_id,provider,provider_account_id,access_token_ciphertext,refresh_token_ciphertext,key_version,token_type,expires_at,scopes,granted_scopes,client_id) VALUES(?,?,?,?,?,?,?,2,?,?,?,?,?)`, credential.ID, id, owner, provider, subject, accessBytes, refreshBytes, tokenType, expires, scopes, scopes, clientID)
 			}
 			if err != nil {
 				return fmt.Errorf("save mailbox authorization: %w", err)
@@ -260,9 +292,9 @@ func (s *UserCredentials) load(ctx context.Context, owner, id string) (record us
 	err = s.withIdentity(ctx, owner, id, false, func(identity userCredentialIdentity) error {
 		var access, refresh []byte
 		var version int
-		err := s.routing.System().Read().QueryRowContext(ctx, `SELECT c.id,c.account_id,c.provider,c.provider_account_id,c.access_token_ciphertext,c.refresh_token_ciphertext,c.key_version,c.token_type,c.expires_at,c.scopes,COALESCE(NULLIF(c.granted_scopes,''),c.scopes),c.revision
+		err := s.routing.System().Read().QueryRowContext(ctx, `SELECT c.id,c.account_id,c.provider,c.provider_account_id,c.access_token_ciphertext,c.refresh_token_ciphertext,c.key_version,c.token_type,c.expires_at,c.scopes,COALESCE(NULLIF(c.granted_scopes,''),c.scopes),c.client_id,c.revision
 		 FROM gofer_mailbox_credentials c JOIN gofer_account_directory d ON d.account_id=c.account_id JOIN users u ON u.id=d.user_id
-		 WHERE c.account_id=? AND c.user_id=? AND c.provider=? AND c.provider_account_id=? AND d.user_id=c.user_id AND d.state='active' AND u.status='active' AND u.deletion_pending=0 AND u.user_type='webmail' AND u.is_admin=0`, id, owner, identity.provider, identity.subject).Scan(&record.ID, &record.AccountID, &record.Provider, &record.ProviderAccountID, &access, &refresh, &version, &record.TokenType, &record.ExpiresAt, &record.Scopes, &record.grantedScopes, &record.revision)
+		 WHERE c.account_id=? AND c.user_id=? AND c.provider=? AND c.provider_account_id=? AND d.user_id=c.user_id AND d.state='active' AND u.status='active' AND u.deletion_pending=0 AND u.user_type='webmail' AND u.is_admin=0`, id, owner, identity.provider, identity.subject).Scan(&record.ID, &record.AccountID, &record.Provider, &record.ProviderAccountID, &access, &refresh, &version, &record.TokenType, &record.ExpiresAt, &record.Scopes, &record.grantedScopes, &record.clientID, &record.revision)
 		if err != nil {
 			return fmt.Errorf("load mailbox authorization: %w", err)
 		}
@@ -371,6 +403,11 @@ func (s *UserCredentials) mailboxAuthorizationFrom(ctx context.Context, owner, i
 		cfg, err := s.codec.oauthConfigForProvider(record.Provider)
 		if err != nil {
 			return err
+		}
+		// A refresh token works only with the client it was issued to, so a
+		// grant from an earlier client is not sent to the provider at all.
+		if record.clientID != "" && record.clientID != cfg.ClientID {
+			return ErrMailboxNeedsRelink
 		}
 		var token *oauth2.Token
 		if record.Provider == providers.OAuthMicrosoft {

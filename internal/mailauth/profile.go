@@ -51,7 +51,7 @@ func (i MicrosoftAccountInfo) ProviderAccountID() string {
 }
 
 func (m *Service) GetGoogleAccountInfo(ctx context.Context, token *oauth2.Token) (*GoogleAccountInfo, error) {
-	client := m.config.GoogleClient.Client(withOAuthProxy(ctx, netguard.ProxyFrom(ctx)), token)
+	client := m.config.GoogleOAuthClient().Client(withOAuthProxy(ctx, netguard.ProxyFrom(ctx)), token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://openidconnect.googleapis.com/v1/userinfo", nil)
 	if err != nil {
 		return nil, err

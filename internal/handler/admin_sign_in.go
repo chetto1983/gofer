@@ -82,11 +82,12 @@ func adminSignInState(ready bool, missing []string) string {
 // adminMailboxSetupCards are the Gmail and Outlook cards: whose app
 // registration connects mailboxes, and how.
 func adminMailboxSetupCards(cfg *mailauth.Config) []views.AdminSignInCard {
-	gmail := views.AdminSignInCard{Key: "gmail", Title: "Gmail", State: adminSignInState(cfg.GoogleClient != nil, cfg.GoogleMissing),
+	google := cfg.GoogleOAuthClient()
+	gmail := views.AdminSignInCard{Key: "gmail", Title: "Gmail", State: adminSignInState(google != nil, cfg.GoogleMissing),
 		Settings: []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"}, Missing: cfg.GoogleMissing}
-	if cfg.GoogleClient != nil {
+	if google != nil {
 		gmail.Facts = append(gmail.Facts,
-			views.AdminSignInFact{Label: "admin.sign_in.client_id", Value: cfg.GoogleClient.ClientID, Code: true, Short: true},
+			views.AdminSignInFact{Label: "admin.sign_in.client_id", Value: google.ClientID, Code: true, Short: true},
 			views.AdminSignInFact{Label: "admin.sign_in.client_secret", ValueKey: "admin.sign_in.secret_set"})
 	}
 	gmail.Facts = append(gmail.Facts, views.AdminSignInFact{Label: "admin.sign_in.callback", Value: cfg.GoogleRedirectURL(), Code: true})

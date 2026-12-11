@@ -414,10 +414,11 @@ func (m *Manager) oauthTokenForAccount(ctx context.Context, accountID, oauthProv
 func (m *Manager) oauthConfigForProvider(provider string) (*oauth2.Config, error) {
 	switch provider {
 	case providers.OAuthGoogle:
-		if m.config.GoogleClient == nil {
+		client := m.config.GoogleOAuthClient()
+		if client == nil {
 			return nil, fmt.Errorf("google oauth not configured")
 		}
-		return m.config.GoogleClient, nil
+		return client, nil
 	case providers.OAuthMicrosoft:
 		if m.config.MicrosoftClient == nil {
 			return nil, fmt.Errorf("microsoft oauth not configured")

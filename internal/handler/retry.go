@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/retry"
 	"golang.org/x/oauth2"
 )
@@ -157,6 +158,9 @@ func oauthResponseStatus(resp *http.Response) int {
 }
 
 func isPermanentOAuthError(err error) bool {
+	if errors.Is(err, mailauth.ErrMailboxNeedsRelink) {
+		return true
+	}
 	if err == nil {
 		return false
 	}
@@ -215,6 +219,8 @@ func oauthReconnectReason(err error) string {
 	code, description, _ := oauthErrorMetadata(err)
 	text := strings.ToLower(strings.TrimSpace(code + " " + description + " " + err.Error()))
 	switch {
+	case errors.Is(err, mailauth.ErrMailboxNeedsRelink):
+		return "the account was signed in through an app Gofer no longer uses"
 	case strings.Contains(text, "invalid_client"):
 		return "the OAuth client configuration was rejected by the provider"
 	case strings.Contains(text, "consent_required"), strings.Contains(text, "interaction_required"), strings.Contains(text, "consent"):

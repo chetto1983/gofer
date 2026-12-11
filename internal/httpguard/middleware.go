@@ -30,7 +30,7 @@ func (c *Config) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if isAdminAPI(r.URL.Path) {
+		if isAdminAPI(r.URL.Path) || InstanceRequest(r) {
 			// A browser marks what another site makes it send; scripts send
 			// no such mark. Refused here, those requests can't use up the
 			// API's allowance for wrong tokens from someone's address.

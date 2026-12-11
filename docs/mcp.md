@@ -217,7 +217,8 @@ own. Every request without the header is refused, except:
   through without asking who is signed in);
 - requests to this machine's own names (`localhost`, `127.0.0.1`, `[::1]`) on
   any port, which keep Gofer's own sign-in, for the administrator reaching the
-  published port through an SSH tunnel.
+  published port through an SSH tunnel;
+- the two instance routes below, which take the host's shared secret.
 
 The proxy may be reached at several addresses, such as an IP address and a
 tunnel's host name. Gofer takes its public address from the request: the
@@ -227,3 +228,27 @@ and links and Google's relay state are built from it. A request with the
 header is accepted on any well-formed host; one without it on a host outside
 `GOFER_TRUSTED_HOSTS` and this machine's names is refused, so a page that
 points another name at Gofer gets nothing, because the proxy gives it no token.
+
+### Provider apps and accounts from the host
+
+The service that fronts Gofer can hand it the OAuth clients it already has and
+the accounts a mail service it replaces holds, so nobody links them again. Set
+`GOFER_ADMIN_SECRET` to a long random value the service also knows; without it
+both routes answer 404. Each request carries it in `X-Gofer-Admin-Secret`, and
+the proxy in front of the browser must answer 404 for `/MailClient/instance/`.
+
+- `PUT /instance/providers/{google|microsoft365|outlook.com}` with
+  `{"client_id","client_secret","tenant"}` stores the client sealed; the next
+  sign-in and refresh use it. Only `google` is used for now.
+- `POST /instance/users/{subject}/imports` makes the person the edge issuer
+  names by `subject` (a UUID) and imports one account: `{"source_id",
+  "provider","email","display_name"}` with either `"oauth":{"refresh_token"}`
+  (`gmail`) or `"imap":{...}` with the servers, TLS modes, username and
+  password (`imap`). It answers 201 `imported`, or 200 `already-imported` for a
+  `source_id` seen before, even after the person deleted that account; 409
+  when no Google client was handed over yet; 422 for Microsoft accounts, which
+  are not imported yet.
+
+A credential remembers the client that issued it. When the client changes, the
+account asks to be linked again instead of refreshing with a token another
+client issued.

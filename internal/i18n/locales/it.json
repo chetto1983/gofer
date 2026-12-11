@@ -413,6 +413,7 @@
   "admin.configuration.setting.GOFER_BASE_URL": "L'indirizzo a cui le persone aprono Gofer. Lo usano i link di accesso e gli indirizzi di ritorno dei provider.",
   "admin.configuration.setting.GOFER_DB_PATH": "Dove Gofer tiene il database di sistema. Il resto dei suoi dati sta accanto.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "Il destinatario che quelle asserzioni devono indicare, e nessun altro.",
+  "admin.configuration.setting.GOFER_ADMIN_SECRET": "Il segreto che il servizio che ospita Gofer invia per salvare le sue app di accesso e portare dentro gli account che ha già. Vuoto spegne queste due richieste.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "L'intestazione in cui il proxy davanti a Gofer invia un'asserzione firmata di chi ha effettuato l'accesso. Se impostata, Gofer fa accedere le persone da essa e rifiuta le richieste che non la portano, tranne sugli indirizzi di questo computer.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "Ogni quanti secondi vengono controllate le caselle Gmail delle persone che stanno usando Gofer in questo momento.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Controlla le modifiche delle caselle Gmail tramite l'API di Gmail.",

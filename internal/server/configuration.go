@@ -139,6 +139,7 @@ func configurationSettings(in configurationInputs) []models.ConfigSetting {
 	plain(g, "GOFER_TRUSTED_HOSTS")
 	plain(g, "GOFER_EDGE_IDENTITY_HEADER")
 	plain(g, "GOFER_EDGE_IDENTITY_AUDIENCE")
+	secret(g, "GOFER_ADMIN_SECRET")
 	onOff(g, "GOFER_ALLOW_INSECURE_LAN", network.AllowInsecureLAN)
 	onOff(g, "GOFER_ALLOW_UNAUTHENTICATED_REMOTE", network.AllowUnauthenticatedRemote)
 

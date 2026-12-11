@@ -413,6 +413,7 @@
   "admin.configuration.setting.GOFER_BASE_URL": "La dirección en la que se abre Gofer. La usan los enlaces de inicio de sesión y las direcciones de retorno de los proveedores.",
   "admin.configuration.setting.GOFER_DB_PATH": "Dónde guarda Gofer su base de datos del sistema. El resto de sus datos está junto a ella.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_AUDIENCE": "La audiencia que esas afirmaciones deben indicar, y ninguna otra.",
+  "admin.configuration.setting.GOFER_ADMIN_SECRET": "El secreto que envía el servicio que aloja Gofer para guardar sus aplicaciones de inicio de sesión y traer las cuentas que ya tiene. Vacío desactiva esas dos solicitudes.",
   "admin.configuration.setting.GOFER_EDGE_IDENTITY_HEADER": "El encabezado en el que el proxy delante de Gofer envía una afirmación firmada de quién ha iniciado sesión. Si se define, Gofer inicia la sesión de las personas con ella y rechaza las solicitudes sin ella, salvo en las direcciones propias de este equipo.",
   "admin.configuration.setting.GOFER_GMAIL_ACTIVE_POLL_INTERVAL_SECONDS": "Cada cuántos segundos se revisan los buzones de Gmail de quienes están usando Gofer ahora.",
   "admin.configuration.setting.GOFER_GMAIL_API_POLL": "Busca cambios en los buzones de Gmail mediante la API de Gmail.",
