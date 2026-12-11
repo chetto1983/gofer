@@ -205,6 +205,39 @@ function page(base, code, extra) {
   assert.equal(remote(origin + '/api/conversations'), undefined)
 }
 
+// A signature's own images are data: addresses, which the Markdown tab reads
+// each file as: a path of Gofer's attachments belongs to a message, never to
+// a signature, and is dropped like any other address of this origin that
+// would load from outside the path.
+{
+  const settings = read('settings.js')
+  const from = settings.indexOf('function sanitizeSignatureStyle(')
+  const code = settings.slice(from, settings.indexOf('function setSignatureModeButtonState(', from)) +
+    '\nfunction DOMParser() {}\n' +
+    'DOMParser.prototype.parseFromString = function (markup) {\n' +
+    '  var t = document.createElement("template"); t.innerHTML = markup\n' +
+    '  return { body: { querySelectorAll: function (s) { return t.content.querySelectorAll(s) }, get innerHTML() { return t.innerHTML } }, createTreeWalker: document.createTreeWalker }\n' +
+    '}\n'
+  const srcOf = (markup) => (/\ssrc="([^"]*)"/.exec(markup) || [])[1]
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  for (const base of ['', '/MailClient']) {
+    const sign = (img) => srcOf(page(base, code).sanitizeSignatureHTML(img))
+    assert.equal(sign('<img src="' + png + '">'), png, `a data: image stays under "${base}"`)
+    assert.equal(sign('<img src="cid:logo@example.com">'), 'cid:logo@example.com')
+    assert.equal(sign('<img src="https://cdn.example.net/logo.png">'), 'https://cdn.example.net/logo.png')
+    assert.equal(sign('<img data-remote-src="https://cdn.example.net/logo.png">'), 'https://cdn.example.net/logo.png')
+    for (const route of ['/api/attachments/7/preview', '/api/inline-content/1/2', '/compose/attachments/a1/preview']) {
+      for (const src of [route, base + route]) assert.equal(sign('<img src="' + src + '">'), undefined, `"${base}": ${src}`)
+    }
+    assert.equal(sign('<img src="javascript:alert(1)">'), undefined)
+  }
+  const sign = (img) => srcOf(page('/MailClient', code).sanitizeSignatureHTML(img))
+  for (const outside of [origin + '/api/conversations', origin + '/MailClient/../api/conversations']) {
+    assert.equal(sign('<img src="' + outside + '">'), undefined, outside)
+    assert.equal(sign('<img data-remote-src="' + outside + '">'), undefined, outside)
+  }
+}
+
 // A message frame asks the page to save one of the message's own files; the
 // page saves only a file of that message under the path.
 {

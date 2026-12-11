@@ -1937,12 +1937,20 @@ function sanitizeSignatureHTML(raw) {
       node.setAttribute("rel", "noopener noreferrer")
       if (href && href.charAt(0) !== "#") node.setAttribute("target", "_blank")
     } else if (tag === "IMG") {
+      // A signature's own images are data: addresses (addSignatureMarkdownImages
+      // reads each file as one); Gofer's attachment paths belong to a message.
       var src = node.getAttribute("src") || node.getAttribute("data-remote-src") || ""
-      if (!/^(cid:|https?:|\/api\/attachments\/|\/api\/inline-content\/|\/compose\/attachments\/|data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)[;,])/i.test(src)) {
+      if (!/^(cid:|https?:|data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)[;,])/i.test(src)) {
         node.remove()
         continue
       }
-      if (!node.getAttribute("src")) node.setAttribute("src", src)
+      // Written again through basepath.js, an address of this origin outside
+      // the base path is refused rather than stopping the whole clean.
+      try {
+        node.setAttribute("src", src)
+      } catch (_) {
+        node.remove()
+      }
     }
   }
   return doc.body.innerHTML
