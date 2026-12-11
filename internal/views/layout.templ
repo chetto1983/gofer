@@ -29,7 +29,7 @@ import (
 
 templ AppIcon() {
 	<link rel="icon" type="image/svg+xml" href={ assetver.URL("/assets/logo.svg") }/>
-	<link rel="manifest" href={ assetver.URL("/assets/manifest.webmanifest") }/>
+	<link rel="manifest" href={ assetver.URL("/assets/manifest.webmanifest") } crossorigin="use-credentials"/>
 }
 
 templ Layout(accounts []models.Account, activeFolder string, emails []models.Email, selectedEmail *models.Email, totalCount int, scrollCount int, windowStart int, uiSettings map[string]string, selectedThread []models.ThreadItem, initialEmailID string, scheduledCount int, filters models.EmailFilters) {
