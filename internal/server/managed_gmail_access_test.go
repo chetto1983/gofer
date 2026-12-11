@@ -31,6 +31,10 @@ const (
 	googleAlexSub   = "google-sub-alex"
 	consentWithMail = "consent-with-mail"
 	consentUnticked = "consent-unticked"
+	// consentAsAnother is a full consent given from another Google account
+	// the browser is signed in to.
+	consentAsAnother = "consent-as-another"
+	anotherAccess    = "another-access"
 )
 
 // mailAccessGoogle mints the tokens Google's consent gives, names the
@@ -60,14 +64,20 @@ func (g *mailAccessGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 			return g.fakeGoogle.RoundTrip(r)
 		}
 		access, scopes := "narrow-access", pimGoogleScopes+" openid email profile"
-		if form.Get("code") == consentWithMail {
+		if code := form.Get("code"); code == consentWithMail || code == consentAsAnother {
 			access, scopes = "mail-access", scopes+" https://mail.google.com/"
+			if code == consentAsAnother {
+				access = anotherAccess
+			}
 			g.mu.Lock()
 			g.mailTokens[access] = true
 			g.mu.Unlock()
 		}
 		return respond(r, http.StatusOK, `{"access_token":"`+access+`","refresh_token":"`+access+`-refresh","token_type":"Bearer","expires_in":3600,"scope":"`+scopes+`"}`), nil
 	case r.URL.Host == "openidconnect.googleapis.com" && path == "/v1/userinfo":
+		if r.Header.Get("Authorization") == "Bearer "+anotherAccess {
+			return respond(r, http.StatusOK, `{"sub":"google-sub-robin","email":"robin@example.com","name":"Robin"}`), nil
+		}
 		return respond(r, http.StatusOK, `{"sub":"`+googleAlexSub+`","email":"Alex@Example.com","name":"Alex"}`), nil
 	case r.URL.Host == "gmail.googleapis.com" && (path == "/gmail/v1/users/me/messages/batchDelete" || r.Method == http.MethodDelete && strings.HasPrefix(path, "/gmail/v1/users/me/messages/")):
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -324,6 +334,35 @@ func TestMailAccessGrantLetsRetryDelete(t *testing.T) {
 	}
 	if n := m.grantButtons("/settings/accounts"); n != 0 {
 		t.Fatalf("the account still shows %d grant buttons", n)
+	}
+}
+
+// An imported account has no Google id to check a sign-in against, so its
+// address is what refuses a consent given from another Google account: the
+// account keeps its grant, and the tab hands the frame the reason.
+func TestMailAccessGrantRefusesAnotherGoogleAccount(t *testing.T) {
+	m := newMailAccessFixture(t)
+	m.deleteForGood()
+	operation, _, _, _, _ := m.deleteMutation()
+	placeholder := m.subject()
+
+	landing := m.grant(consentAsAnother)
+	if back := landing.Query().Get("return"); landing.Query().Get("oauth_tab") != "1" || back != "/settings/accounts?error=oauth_identity_mismatch" {
+		t.Fatalf("the consent tab lands on %s", landing)
+	}
+	if page := m.send(http.MethodGet, strings.TrimPrefix(landing.String(), "/MailClient"), nil).Body.String(); !strings.Contains(page, `data-oauth-tab-return="/settings/accounts?error=oauth_identity_mismatch"`) {
+		t.Fatalf("the landing does not hand the frame the reason: %s", page)
+	}
+	if subject := m.subject(); subject != placeholder {
+		t.Fatalf("the account took %q from another Google account", subject)
+	}
+	m.retry(operation)
+	m.waitForRefusals(2)
+	if _, _, deletedBy := m.google.counts(); len(deletedBy) != 0 {
+		t.Fatalf("Gmail deleted with another account's grant: %v", deletedBy)
+	}
+	if n := m.grantButtons("/settings/operations/content"); n != 1 {
+		t.Fatalf("operations show %d grant buttons after the refused consent", n)
 	}
 }
 
