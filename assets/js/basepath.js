@@ -90,6 +90,25 @@
     window.EventSource = GoferEventSource
   }
 
+  // A page notification loads its pictures from the page's origin, but the
+  // browser takes them from the options, which no setter above sees.
+  var NativeNotification = window.Notification
+  if (NativeNotification) {
+    var GoferNotification = function (title, options) {
+      var own = {}
+      for (var key in options || {}) own[key] = options[key]
+      ;["icon", "badge", "image"].forEach(function (name) {
+        if (own[name] == null) return
+        try { own[name] = goferURL(own[name]) } catch (_) { delete own[name] }
+      })
+      return new NativeNotification(title, own)
+    }
+    GoferNotification.prototype = NativeNotification.prototype
+    Object.defineProperty(GoferNotification, "permission", { get: function () { return NativeNotification.permission } })
+    GoferNotification.requestPermission = function () { return NativeNotification.requestPermission.apply(NativeNotification, arguments) }
+    window.Notification = GoferNotification
+  }
+
   ;["pushState", "replaceState"].forEach(function (name) {
     var native = history[name]
     history[name] = function (state, title, url) {

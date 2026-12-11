@@ -1,7 +1,11 @@
 // Native notification icons need their own circular PNG; page CSS is not used.
 (function (scope) {
   var cache = new Map()
-  var fallback = "/assets/logo.png"
+  // Under a base path Gofer's own pictures are under it: the worker's scope
+  // names the path, and in a page basepath.js does.
+  var base = scope.registration ? new URL(scope.registration.scope).pathname.replace(/\/$/, "")
+    : scope.goferURL ? scope.goferURL("/").replace(/\/$/, "") : ""
+  var fallback = base + "/assets/logo.png"
   var size = 112
   var left = 8
   var top = 8
@@ -11,7 +15,8 @@
   // is the Gofer logo.
   async function render(url, initials) {
     initials = String(initials || "").trim()
-    var picture = url && url !== fallback ? url : ""
+    url = url ? ownURL(String(url)) : ""
+    var picture = url !== fallback ? url : ""
     if (!picture && !initials) return fallback
     var key = picture + "\n" + initials
     if (cache.has(key)) return cache.get(key)
@@ -24,6 +29,12 @@
     if (cache.size >= 64) cache.delete(cache.keys().next().value)
     cache.set(key, result)
     return result
+  }
+
+  // ownURL is url as this page or worker loads it: in a page, basepath.js puts
+  // the base path on a root path, and refuses one of this origin outside it.
+  function ownURL(url) {
+    try { return scope.goferURL ? scope.goferURL(url) : url } catch (_) { return "" }
   }
 
   function circle(ctx, fill) {
@@ -55,7 +66,7 @@
       circle(ctx, "white")
       ctx.save()
       ctx.clip()
-      var sample = new URL(url, scope.location.href).pathname === "/assets/notification-avatar.png"
+      var sample = new URL(url, scope.location.href).pathname === base + "/assets/notification-avatar.png"
       var zoom = sample ? 0.85 : 1
       var scale = Math.max(size / bitmap.width, size / bitmap.height) * zoom
       var width = bitmap.width * scale

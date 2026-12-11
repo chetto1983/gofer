@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Fails when one of Gofer's scripts navigates, or reads the current route,
 # in a way assets/js/basepath.js cannot put the base path on. Requests made
-# through fetch, XHR, EventSource, htmx, history, window.open and the element
-# setters are covered by basepath.js, and the server rewrites the URLs of the
-# pages it renders, so those need no rule here. Markup a script builds as a
-# string is not covered, so markup-url finds the URLs written into it, unless
-# goferURL( follows on the line. A line that is right as it is says so with
-# a "basepath-guard: ok" comment. scripts/basepath_codemod.sh fixes most hits.
+# through fetch, XHR, EventSource, htmx, history, window.open, page
+# notifications and the element setters are covered by basepath.js, and the
+# server rewrites the URLs of the pages it renders, so those need no rule
+# here. Markup a script builds as a string is not covered, so markup-url
+# finds the URLs written into it, unless goferURL( follows on the line. A
+# line that is right as it is says so with a "basepath-guard: ok" comment.
+# scripts/basepath_codemod.sh fixes most hits.
 # cookie-path finds cookies a script sets for the whole site: they must use
 # goferCookiePath, the path the server moves its own cookies to.
 #

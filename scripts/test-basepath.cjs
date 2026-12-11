@@ -29,6 +29,7 @@ function page(base, address) {
     fetch(input) { calls.push(['fetch', input instanceof Request ? input.url : input]); return Promise.resolve('sent') },
     open(url) { calls.push(['open', url]) },
     EventSource: function (url) { calls.push(['EventSource', url]) },
+    Notification: Object.assign(function (title, options) { calls.push(['Notification', title, { ...options }]) }, { permission: 'granted', requestPermission: () => Promise.resolve('granted') }),
     HTMLImageElement: { prototype: proto('src') },
     HTMLAnchorElement: { prototype: proto('href') },
     HTMLFormElement: { prototype: proto('action') },
@@ -157,6 +158,14 @@ assert.deepEqual(app.calls.splice(0), [
   ['open', '/MailClient/email/1/body?print=1'],
 ])
 assert.equal(app.window.EventSource.OPEN, 1)
+
+// A page notification's pictures come from under the path; one outside it
+// is left out rather than loaded.
+new app.window.Notification('New mail', { body: 'Lunch on Friday?', icon: '/assets/logo.png', badge: origin + '/api/identity', tag: 't' })
+assert.deepEqual(app.calls.splice(0), [['Notification', 'New mail', { body: 'Lunch on Friday?', icon: '/MailClient/assets/logo.png', tag: 't' }]])
+new app.window.Notification('New mail', { icon: 'data:image/png;base64,AA' })
+assert.deepEqual(app.calls.splice(0), [['Notification', 'New mail', { icon: 'data:image/png;base64,AA' }]])
+assert.equal(app.window.Notification.permission, 'granted')
 
 const refused = app.window.fetch(origin + '/api/identity')
 assert.equal(app.calls.length, 0, 'a refused fetch is never sent')
