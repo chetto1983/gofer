@@ -13,7 +13,7 @@ const userMailboxCredentialSchema = `
 			refresh_token_ciphertext BLOB CHECK(refresh_token_ciphertext IS NULL OR length(refresh_token_ciphertext)>0),
 			key_version INTEGER NOT NULL CHECK(key_version=2),
 			token_type TEXT NOT NULL DEFAULT 'Bearer', expires_at DATETIME,
-			scopes TEXT NOT NULL DEFAULT '', granted_scopes TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+			scopes TEXT NOT NULL DEFAULT '', granted_scopes TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL DEFAULT '', provider_app TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(user_id,provider,provider_account_id)

@@ -26,11 +26,27 @@ func renewingScopes(scopes []string) []string {
 // mailbox settings are left out for a grant known to have mail access
 // without them. A grant with no mail scope recorded is asked for everything,
 // since nothing says what it lacks.
+//
+// A grant a pushed app issued was allowed to another service, which may have
+// asked for a permission as X.ReadWrite alone: that is asked for in place of
+// X.Read. Whether Microsoft gives X.Read on such a grant was not measured.
 func scopesWithinGrant(record userCredentialRecord, scopes []string) []string {
-	if !ownedGraphHasScopes(record.grantedScopes, microsoftGraphMailScope) || ownedGraphHasScopes(record.grantedScopes, microsoftGraphMailboxSettingsScope) {
-		return scopes
+	named := make(map[string]bool)
+	for _, scope := range strings.Fields(record.grantedScopes) {
+		named[ownedScopeKey(scope)] = true
 	}
-	return slices.DeleteFunc(slices.Clone(scopes), func(scope string) bool { return scope == microsoftGraphMailboxSettingsScope })
+	var within []string
+	for _, scope := range scopes {
+		key := ownedScopeKey(scope)
+		if scope == microsoftGraphMailboxSettingsScope && !named[key] && named[ownedScopeKey(microsoftGraphMailScope)] {
+			continue
+		}
+		if record.issuer.app != "" && !named[key] && named[wideGraphKey(key)] {
+			scope += "Write"
+		}
+		within = append(within, scope)
+	}
+	return within
 }
 
 // wideGraphKey is the ownedScopeKey of the Graph permission that covers

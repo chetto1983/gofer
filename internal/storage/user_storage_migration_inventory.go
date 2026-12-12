@@ -70,7 +70,7 @@ var userStorageMigrationTables = map[string]migrationTableRule{
 	"gofer_avatar_interests":          {migrationGenerated, ``, "email_hash,user_id"},
 	"gofer_contact_queue_schedule":    {migrationGenerated, ``, "user_id,next_due_ms,revision"},
 	"gofer_instance_provider_apps":    {migrationCentral, ``, "provider,client_id,client_secret_ciphertext,tenant,updated_at"},
-	"gofer_mailbox_credentials":       {migrationGenerated, ``, "id,account_id,user_id,provider,provider_account_id,access_token_ciphertext,refresh_token_ciphertext,key_version,token_type,expires_at,scopes,granted_scopes,client_id,revision,created_at,updated_at"},
+	"gofer_mailbox_credentials":       {migrationGenerated, ``, "id,account_id,user_id,provider,provider_account_id,access_token_ciphertext,refresh_token_ciphertext,key_version,token_type,expires_at,scopes,granted_scopes,client_id,provider_app,revision,created_at,updated_at"},
 	"gofer_provider_draft_operations": {migrationLocal, `(SELECT a.user_id FROM @accounts a WHERE a.id=r.account_id)`, "id,account_id,draft_key,kind,revision_token,mime_data,message_date,status,attempt_count,create_attempted,candidate_id,candidate_message_id,last_error,next_attempt_at"},
 	"gofer_provider_draft_states":     {migrationLocal, `(SELECT a.user_id FROM @accounts a WHERE a.id=r.account_id)`, "account_id,draft_key,provider,mailbox_subject,local_message_id,folder_id,local_revision,remote_id,remote_message_id,remote_revision"},
 	"gofer_provider_send_receipts":    {migrationLocal, `(SELECT a.user_id FROM @outgoing_sends s JOIN @accounts a ON a.id=s.account_id WHERE s.id=r.send_id)`, "send_id,provider,mailbox_subject,provider_message_id"},

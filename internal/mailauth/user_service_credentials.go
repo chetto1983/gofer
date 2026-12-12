@@ -275,6 +275,7 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 			default:
 				return errors.New("unknown credential service")
 			}
+			scopes = scopesWithinGrant(record, scopes)
 		}
 		// The cached access token is Graph's, which the IMAP server refuses.
 		cached := purpose != userCredentialIMAP && ownedGraphHasScopes(record.Scopes, scopes...)
@@ -296,7 +297,7 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 		if record.RefreshToken == "" {
 			return errors.New("mailbox authorization has no refresh token")
 		}
-		cfg, err := s.codec.oauthConfigForProvider(record.Provider)
+		cfg, err := s.refreshClient(record)
 		if err != nil {
 			return err
 		}
