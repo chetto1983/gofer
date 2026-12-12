@@ -16,7 +16,8 @@
     return typeof value === "string" && value.charAt(0) === "/" && value.charAt(1) !== "/" && value.charAt(1) !== "\\"
   }
 
-  // Outlook and IMAP sign in where they are; only Google needs the tab.
+  // Outlook and IMAP sign in where they are; only Google needs the tab. This
+  // only prepares the form, which a page may show long before it is used.
   window.openGoogleConsentInTab = function (form, provider) {
     if (provider !== "gmail") return
     form.target = "_blank"
@@ -25,11 +26,10 @@
     flag.name = "oauth_tab"
     flag.value = "1"
     form.appendChild(flag)
-    startedConsent = true
   }
 
-  // A form a script submits fires no submit event; those go through
-  // openGoogleConsentInTab above.
+  // The person started a sign-in. Scripts send these forms with
+  // requestSubmit(), since submit() fires no submit event.
   function noteConsentForm(event) {
     var field = event.target && event.target.elements && event.target.elements.oauth_tab
     if (field && field.value === "1") startedConsent = true

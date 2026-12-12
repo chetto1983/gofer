@@ -18257,7 +18257,7 @@ function offerFullCalendarAccess(data, action) {
     })
     openGoogleConsentInTab(form, "gmail")
     document.body.appendChild(form)
-    form.submit()
+    form.requestSubmit()
   })
 }
 

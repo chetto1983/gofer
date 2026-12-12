@@ -126,10 +126,10 @@ assert.equal(run({ channels: false }).listeners.length, 0)
   page.context.window.openGoogleConsentInTab(outlook, 'outlook')
   assert.equal(outlook.target, undefined)
   assert.equal(outlook.children.length, 0)
-  // A form a script submits fires no submit event: opening the consent is
-  // what makes the page follow it.
+  // The mail error card prepares its form as it renders: only the person
+  // submitting it makes the page follow.
   page.listeners[0].onmessage({ data: ending })
-  assert.deepEqual(page.navigations, ['/settings/operations'])
+  assert.deepEqual(page.navigations, [])
 }
 {
   const page = run({})

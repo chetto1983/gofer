@@ -2343,7 +2343,7 @@ function setupMailDiscoveryOAuthSubmit(form) {
     });
     openGoogleConsentInTab(oauthForm, provider);
     document.body.appendChild(oauthForm);
-    oauthForm.submit();
+    oauthForm.requestSubmit();
   }, true);
 }
 function mailDiscoverySetOAuthMode(form, candidate) {

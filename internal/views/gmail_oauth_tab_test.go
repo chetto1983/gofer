@@ -76,6 +76,11 @@ func TestGmailScriptFormsOpenNewTab(t *testing.T) {
 			if !strings.Contains(body, "openGoogleConsentInTab(") {
 				t.Errorf("%s: %s does not open Google's consent in a tab", file, site)
 			}
+			// submit() fires no submit event, which is how the page learns
+			// that the person started a sign-in (oauth-tab.js).
+			if strings.Contains(strings.ToLower(body), "form.submit()") {
+				t.Errorf("%s: %s submits without a submit event", file, site)
+			}
 		}
 	}
 }
