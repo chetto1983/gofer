@@ -42,7 +42,7 @@ func TestUserCalendarProviderReplaysOnlyRejectedRequestWithScopedWriteGrant(t *t
 					if err := r.ParseForm(); err != nil {
 						t.Error(err)
 					}
-					if r.Form.Get("scope") != "https://graph.microsoft.com/Calendars.ReadWrite" || r.Form.Get("refresh_token") != "alice-refresh" {
+					if r.Form.Get("scope") != "https://graph.microsoft.com/Calendars.ReadWrite offline_access" || r.Form.Get("refresh_token") != "alice-refresh" {
 						t.Error("wrong refresh scope or owner", r.Form)
 					}
 					_, _ = io.WriteString(w, `{"access_token":"alice-fresh","refresh_token":"rotated","token_type":"Bearer","expires_in":3600,"scope":"https://graph.microsoft.com/Calendars.ReadWrite"}`)

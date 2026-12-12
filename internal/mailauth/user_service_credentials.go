@@ -305,7 +305,7 @@ func (s *UserCredentials) serviceAuthorizationFrom(ctx context.Context, owner, i
 		}
 		var token *oauth2.Token
 		if record.Provider == providers.OAuthMicrosoft {
-			token, err = refreshTokenForScopes(ctx, cfg, record.RefreshToken, scopes)
+			token, err = refreshTokenForScopes(ctx, cfg, record.RefreshToken, renewingScopes(scopes))
 		} else {
 			token, err = cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: record.RefreshToken, TokenType: "Bearer"}).Token()
 			var response *oauth2.RetrieveError

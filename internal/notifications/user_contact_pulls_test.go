@@ -352,7 +352,7 @@ func TestUserContactPullHTTPRefreshAndDurableCooldown(t *testing.T) {
 			scopes := append([]string(nil), api.scopes...)
 			api.throttle = true
 			api.mu.Unlock()
-			if tokens != 1 || (provider == "outlook" && (len(scopes) != 1 || scopes[0] != "https://graph.microsoft.com/Contacts.ReadWrite")) {
+			if tokens != 1 || (provider == "outlook" && (len(scopes) != 1 || scopes[0] != "https://graph.microsoft.com/Contacts.ReadWrite offline_access")) {
 				t.Fatal("wrong scoped forced refresh", tokens, scopes)
 			}
 			if rec := contactPullRequest(f, "alice"); rec.Header().Get("X-Gofer-Status") != "error" || strings.Contains(rec.Body.String(), "synthetic-secret") {

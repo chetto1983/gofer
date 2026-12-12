@@ -143,7 +143,7 @@ func TestUserMicrosoftIMAPToken(t *testing.T) {
 	if token, err := account.GetMicrosoftIMAPTokenForAccount(t.Context(), f.ids["outlook"]); err != nil || token != "imap-token" {
 		t.Fatalf("with consent: %q %v, want the IMAP token", token, err)
 	}
-	if len(scopes) != 2 || scopes[0] != microsoftIMAPScope || scopes[1] != microsoftIMAPScope {
+	if want := microsoftIMAPScope + " offline_access"; len(scopes) != 2 || scopes[0] != want || scopes[1] != want {
 		t.Fatalf("asked for scopes %q, want the IMAP scope each time", scopes)
 	}
 	if token, err := f.service.GetMicrosoftGraphMailTokenForUser(t.Context(), "alice", f.ids["outlook"]); err != nil || token != "mailbox-access" {

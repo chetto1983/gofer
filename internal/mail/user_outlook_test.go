@@ -127,7 +127,7 @@ func (a *routedOutlookAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"error":"temporarily_unavailable"}`)
 			return
 		}
-		if r.FormValue("scope") == userOutlookIMAPScope {
+		if r.FormValue("scope") == userOutlookIMAPScope+" offline_access" {
 			// No account here allowed IMAP, so no watch ever reaches Microsoft's
 			// IMAP server.
 			w.Header().Set("Content-Type", "application/json")
@@ -135,7 +135,7 @@ func (a *routedOutlookAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, `{"error":"invalid_grant","error_description":"AADSTS65001: The user or administrator has not consented to use the application."}`)
 			return
 		}
-		if r.FormValue("scope") != userOutlookScopes {
+		if r.FormValue("scope") != userOutlookScopes+" offline_access" {
 			http.Error(w, "wrong Graph scopes", 400)
 			return
 		}

@@ -292,7 +292,7 @@ func TestUserCalendarGrantEnsureUsesCachedTokenOrScopedRefresh(t *testing.T) {
 				if err := r.ParseForm(); err != nil || r.PostForm.Get("refresh_token") != "refresh" {
 					t.Error("wrong refresh identity", err)
 				}
-				if tc.key == "outlook" && r.PostForm.Get("scope") != microsoftGraphCalendarWriteScope {
+				if tc.key == "outlook" && r.PostForm.Get("scope") != microsoftGraphCalendarWriteScope+" offline_access" {
 					t.Error("refresh was not scoped to Calendar write", r.PostForm.Get("scope"))
 				}
 				w.Header().Set("Content-Type", "application/json")

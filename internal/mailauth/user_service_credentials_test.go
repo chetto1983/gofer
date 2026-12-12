@@ -89,7 +89,7 @@ func TestUserServiceCredentialsGraphRefreshPreservesMailboxAndRequestedScope(t *
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
 				}
-				if r.FormValue("scope") != expected {
+				if r.FormValue("scope") != expected+" offline_access" {
 					t.Errorf("requested scope: %q", r.FormValue("scope"))
 				}
 				call := calls.Add(1)
@@ -143,7 +143,7 @@ func TestUserServiceCredentialsGraphRefreshPreservesMailboxAndRequestedScope(t *
 func TestUserServiceCredentialsMailboxRefreshKeepsKnownGraphCalendarGrant(t *testing.T) {
 	f := newUserCredentialFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		if r.FormValue("scope") != strings.Join(microsoftGraphMailScopes(), " ") {
+		if r.FormValue("scope") != strings.Join(microsoftGraphMailScopes(), " ")+" offline_access" {
 			t.Errorf("mail refresh scope: %q", r.FormValue("scope"))
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -326,7 +326,7 @@ func TestUserServiceCredentialsMissingGraphScopeCannotRelabelCachedAccess(t *tes
 	if record.Scopes != "" || !recordHasScopes(record.grantedScopes, microsoftGraphCalendarWriteScope) {
 		t.Fatal("missing scope reused old token permissions or erased the known grant")
 	}
-	if token, err := f.service.GetMicrosoftGraphCalendarTokenForUser(t.Context(), "alice", f.ids["outlook"]); err != nil || token != "fresh-for-"+microsoftGraphCalendarScope || calls.Load() != 2 {
+	if token, err := f.service.GetMicrosoftGraphCalendarTokenForUser(t.Context(), "alice", f.ids["outlook"]); err != nil || token != "fresh-for-"+microsoftGraphCalendarScope+" offline_access" || calls.Load() != 2 {
 		t.Fatalf("calendar reused an unknown mailbox token: %q %v calls=%d", token, err, calls.Load())
 	}
 }

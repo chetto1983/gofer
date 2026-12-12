@@ -31,7 +31,7 @@ func TestUserCalendarResponseReservationRealGraphSequenceAndNoAmbiguousReplay(t 
 					if err := r.ParseForm(); err != nil {
 						t.Error(err)
 					}
-					if r.Form.Get("refresh_token") != "alice-refresh" || r.Form.Get("scope") != "https://graph.microsoft.com/Calendars.ReadWrite" {
+					if r.Form.Get("refresh_token") != "alice-refresh" || r.Form.Get("scope") != "https://graph.microsoft.com/Calendars.ReadWrite offline_access" {
 						t.Error("foreign/non-calendar refresh", r.Form)
 					}
 					_, _ = io.WriteString(w, `{"access_token":"alice-fresh","refresh_token":"rotated","token_type":"Bearer","expires_in":3600,"scope":"https://graph.microsoft.com/Calendars.ReadWrite"}`)

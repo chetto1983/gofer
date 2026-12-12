@@ -358,7 +358,7 @@ func TestUserCredentialsGraphScopesAndRefreshRetention(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if r.FormValue("refresh_token") != "graph-refresh" || r.FormValue("scope") != strings.Join(microsoftGraphMailScopes(), " ") {
+		if r.FormValue("refresh_token") != "graph-refresh" || r.FormValue("scope") != strings.Join(microsoftGraphMailScopes(), " ")+" offline_access" {
 			t.Errorf("incorrect Graph scope/refresh: %v", r.Form)
 		}
 		calls.Add(1)
