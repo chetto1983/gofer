@@ -26,12 +26,13 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	provider := strings.TrimSpace(r.FormValue("provider"))
-	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", "", false); err != nil {
+	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", "", "", false); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), 400)
 		return
 	}
 	owner := h.userID(r.Context())
 	form := map[string]string{"provider": provider, "email_address": strings.TrimSpace(r.FormValue("email_address")), "display_name": r.FormValue("display_name"), "flow_action": accountOAuthFlowAction(r.FormValue("flow_action")), "return_to": accountOAuthReturnPath(r.FormValue("return_to")), "oauth_tab": oauthTabFlag(r.FormValue("oauth_tab"))}
+	loginHint := form["email_address"]
 	addProxyChoiceToFlow(r, form)
 	// Refuse a provider or address the allowed mail lists leave out before
 	// sending the person to sign in.
@@ -92,6 +93,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 			return
 		}
 		form["account_id"], form["provider_account_id"] = id, data.ProviderAccountID
+		loginHint = data.EmailAddress
 		// A form that names only the account keeps the name it has.
 		if strings.TrimSpace(form["display_name"]) == "" {
 			form["display_name"] = data.DisplayName
@@ -117,7 +119,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, microsoftDeviceSignInLocation(state), http.StatusSeeOther)
 		return
 	}
-	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, h.publicURL(r), r.FormValue("calendar_access") == "full")
+	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, h.publicURL(r), loginHint, r.FormValue("calendar_access") == "full")
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.mailbox_oauth_provider_is_not_configured"), 400)
 		return

@@ -24,15 +24,20 @@ func googleAccountScopes() []string {
 
 // GoogleAccountOAuthURL is where a Google account signs in. publicURL is
 // where the person reaches Gofer, for a relay to send them back to.
-// fullCalendar also asks to manage all the person's calendars. Google keeps
+// loginHint is the address Google preselects, "" for none. fullCalendar also
+// asks to manage all the person's calendars. Google keeps
 // what was granted before, so an ordinary reconnect doesn't take that away
 // again.
-func (m *Service) GoogleAccountOAuthURL(state, publicURL string, fullCalendar bool) string {
+func (m *Service) GoogleAccountOAuthURL(state, publicURL, loginHint string, fullCalendar bool) string {
 	cfg := m.accountOAuthConfig()
 	if fullCalendar {
 		cfg.Scopes = append(append([]string(nil), cfg.Scopes...), GoogleCalendarFullScope)
 	}
-	return cfg.AuthCodeURL(m.config.googleState(state, publicURL), oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
+	options := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true")}
+	if loginHint != "" {
+		options = append(options, oauth2.SetAuthURLParam("login_hint", loginHint))
+	}
+	return cfg.AuthCodeURL(m.config.googleState(state, publicURL), options...)
 }
 
 func (m *Service) MicrosoftAccountOAuthURL(state string) string {

@@ -67,7 +67,7 @@ func TestGoogleAccountOAuthURLNamesGofersCallbackInTheRelayedState(t *testing.T)
 		GoogleClient:   &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
 	}, nil, testMailboxCredentialKey)
 
-	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://192.168.1.10:8445", false))
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://192.168.1.10:8445", "", false))
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestGoogleAccountOAuthURLNamesTheCallbackUnderTheBasePath(t *testing.T) {
 		GoogleClient:   &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
 	}, nil, testMailboxCredentialKey)
 
-	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://cockpit.example.com/MailClient", false))
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://cockpit.example.com/MailClient", "", false))
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestGoogleAccountOAuthURLKeepsThePlainStateWithoutARelay(t *testing.T) {
 		GoogleClient: &oauth2.Config{ClientID: "client", Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.example/auth"}},
 	}, nil, testMailboxCredentialKey)
 
-	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://gofer.example", false))
+	parsed, err := url.Parse(manager.GoogleAccountOAuthURL("abc123", "https://gofer.example", "", false))
 	if err != nil {
 		t.Fatalf("parse auth url: %v", err)
 	}

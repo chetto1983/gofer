@@ -210,11 +210,15 @@ func (m *mailAccessFixture) waitForRefusals(want int) {
 // the tab lands. code says what the person allowed.
 func (m *mailAccessFixture) grant(code string) *url.URL {
 	m.t.Helper()
-	form := url.Values{"flow_action": {"reconnect"}, "account_id": {m.account}, "provider": {"gmail"}, "email_address": {"alex@example.com"}, "oauth_tab": {"1"}, "return_to": {"/settings/operations"}}
+	form := url.Values{"flow_action": {"reconnect"}, "account_id": {m.account}, "provider": {"gmail"}, "email_address": {"stale@example.com"}, "oauth_tab": {"1"}, "return_to": {"/settings/operations"}}
 	authorize := m.send(http.MethodPost, "/api/accounts/oauth2/authorize", form)
 	google, err := url.Parse(authorize.Header().Get("Location"))
 	if authorize.Code != http.StatusSeeOther || err != nil || google.Host != "accounts.google.com" {
 		m.t.Fatalf("authorize = %d %q", authorize.Code, authorize.Header().Get("Location"))
+	}
+	// Google is hinted the account's own address, whatever the form says.
+	if hint := google.Query().Get("login_hint"); !strings.EqualFold(hint, "alex@example.com") {
+		m.t.Fatalf("login_hint = %q", hint)
 	}
 	if query := google.Query(); query.Get("include_granted_scopes") != "true" || !strings.Contains(query.Get("scope"), "https://mail.google.com/") {
 		m.t.Fatalf("consent asks %q, include_granted_scopes=%q", query.Get("scope"), query.Get("include_granted_scopes"))

@@ -295,7 +295,7 @@ func TestInstanceProvidersPutIsHot(t *testing.T) {
 		t.Fatal("Gmail is on before any app was pushed")
 	}
 	authorize := func() string {
-		location, err := f.app.credentials.AccountAuthorizationURL(providers.ProviderGmail, "state", "https://localhost/MailClient", false)
+		location, err := f.app.credentials.AccountAuthorizationURL(providers.ProviderGmail, "state", "https://localhost/MailClient", "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

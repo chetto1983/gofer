@@ -8181,7 +8181,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 
 	switch provider {
 	case providers.ProviderGmail:
-		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, h.publicURL(r), r.FormValue("calendar_access") == "full")
+		authorizeURL = h.mailCredentials().GoogleAccountOAuthURL(state, h.publicURL(r), strings.TrimSpace(formData["email_address"]), r.FormValue("calendar_access") == "full")
 	case providers.ProviderOutlook:
 		if h.mailCredentials().UsesMicrosoftDeviceCode() {
 			if _, err := h.mailCredentials().StartMicrosoftDeviceSignIn(proxyCtx, state, user.ID, auth.GetSessionToken(r)); err != nil {
