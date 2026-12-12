@@ -43,6 +43,8 @@ type fakeGoogle struct {
 	calendarLists  int
 	calendarStatus int
 	calendarAuth   string
+	// microsoft, when set, answers Microsoft's hosts.
+	microsoft http.RoundTripper
 }
 
 // pimGoogleScopes is the grant the PIM holds, measured on the VM 2026-12-11.
@@ -56,6 +58,8 @@ func (g *fakeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(payload)), Request: r}, nil
 	}
 	switch {
+	case g.microsoft != nil && (r.URL.Host == "login.microsoftonline.com" || r.URL.Host == "graph.microsoft.com"):
+		return g.microsoft.RoundTrip(r)
 	case r.URL.Host == "oauth2.googleapis.com" && r.URL.Path == "/token":
 		_ = r.ParseForm()
 		client := r.Form.Get("client_id")
@@ -488,7 +492,7 @@ func TestImportWithoutProviderAppIs409(t *testing.T) {
 	}
 	for _, provider := range []string{"microsoft365", "outlook.com"} {
 		body := fmt.Sprintf(`{"source_id":"ms-1","provider":%q,"email":"","display_name":"","oauth":{"refresh_token":"ms-refresh"}}`, provider)
-		if code, answer := f.importAccount(edgeAlex, body); code != http.StatusUnprocessableEntity || answer.Status != "provider-not-importable" {
+		if code, answer := f.importAccount(edgeAlex, body); code != http.StatusConflict || answer.Error != "provider-app-missing" {
 			t.Fatalf("%s import = %d %+v", provider, code, answer)
 		}
 	}

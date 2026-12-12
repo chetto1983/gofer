@@ -84,6 +84,19 @@ func (m *Service) GetMicrosoftAccountInfo(ctx context.Context, token *oauth2.Tok
 }
 
 func microsoftAccountInfoFromIDToken(idToken, clientID string, now time.Time) (*MicrosoftAccountInfo, error) {
+	info, err := microsoftIDTokenIdentity(idToken, clientID, now)
+	if err != nil {
+		return nil, err
+	}
+	if info.EmailAddress() == "" {
+		return nil, fmt.Errorf("microsoft id token missing email")
+	}
+	return info, nil
+}
+
+// microsoftIDTokenIdentity is microsoftAccountInfoFromIDToken for a caller
+// that can go without the address.
+func microsoftIDTokenIdentity(idToken, clientID string, now time.Time) (*MicrosoftAccountInfo, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) < 2 {
 		return nil, fmt.Errorf("invalid microsoft id token")
@@ -111,9 +124,6 @@ func microsoftAccountInfoFromIDToken(idToken, clientID string, now time.Time) (*
 	info := claims.MicrosoftAccountInfo
 	if info.ProviderAccountID() == "" {
 		return nil, fmt.Errorf("microsoft id token missing subject")
-	}
-	if info.EmailAddress() == "" {
-		return nil, fmt.Errorf("microsoft id token missing email")
 	}
 	return &info, nil
 }

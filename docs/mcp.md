@@ -239,15 +239,17 @@ the proxy in front of the browser must answer 404 for `/MailClient/instance/`.
 
 - `PUT /instance/providers/{google|microsoft365|outlook.com}` with
   `{"client_id","client_secret","tenant"}` stores the client sealed; the next
-  sign-in and refresh use it. Only `google` is used for now.
+  sign-in and refresh use it. The Microsoft clients are used for imported
+  accounts only: an Outlook account connected in Gofer uses Gofer's own.
 - `POST /instance/users/{subject}/imports` makes the person the edge issuer
   names by `subject` (a UUID) and imports one account: `{"source_id",
   "provider","email","display_name"}` with either `"oauth":{"refresh_token"}`
-  (`gmail`) or `"imap":{...}` with the servers, TLS modes, username and
-  password (`imap`). It answers 201 `imported`, or 200 `already-imported` for a
-  `source_id` seen before, even after the person deleted that account; 409
-  when no Google client was handed over yet; 422 for Microsoft accounts, which
-  are not imported yet.
+  (`gmail`, `microsoft365`, `outlook.com`) or `"imap":{...}` with the servers,
+  TLS modes, username and password (`imap`). It answers 201 `imported`, or 200
+  `already-imported` for a `source_id` seen before, even after the person
+  deleted that account; 409 when the provider's client was not handed over yet;
+  502 with the provider's own error code when it refuses the token, or
+  `profile-unavailable` when it does not say whose account it is.
 
 A credential remembers the client that issued it. When the client changes, the
 account asks to be linked again instead of refreshing with a token another

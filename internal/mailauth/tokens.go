@@ -484,6 +484,7 @@ func refreshTokenForScopes(ctx context.Context, cfg *oauth2.Config, refreshToken
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
 		Scope        string `json:"scope"`
+		IDToken      string `json:"id_token"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, err
@@ -499,7 +500,7 @@ func refreshTokenForScopes(ctx context.Context, cfg *oauth2.Config, refreshToken
 	if result.ExpiresIn > 0 {
 		token.Expiry = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second)
 	}
-	token = token.WithExtra(map[string]any{"scope": result.Scope})
+	token = token.WithExtra(map[string]any{"scope": result.Scope, "id_token": result.IDToken})
 	return token, nil
 }
 

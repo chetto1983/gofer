@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 // made stand and a deleted account is left alone.
 func (h *Handler) startGoogleAccountServices(ctx context.Context, owner, account, accessToken string) {
 	if h.userStorage != nil {
-		h.startUserGoogleCalendars(ctx, account)
+		h.startUserCalendars(ctx, account)
 		return
 	}
 	go func() {
@@ -37,7 +38,9 @@ func (h *Handler) startGoogleAccountServices(ctx context.Context, owner, account
 	}()
 }
 
-func (h *Handler) startUserGoogleCalendars(ctx context.Context, account string) {
+// startUserCalendars reads the calendars of a connected Google or Outlook
+// account that has never listed any.
+func (h *Handler) startUserCalendars(ctx context.Context, account string) {
 	if h.userIMAP == nil {
 		return
 	}
@@ -49,20 +52,21 @@ func (h *Handler) startUserGoogleCalendars(ctx context.Context, account string) 
 	})
 	if err != nil || listed {
 		if err != nil && !errors.Is(err, storage.ErrAccountRoute) {
-			log.Printf("calendar discovery (gmail): %v", err)
+			log.Printf("calendar discovery after connect: %v", err)
 		}
 		return
 	}
 	err = h.userIMAP.StartBackgroundService(h.userStorageContext, func(ctx context.Context) {
 		result, err := h.runUserCalendarDiscovery(ctx, owner, account, nil, nil, false)
 		if err == nil && result.failed {
-			err = errors.New(result.message)
+			// The message quotes the provider's answer, which the log does not.
+			err = fmt.Errorf("the calendars of account %s could not be listed", account)
 		}
 		if err != nil && ctx.Err() == nil {
-			log.Printf("calendar discovery (gmail): %v", err)
+			log.Printf("calendar discovery after connect: %v", err)
 		}
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("calendar discovery (gmail): %v", err)
+		log.Printf("calendar discovery after connect: %v", err)
 	}
 }

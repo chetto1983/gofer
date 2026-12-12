@@ -67,6 +67,20 @@ func importRefused(status int, field, value string) error {
 	return &errImportRefused{status: status, body: map[string]string{field: value}}
 }
 
+// providerApp is the pushed app the account's grant is redeemed with, none
+// for a password.
+func (in *instanceImport) providerApp() string {
+	switch in.Provider {
+	case importGmail:
+		return mailauth.ProviderAppGoogle
+	case importMicrosoft365:
+		return mailauth.ProviderAppMicrosoft365
+	case importOutlookCom:
+		return mailauth.ProviderAppOutlookCom
+	}
+	return ""
+}
+
 func (in *instanceImport) valid() bool {
 	if in.SourceID == "" || len(in.SourceID) > 256 || strings.TrimSpace(in.SourceID) != in.SourceID || (in.OAuth == nil) == (in.IMAP == nil) {
 		return false
@@ -97,12 +111,6 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 		writeInstanceJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid-body"})
 		return
 	}
-	// Microsoft accounts move in Task 6 of plan 2, with its own identity
-	// rules; until then nothing is written for them.
-	if in.Provider == importMicrosoft365 || in.Provider == importOutlookCom {
-		writeInstanceJSON(w, http.StatusUnprocessableEntity, map[string]string{"status": "provider-not-importable"})
-		return
-	}
 	ctx := r.Context()
 	if account, done, err := h.userCredentials.ImportedAccount(ctx, subject, in.SourceID); err != nil {
 		h.failInstanceImport(w, in.Provider, err)
@@ -111,7 +119,7 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 		h.answerInstanceImport(ctx, w, &in, http.StatusOK, map[string]string{"account_id": account, "status": "already-imported"})
 		return
 	}
-	if in.Provider == importGmail && !h.userCredentials.HasProviderApp(mailauth.ProviderAppGoogle) {
+	if app := in.providerApp(); app != "" && !h.userCredentials.HasProviderApp(app) {
 		h.failInstanceImport(w, in.Provider, mailauth.ErrProviderAppMissing)
 		return
 	}
@@ -154,13 +162,13 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 	h.answerInstanceImport(ctx, w, &in, status, answer)
 }
 
-// answerInstanceImport answers an import that is done. A Gmail account gets
-// the services Gofer's own connect starts; on a rerun that also heals an
-// account imported before they were started, since the ledger alone would
-// never revisit it.
+// answerInstanceImport answers an import that is done. A Gmail or Outlook
+// account has its calendars read; on a rerun that also heals an account
+// whose calendars were never listed, since the ledger alone would never
+// revisit it.
 func (h *Handler) answerInstanceImport(ctx context.Context, w http.ResponseWriter, in *instanceImport, status int, answer map[string]string) {
-	if in.Provider == importGmail && answer["account_id"] != "" {
-		h.startGoogleAccountServices(ctx, "", answer["account_id"], "")
+	if in.OAuth != nil && answer["account_id"] != "" {
+		h.startUserCalendars(ctx, answer["account_id"])
 	}
 	writeInstanceJSON(w, status, answer)
 }
@@ -196,10 +204,13 @@ func (h *Handler) failInstanceImport(w http.ResponseWriter, provider string, err
 // importAccount finds or creates the owner's account for in and saves its
 // credential, returning the account's id.
 func (h *Handler) importAccount(ctx context.Context, owner string, in *instanceImport) (string, error) {
-	if in.Provider == importIMAP {
+	switch in.Provider {
+	case importIMAP:
 		return h.importIMAPAccount(ctx, owner, in)
+	case importGmail:
+		return h.importGmailAccount(ctx, owner, in)
 	}
-	return h.importGmailAccount(ctx, owner, in)
+	return h.importMicrosoftAccount(ctx, owner, in)
 }
 
 func (h *Handler) importGmailAccount(ctx context.Context, owner string, in *instanceImport) (string, error) {
@@ -231,13 +242,21 @@ func (h *Handler) importGmailAccount(ctx context.Context, owner string, in *inst
 		}
 		id = account.ID
 	}
-	return id, h.userStorage.WithAccountActivityForUser(ctx, owner, id, func() error {
+	return id, h.saveImportedGrant(ctx, owner, id, created, func() error {
 		var expires *time.Time
 		if !token.Expiry.IsZero() {
 			expires = &token.Expiry
 		}
 		scopes, _ := token.Extra("scope").(string)
-		if err := h.userCredentials.UpsertForUser(ctx, owner, id, providers.OAuthGoogle, subject, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes); err != nil {
+		return h.userCredentials.UpsertForUser(ctx, owner, id, providers.OAuthGoogle, subject, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes)
+	})
+}
+
+// saveImportedGrant saves an imported account's grant, then starts or wakes
+// the account's workers.
+func (h *Handler) saveImportedGrant(ctx context.Context, owner, id string, created bool, save func() error) error {
+	return h.userStorage.WithAccountActivityForUser(ctx, owner, id, func() error {
+		if err := save(); err != nil {
 			return err
 		}
 		if created {
@@ -254,15 +273,22 @@ func (h *Handler) findImportedGmail(ctx context.Context, owner, subject, address
 	if err != nil || id != "" {
 		return id, id != "", err
 	}
+	id, err = h.oauthAccountByAddress(ctx, owner, providers.ProviderGmail, address)
+	return id, false, err
+}
+
+// oauthAccountByAddress is the owner's first account of provider signed in to
+// address, "" for none.
+func (h *Handler) oauthAccountByAddress(ctx context.Context, owner, provider, address string) (id string, err error) {
 	err = h.userAccounts.WithUser(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
 		err := db.Read().QueryRowContext(ctx, `SELECT id FROM accounts WHERE user_id=? AND provider=? AND auth_method='oauth2' AND email_address=? COLLATE NOCASE AND COALESCE(is_deleting,0)=0 ORDER BY created_at LIMIT 1`,
-			owner, providers.ProviderGmail, address).Scan(&id)
+			owner, provider, address).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	})
-	return id, false, err
+	return id, err
 }
 
 // importIMAPAccount adopts the owner's IMAP account on the same server with

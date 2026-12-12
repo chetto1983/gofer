@@ -67,6 +67,13 @@ func (e *Endpoint) Issue(refreshToken string, grant Grant) {
 	e.grants[refreshToken] = grant
 }
 
+// Revoke makes every refresh token so far stand for nothing.
+func (e *Endpoint) Revoke() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.grants = nil
+}
+
 // Fail answers every request with status, until it is called with 0.
 func (e *Endpoint) Fail(status int) {
 	e.mu.Lock()
