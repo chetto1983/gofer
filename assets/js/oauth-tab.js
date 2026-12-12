@@ -13,7 +13,7 @@
   }
 
   function ownPath(value) {
-    return typeof value === "string" && value.charAt(0) === "/" && value.charAt(1) !== "/" && value.charAt(1) !== "\\"
+    return typeof value === "string" && /^\/(?!\/)[^\\\t\r\n]*$/.test(value)
   }
 
   // Outlook and IMAP sign in where they are; only Google needs the tab. This
