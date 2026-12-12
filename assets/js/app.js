@@ -28421,7 +28421,7 @@ window.addEventListener("message", function (e) {
     var reportedWidth = Number(e.data.width)
     iframe._bodyMeasuredWidth = isFinite(reportedWidth) && e.data.width !== undefined ? Math.round(reportedWidth) : iframe.clientWidth
     iframe.style.height = Math.ceil(height) + "px"
-    iframe.dispatchEvent(new CustomEvent("gofer:body-measured"))
+    iframe.dispatchEvent(new CustomEvent("gofer:body-measured", { bubbles: true }))
     iframe.classList.remove("opacity-0")
     var loader = document.querySelector('[data-email-body-loading="' + emailId + '"]')
     if (loader) loader.remove()
