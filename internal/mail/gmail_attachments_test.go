@@ -90,6 +90,9 @@ func TestGmailPartsSayWhatOpeningTheMessageShows(t *testing.T) {
 		{"forwarded message", testMixedMIME("mixed", text, "Content-Type: message/rfc822\r\n\r\n"+text), true},
 		{"forwarded message with an image in its body", testMixedMIME("mixed", text, "Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n"+testMixedMIME("related", html, testInlineImagePart)), true},
 	}
+	if gmailAPIPartHasAttachment(gmailAPIPart{}) {
+		t.Error("an answer without parts has an attachment")
+	}
 	blobs := store.NewBlobStore(t.TempDir())
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,7 +125,10 @@ type attachmentTestMailbox struct {
 
 	mu       sync.Mutex
 	fail     map[string]int
-	requests []string // message ID and format
+	dropped  bool          // the connection is closed instead of a message
+	delay    time.Duration // before a message is given
+	slow     string        // the one message to delay, all if empty
+	requests []string      // message ID and format
 	listings int
 }
 
@@ -152,6 +158,15 @@ func (m *attachmentTestMailbox) ServeHTTP(w http.ResponseWriter, r *http.Request
 	case strings.HasPrefix(r.URL.Path, "/users/me/messages/"):
 		id, format := strings.TrimPrefix(r.URL.Path, "/users/me/messages/"), query.Get("format")
 		m.requests = append(m.requests, id+" "+format)
+		if m.slow == "" || m.slow == id {
+			select {
+			case <-time.After(m.delay):
+			case <-r.Context().Done():
+			}
+		}
+		if m.dropped {
+			panic(http.ErrAbortHandler)
+		}
 		if status := m.fail[id]; status != 0 {
 			http.Error(w, `{"error":{"message":"refused"}}`, status)
 			return
@@ -304,7 +319,7 @@ func TestGmailStoredMailIsCorrectedAcrossRestarts(t *testing.T) {
 func TestGmailCorrectionCancelledHalfwayStartsOver(t *testing.T) {
 	db := newLabelSyncTestDB(t)
 	seedUncheckedGmailMail(t, db, "acc", "first", "second")
-	mailbox := &attachmentTestMailbox{parts: map[string]string{"first": "file", "second": "file"}, listed: []string{"first", "second"}}
+	mailbox := &attachmentTestMailbox{parts: map[string]string{"first": "file", "second": "file"}, listed: []string{"first", "second"}, delay: 250 * time.Millisecond}
 	startAttachmentTestMailbox(t, mailbox)
 	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 	defer cancel()
@@ -315,6 +330,124 @@ func TestGmailCorrectionCancelledHalfwayStartsOver(t *testing.T) {
 	NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
 	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("flagged = %v", got)
+	}
+}
+
+func TestGmailCorrectionWaitsForTheConnection(t *testing.T) {
+	db := newLabelSyncTestDB(t)
+	seedUncheckedGmailMail(t, db, "acc", "first", "second", "third")
+	mailbox := &attachmentTestMailbox{parts: map[string]string{"first": "file", "second": "file", "third": "file"}, listed: []string{"first", "second", "third"}, dropped: true}
+	startAttachmentTestMailbox(t, mailbox)
+	correct := func() {
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+	}
+	for range gmailAttachmentCheckTries - 1 {
+		correct()
+	}
+	if cursor := attachmentCheckCursor(t, db, "acc"); cursor != "" {
+		t.Fatalf("cursor = %q while every message failed, want none passed over", cursor)
+	}
+	mailbox.mu.Lock()
+	asked := slices.Clone(mailbox.requests)
+	mailbox.dropped = false
+	mailbox.mu.Unlock()
+	if slices.ContainsFunc(asked, func(r string) bool { return r != "first full" }) {
+		t.Fatalf("requests = %v, want each turn to stop at the first failure", asked)
+	}
+	correct()
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"first", "second", "third"}) {
+		t.Fatalf("flagged once the connection is back = %v, want all", got)
+	}
+	if cursor := attachmentCheckCursor(t, db, "acc"); cursor != attachmentFlagsCorrected {
+		t.Fatalf("cursor = %q, want the correction finished", cursor)
+	}
+}
+
+func TestGmailCorrectionGoesPastAMessageThatAlwaysFails(t *testing.T) {
+	db := newLabelSyncTestDB(t)
+	seedUncheckedGmailMail(t, db, "acc", "first", "broken", "last")
+	mailbox := &attachmentTestMailbox{
+		parts:  map[string]string{"first": "file", "last": "file"},
+		listed: []string{"first", "broken", "last"},
+		fail:   map[string]int{"broken": http.StatusBadRequest},
+	}
+	startAttachmentTestMailbox(t, mailbox)
+	// Each turn is a new process: the count has to outlive a restart.
+	for turn := 1; turn <= gmailAttachmentCheckTries; turn++ {
+		if got := flaggedWithAttachments(t, db, "acc"); turn > 1 && !slices.Equal(got, []string{"first"}) {
+			t.Fatalf("flagged before try %d = %v, want what came before the failure", turn, got)
+		}
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+	}
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"first", "last"}) {
+		t.Fatalf("flagged = %v, want the message behind the broken one too", got)
+	}
+	if cursor := attachmentCheckCursor(t, db, "acc"); cursor != attachmentFlagsCorrected {
+		t.Fatalf("cursor = %q, want the correction finished", cursor)
+	}
+
+	// Going over the quota says nothing about the message, however often.
+	seedUncheckedGmailMail(t, db, "other", "refused")
+	mailbox.listed, mailbox.fail = []string{"refused"}, map[string]int{"refused": http.StatusTooManyRequests}
+	t.Cleanup(func() { sizeLookupsPausedUntil.Delete("other") })
+	for range gmailAttachmentCheckTries + 1 {
+		sizeLookupsPausedUntil.Delete("other")
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "other", true)
+	}
+	if cursor := attachmentCheckCursor(t, db, "other"); cursor != "" {
+		t.Fatalf("cursor = %q after refusals, want the message still due", cursor)
+	}
+}
+
+// The account's other work waits for the sync, so a turn is short.
+func TestGmailCorrectionTakesShortTurns(t *testing.T) {
+	previous := gmailAttachmentCheckTime
+	gmailAttachmentCheckTime = 300 * time.Millisecond
+	t.Cleanup(func() { gmailAttachmentCheckTime = previous })
+	db := newLabelSyncTestDB(t)
+	ids := []string{"a", "b", "c", "d", "e", "f"}
+	seedUncheckedGmailMail(t, db, "acc", ids...)
+	mailbox := &attachmentTestMailbox{parts: map[string]string{}, listed: ids, delay: 100 * time.Millisecond}
+	for _, id := range ids {
+		mailbox.parts[id] = "file"
+	}
+	startAttachmentTestMailbox(t, mailbox)
+	turns := 0
+	for attachmentCheckCursor(t, db, "acc") != attachmentFlagsCorrected {
+		if turns++; turns > 2*len(ids) {
+			t.Fatalf("not finished after %d turns", turns)
+		}
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+	}
+	if turns < 2 {
+		t.Fatal("one turn read everything, want it to end when its time is up")
+	}
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, ids) {
+		t.Fatalf("flagged = %v, want all", got)
+	}
+}
+
+func TestGmailCorrectionGoesPastAMessageThatNeverAnswers(t *testing.T) {
+	previous := gmailAttachmentCheckTime
+	gmailAttachmentCheckTime = 500 * time.Millisecond
+	t.Cleanup(func() { gmailAttachmentCheckTime = previous })
+	db := newLabelSyncTestDB(t)
+	seedUncheckedGmailMail(t, db, "acc", "first", "silent", "last")
+	mailbox := &attachmentTestMailbox{
+		parts:  map[string]string{"first": "file", "last": "file"},
+		listed: []string{"first", "silent", "last"},
+		delay:  time.Minute, slow: "silent",
+	}
+	startAttachmentTestMailbox(t, mailbox)
+	// One turn ends at it, the tries follow, and one turn reads the rest.
+	for range gmailAttachmentCheckTries + 2 {
+		NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).correctAttachmentFlags(t.Context(), "acc", true)
+	}
+	if got := flaggedWithAttachments(t, db, "acc"); !slices.Equal(got, []string{"first", "last"}) {
+		t.Fatalf("flagged = %v, want the message behind the silent one too", got)
+	}
+	if cursor := attachmentCheckCursor(t, db, "acc"); cursor != attachmentFlagsCorrected {
+		t.Fatalf("cursor = %q, want the correction finished", cursor)
 	}
 }
 

@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -64,6 +67,52 @@ func TestFirstOpeningShowsTheAttachments(t *testing.T) {
 		if rec := get(path, attackerRequest); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "menu") {
 			t.Fatalf("%s for someone else = %d %q, want not found", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// Without private storage the body is shown before its files are stored, and the
+// list asks only once.
+func TestAttachmentsWaitForABodyStillBeingStored(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	if _, err := db.Write().Exec(`
+		INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('owner-inbox', 'victim-account', 'INBOX', 'Inbox', 'inbox');
+		INSERT INTO messages (id, account_id, thread_id, subject, from_email, date_received) VALUES (202, 'victim-account', 'lunch', 'Lunch', 'pia@example.test', '2024-05-02 10:00:00');
+		INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (202, 'owner-inbox', 2);`); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	get := func(ctx context.Context) string {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, ownerRequest(httptest.NewRequestWithContext(ctx, http.MethodGet, "/email/202/attachments", nil)))
+		return rec.Body.String()
+	}
+
+	// Another download of the same body keeps this one from being stored.
+	other := make(chan struct{})
+	h.bodyFetches[202] = other
+	h.persistParsedBodyAsync(202, "victim-account", &message.ParsedMessage{
+		TextBody:    "Sounds good",
+		Attachments: []message.AttachmentMeta{{Filename: "menu.pdf", ContentType: "application/pdf", Size: 4}},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if body := get(ctx); strings.Contains(body, "menu.pdf") {
+		t.Fatal("the file is listed before it is stored")
+	}
+	answer := make(chan string, 1)
+	go func() { answer <- get(t.Context()) }()
+	select {
+	case body := <-answer:
+		t.Fatalf("answered %q before the files were stored", body)
+	case <-time.After(200 * time.Millisecond):
+	}
+	h.bodyFetchMu.Lock()
+	delete(h.bodyFetches, 202)
+	h.bodyFetchMu.Unlock()
+	close(other)
+	if body := <-answer; !strings.Contains(body, "menu.pdf") {
+		t.Fatalf("files = %q, want the one just stored", body)
 	}
 }
 

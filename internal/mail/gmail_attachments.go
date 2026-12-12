@@ -2,12 +2,14 @@ package mail
 
 import (
 	"context"
+	"errors"
 	"log"
 	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -25,13 +27,17 @@ import (
 //	https://developers.google.com/workspace/gmail/api/reference/quota
 //
 // New mail is read this way. Mail stored without its parts is checked a few
-// messages after each sync, at half of that limit.
+// messages after each sync.
 const (
-	gmailAttachmentChecksPerSync   = 50
-	gmailAttachmentChecksPerMinute = 50
-	storedAttachmentFlagBatch      = 200
-	attachmentFlagsCorrected       = "done"
+	gmailAttachmentChecksPerSync = 50
+	gmailAttachmentCheckTries    = 5
+	storedAttachmentFlagBatch    = 200
+	attachmentFlagsCorrected     = "done"
 )
+
+// gmailAttachmentCheckTime is how long one sync reads parts. The account's
+// other work, such as sending, waits for the sync to end.
+var gmailAttachmentCheckTime = 5 * time.Second
 
 // gmailAPIPartDepth is how many levels of parts inside parts are asked for.
 // The mask has no way to say "all of them".
@@ -63,7 +69,7 @@ func getGmailAPIMessageParts(ctx context.Context, token, providerMessageID strin
 
 // gmailAPIPartHasAttachment reports whether opening the message will show a
 // file, as message.ParseMessage finds them. A forwarded message is one file,
-// whatever it has inside.
+// whatever it has inside. A part without a type is text.
 func gmailAPIPartHasAttachment(part gmailAPIPart) bool {
 	contentType := strings.ToLower(strings.TrimSpace(part.MimeType))
 	if strings.HasPrefix(contentType, "multipart/") {
@@ -78,7 +84,7 @@ func gmailAPIPartHasAttachment(part gmailAPIPart) bool {
 		return true
 	}
 	disposition, _, _ := mime.ParseMediaType(gmailAPIHeaderValue(part.Headers, "Content-Disposition"))
-	if strings.HasPrefix(contentType, "text/") && disposition != "attachment" {
+	if (contentType == "" || strings.HasPrefix(contentType, "text/")) && disposition != "attachment" {
 		return false
 	}
 	contentID := strings.Trim(gmailAPIHeaderValue(part.Headers, "Content-ID"), "<>")
@@ -138,35 +144,62 @@ func (o *SyncOrchestrator) checkGmailAttachments(ctx context.Context, accountID,
 	if err != nil {
 		return err
 	}
-	limiter := newGmailAPIMetadataLimiter(gmailAttachmentChecksPerMinute, 1)
-	defer limiter.Stop()
+	readCtx, cancel := context.WithTimeout(ctx, gmailAttachmentCheckTime)
+	defer cancel()
+	finished := len(candidates) < gmailAttachmentChecksPerSync
 	var withAttachment []string
 	var checkErr error
-	for _, candidate := range candidates {
-		if err := limiter.Wait(ctx); err != nil {
+	for i, candidate := range candidates {
+		msg, err := getGmailAPIMessageParts(readCtx, token, candidate.ProviderMessageID)
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		msg, err := getGmailAPIMessageParts(ctx, token, candidate.ProviderMessageID)
-		if err != nil && providerLabelSyncShouldStop(err) {
-			checkErr = err
+		// A message that takes the whole time by itself counts as failed.
+		if err != nil && readCtx.Err() != nil && i > 0 {
+			finished = false
 			break
 		}
-		if err != nil {
-			// One message that can't be read, such as one deleted since,
-			// doesn't hold up the rest.
-			log.Printf("gmail attachments account=%s provider_message=%s: %v", accountID, candidate.ProviderMessageID, err)
-		} else if gmailAPIPartHasAttachment(msg.Payload) {
+		if err != nil && !providerMessageNotFound(err) {
+			passOver, countErr := o.countAttachmentCheckFailure(ctx, accountID, candidate.ProviderMessageID, err)
+			if !passOver {
+				finished = false
+				checkErr = errors.Join(err, countErr)
+				break
+			}
+			log.Printf("gmail attachments account=%s provider_message=%s: passed over after %d tries: %v", accountID, candidate.ProviderMessageID, gmailAttachmentCheckTries, err)
+		} else if err == nil && gmailAPIPartHasAttachment(msg.Payload) {
 			withAttachment = append(withAttachment, candidate.ProviderMessageID)
 		}
 		cursor = candidate.Position
 	}
-	if checkErr == nil && len(candidates) < gmailAttachmentChecksPerSync {
+	if finished {
 		cursor = attachmentFlagsCorrected
 	}
-	if err := o.gmailRepository().SaveAttachmentCheck(ctx, accountID, withAttachment, cursor); err != nil {
-		return err
+	return errors.Join(checkErr, o.gmailRepository().SaveAttachmentCheck(ctx, accountID, withAttachment, cursor))
+}
+
+// countAttachmentCheckFailure counts the syncs in a row that failed at one
+// message and reports whether to go on without it. The count is stored, so a
+// restart doesn't begin it again. A refusal that is about the account and not
+// the message isn't counted.
+func (o *SyncOrchestrator) countAttachmentCheckFailure(ctx context.Context, accountID, providerMessageID string, failure error) (bool, error) {
+	status, _ := providerAPIStatus(failure)
+	if status == http.StatusUnauthorized || status == http.StatusTooManyRequests ||
+		status == http.StatusForbidden && gmailAPIShouldRetryMessageMetadata(failure) {
+		return false, nil
 	}
-	return checkErr
+	const scope = "failed-message"
+	state, err := o.gmailRepository().GetLabelSyncState(ctx, accountID, storage.AttachmentFlagProvider, scope)
+	if err != nil {
+		return false, err
+	}
+	tries := 1
+	if last, count, _ := strings.Cut(state.Cursor, " "); last == providerMessageID {
+		before, _ := strconv.Atoi(count)
+		tries += before
+	}
+	err = o.gmailRepository().SaveLabelSyncCursor(ctx, accountID, storage.AttachmentFlagProvider, scope, providerMessageID+" "+strconv.Itoa(tries))
+	return err == nil && tries >= gmailAttachmentCheckTries, err
 }
 
 func listGmailAPIMessagesWithAttachments(ctx context.Context, token string) ([]string, error) {
