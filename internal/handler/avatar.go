@@ -105,6 +105,7 @@ func (h *Handler) StartAvatarBackfill(ctx context.Context) {
 		go func() {
 			defer h.avatarWorkers.Done()
 			h.pruneAvatarAttemptLogs(ctx)
+			h.forgetEmptyAvatars(ctx)
 			h.startAvatarBackfill(ctx, false, "")
 
 			ticker := time.NewTicker(15 * time.Minute)
