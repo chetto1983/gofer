@@ -391,7 +391,7 @@ func (s *UserCredentials) mailboxAuthorizationFrom(ctx context.Context, owner, i
 		}
 		var scopes []string
 		if record.Provider == providers.OAuthMicrosoft {
-			scopes = microsoftGraphMailScopes()
+			scopes = scopesWithinGrant(record, microsoftGraphMailScopes())
 		}
 		if !force && record.AccessToken != "" && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) && ownedGraphHasScopes(record.Scopes, scopes...) {
 			authorization = s.authorizationFor(record, userCredentialMailbox, record.AccessToken)

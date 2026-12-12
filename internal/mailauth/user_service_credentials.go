@@ -38,7 +38,7 @@ const (
 func ownedScopeKey(scope string) string {
 	key := strings.ToLower(scope)
 	switch key {
-	case "contacts.readwrite", "calendars.read", "calendars.readwrite", "mail.readwrite", "mail.send", "mailboxsettings.readwrite":
+	case "contacts.read", "contacts.readwrite", "calendars.read", "calendars.readwrite", "mail.read", "mail.readwrite", "mail.send", "mailboxsettings.readwrite":
 		return "https://graph.microsoft.com/" + key
 	default:
 		return key
@@ -51,10 +51,7 @@ func ownedGraphHasScopes(record string, expected ...string) bool {
 	}
 	for _, scope := range expected {
 		key := ownedScopeKey(scope)
-		if key == ownedScopeKey(microsoftGraphCalendarScope) && seen[ownedScopeKey(microsoftGraphCalendarWriteScope)] {
-			continue
-		}
-		if !seen[key] {
+		if !seen[key] && !seen[wideGraphKey(key)] {
 			return false
 		}
 	}
