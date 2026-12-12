@@ -76,6 +76,10 @@ func TestMCPMailToolsFollowTheAttachmentFlag(t *testing.T) {
 	session := mcpConnect(t, srv, secret)
 	for _, want := range []bool{false, true} {
 		if want {
+			// The check is for mail that hasn't been opened.
+			if _, err := db.Write().Exec(`UPDATE messages SET body_text_path = '' WHERE account_id = 'victim-account'`); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := db.Write().Exec(`UPDATE message_folder_state SET remote_message_id = 'm1' WHERE folder_id = 'own-inbox'`); err != nil {
 				t.Fatal(err)
 			}
