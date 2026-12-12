@@ -47,3 +47,31 @@ func TestOAuthTabLandingPostsAndCloses(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in that failed must not read as one that worked.
+func TestOAuthTabLandingSaysWhenTheSignInFailed(t *testing.T) {
+	issuer := edgeEnvironment(t)
+	served := withHealth(openEdgeApplication(t, filepath.Join(t.TempDir(), "central.db")), nil)
+	alex := issuer.Token(t, edgeAlex, edgeAudience)
+	done := []string{"<title>Signed in</title>", "Done. This tab is closing.", "Done. You can close this tab."}
+	failed := []string{"<title>Sign-in not completed</title>", "The sign-in was not completed. This tab is closing.", "The sign-in was not completed. You can close this tab."}
+	for back, says := range map[string][2][]string{
+		"/settings/operations":                             {done, failed},
+		"/settings/accounts?success=1":                     {done, failed},
+		"/settings/accounts?error=":                        {done, failed},
+		"/settings/accounts?error=oauth_identity_mismatch": {failed, done},
+		"/settings/accounts?error=oauth_no_code":           {failed, done},
+	} {
+		body := edgeRequest{host: "10.0.0.5", path: "/MailClient/settings/accounts?oauth_tab=1&return=" + url.QueryEscape(back), assertion: alex}.send(served).Body.String()
+		for _, want := range says[0] {
+			if !strings.Contains(body, want) {
+				t.Errorf("%q: the landing lacks %q", back, want)
+			}
+		}
+		for _, wrong := range says[1] {
+			if strings.Contains(body, wrong) {
+				t.Errorf("%q: the landing says %q", back, wrong)
+			}
+		}
+	}
+}

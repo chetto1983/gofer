@@ -43,7 +43,9 @@ func (h *Handler) serveOAuthTabLanding(w http.ResponseWriter, r *http.Request) b
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := views.OAuthTabLanding(back).Render(r.Context(), w); err != nil {
+	page, _ := url.Parse(back)
+	failed := page != nil && page.Query().Get("error") != ""
+	if err := views.OAuthTabLanding(back, failed).Render(r.Context(), w); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 	return true
