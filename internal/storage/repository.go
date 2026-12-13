@@ -1058,7 +1058,7 @@ type ProviderSyncMessage struct {
 }
 
 const (
-	LabelProviderGmail  = "gmail"
+	LabelProviderGmail   = "gmail"
 	LabelProviderOutlook = "outlook"
 	// LabelProviderJMAP names the JMAP sync cursors in label_sync_state. JMAP
 	// labels themselves are keywords, so they use LabelProviderKeyword.
