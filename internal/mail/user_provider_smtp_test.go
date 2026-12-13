@@ -436,3 +436,37 @@ func TestOutlookSMTPTokenRaceIsRetryable(t *testing.T) {
 		t.Fatalf("SMTP connections %d, Graph sends %d; want no mail sent", smtp.connectionCount(), f.api.count("alice", "/me/sendMail"))
 	}
 }
+
+// The message is checked before the SMTP token is refreshed, which rotates
+// the refresh token; a grant without SMTP still goes to Graph ahead of the
+// checks, as before Gofer sent over SMTP.
+func TestOutlookSMTPChecksTheMessageBeforeTheToken(t *testing.T) {
+	f := newUserOutlookFixture(t)
+	smtp := startFakeOutlookSMTP(t, outlookSMTPAccepted, "")
+	if result, err := sendOutlookWith(t, f, "alice", nil, nil); err != nil || result.Outcome != models.SendSuccess || f.api.count("alice", "/me/sendMail") != 1 {
+		t.Fatalf("send of a grant without SMTP and no recipients = %+v, %v; want Graph", result, err)
+	}
+	grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
+	result, err := sendOutlookWith(t, f, "alice", nil, nil)
+	if err != nil || result.Error == nil || result.Outcome != models.SendFailed || result.Retryable {
+		t.Fatalf("send with no recipients = %+v, %v; want a permanent failure", result, err)
+	}
+	if f.api.count("alice", "/token") != 0 || smtp.connectionCount() != 0 || f.api.count("alice", "/me/sendMail") != 1 {
+		t.Fatalf("token refreshes %d, SMTP connections %d, Graph sends %d; want none, none and the first", f.api.count("alice", "/token"), smtp.connectionCount(), f.api.count("alice", "/me/sendMail"))
+	}
+}
+
+// Credentials that cannot sign in to SMTP fail the send rather than send
+// through Graph, where a personal account's message bounces.
+func TestOutlookSendWithoutSMTPCredentialsFails(t *testing.T) {
+	f := newUserOutlookFixture(t)
+	grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
+	smtp := startFakeOutlookSMTP(t, outlookSMTPAccepted, "")
+	result, err := sendOutlookWith(t, f, "alice", outlookSMTPRecipients, func(scope *userIMAPScope) { scope.tokens = struct{ TokenProvider }{scope.tokens} })
+	if err != nil || result.Error == nil || result.Outcome != models.SendFailed {
+		t.Fatalf("send = %+v, %v; want a failure", result, err)
+	}
+	if graphRequests(f.api, "alice") != 0 || smtp.connectionCount() != 0 {
+		t.Fatalf("Graph requests %d, SMTP connections %d; want nothing sent", graphRequests(f.api, "alice"), smtp.connectionCount())
+	}
+}

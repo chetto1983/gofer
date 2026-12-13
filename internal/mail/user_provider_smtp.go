@@ -23,6 +23,7 @@ import (
 var outlookSMTPServer = models.AccountConfig{SMTPHost: "smtp-mail.outlook.com", SMTPPort: 587, SMTPTLSMode: mailtransport.TLSModeStartTLS, AuthMethod: "oauth2"}
 
 type smtpTokenProvider interface {
+	MicrosoftNeedsSMTPConsentForAccount(ctx context.Context, accountID string) (bool, error)
 	GetMicrosoftSMTPTokenForAccount(ctx context.Context, accountID string) (string, error)
 }
 
@@ -40,20 +41,24 @@ type smtpTokenProvider interface {
 // bounce it, and Gofer cannot tell the two kinds of account apart. Before
 // MAIL FROM nothing was sent, and once DATA is under way the message may have
 // been, so it is never sent again another way.
+//
+// The message is checked before the token is refreshed, which rotates the
+// refresh token.
 func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestrator, from string, recipients []string, mime []byte) (UserProviderSendResult, bool) {
 	result := UserProviderSendResult{Outcome: models.SendFailed}
 	scope := p.scope
 	tokens, ok := scope.tokens.(smtpTokenProvider)
 	if !ok {
-		return result, false
-	}
-	token, err := tokens.GetMicrosoftSMTPTokenForAccount(ctx, scope.id)
-	if errors.Is(err, mailauth.ErrMicrosoftSMTPNotGranted) {
-		return result, false
-	}
-	if err != nil {
-		result.Error, result.Retryable = o.recordOutlookRetry(ctx, err), true
+		result.Error = errors.New("SMTP credentials are unavailable")
 		return result, true
+	}
+	needsConsent, err := tokens.MicrosoftNeedsSMTPConsentForAccount(ctx, scope.id)
+	if err != nil {
+		result.Error, result.Retryable = err, true
+		return result, true
+	}
+	if needsConsent {
+		return result, false
 	}
 	if scope.account == nil || strings.TrimSpace(scope.account.Email) == "" || strings.TrimSpace(from) == "" || len(recipients) == 0 {
 		result.Error = errors.New("the Outlook account's address, the sender or the recipients are missing")
@@ -62,6 +67,15 @@ func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestra
 	data, err := withoutBcc(mime)
 	if err != nil {
 		result.Error = err
+		return result, true
+	}
+	token, err := tokens.GetMicrosoftSMTPTokenForAccount(ctx, scope.id)
+	if errors.Is(err, mailauth.ErrMicrosoftSMTPNotGranted) {
+		// A sign-in since the read above recorded a grant without it.
+		return result, false
+	}
+	if err != nil {
+		result.Error, result.Retryable = o.recordOutlookRetry(ctx, err), true
 		return result, true
 	}
 	if err := scope.call(ctx, func(*storage.DB) error { return nil }); err != nil {
