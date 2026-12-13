@@ -4,6 +4,8 @@ import (
 	"html/template"
 	"strings"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 )
 
 type Account struct {
@@ -157,6 +159,21 @@ type Folder struct {
 	SharedMailboxName string
 }
 
+// SharedRoleIsSpecial says whether a folder's role in its shared mailbox
+// makes it one of that mailbox's own folders, such as its Inbox or Trash,
+// or a folder that holds shared mailboxes. "" and "custom" are ordinary
+// folders.
+func SharedRoleIsSpecial(role string) bool {
+	return role != "" && role != "custom"
+}
+
+// HasRole says whether the folder is one of its mailbox's own folders: one
+// with a role in its account or, in a shared mailbox, in that mailbox.
+// Those can't be renamed, deleted or hidden from the sidebar.
+func (f Folder) HasRole() bool {
+	return f.Role != "custom" || SharedRoleIsSpecial(f.SharedRole)
+}
+
 type Email struct {
 	ID           string
 	AccountID    string
@@ -186,6 +203,7 @@ type Email struct {
 	ReceivedAt    time.Time
 	IsRead        bool
 	IsStarred     bool
+	FlagColor     keywords.FlagColor
 	HasAttachment bool
 	// AttachmentCount counts this message's attachments, not inline images.
 	AttachmentCount   int
@@ -444,6 +462,7 @@ type EmailFilters struct {
 	SearchScope     *MailSearchScope
 	Unread          bool
 	Starred         bool
+	FlagColor       keywords.FlagColor
 	Attachments     bool
 	Read            bool
 	NoAttach        bool
@@ -481,6 +500,8 @@ type EmailFilters struct {
 	// stay in that list until the filters change, so a message opened there
 	// is marked read without leaving the list under the reader.
 	KeepRead []int64
+	// RetiredFlagLabel identifies an old keyword filter that needs a replacement.
+	RetiredFlagLabel string
 }
 
 type ThreadItem struct {
@@ -498,6 +519,7 @@ type ThreadItem struct {
 	DateFull      string
 	IsRead        bool
 	IsStarred     bool
+	FlagColor     keywords.FlagColor
 	IsDraft       bool
 	HasAttachment bool
 	FolderName    string

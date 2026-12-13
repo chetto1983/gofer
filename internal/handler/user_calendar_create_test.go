@@ -303,29 +303,26 @@ func TestUserCalendarCreateCalDAVKeepsEscapedCollectionPath(t *testing.T) {
 	collection := "/alex%40example.com/cal/"
 	var mu sync.Mutex
 	var puts []string
-	var stored string
+	var stored []byte
 	native := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI != collection+draft.RequestID+".ics" {
 			t.Error("wrong create resource", r.Method, r.RequestURI)
 			w.WriteHeader(400)
 			return
 		}
-		w.Header().Set("ETag", `"created-v1"`)
 		mu.Lock()
 		defer mu.Unlock()
-		switch r.Method {
-		case http.MethodPut:
-			raw, _ := io.ReadAll(r.Body)
-			puts = append(puts, r.RequestURI)
-			stored = string(raw)
-			w.WriteHeader(201)
-		case http.MethodGet:
-			// Creation reads the event back to keep the server's version.
-			_, _ = io.WriteString(w, stored)
-		default:
-			t.Error("unexpected method", r.Method)
-			w.WriteHeader(405)
+		w.Header().Set("ETag", `"created-v1"`)
+		// Creation reads the event back, so serve what the PUT stored.
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(stored)
+			return
 		}
+		if r.Method == http.MethodPut {
+			puts = append(puts, r.RequestURI)
+			stored, _ = io.ReadAll(r.Body)
+		}
+		w.WriteHeader(201)
 	})
 	f := newUserContactPushFixture(t, "carddav", native)
 	server := httptest.NewTLSServer(native)

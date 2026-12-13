@@ -22,6 +22,7 @@ import (
 	mail "github.com/cristianadrielbraun/gofer/internal/mail"
 	mailautodiscover "github.com/cristianadrielbraun/gofer/internal/mail/autodiscover"
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
+	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	smtpclient "github.com/cristianadrielbraun/gofer/internal/mail/smtp"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
@@ -885,6 +886,9 @@ func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		settings := h.db.GetUISettings(ctx, userID)
 		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
+			return nil, err
+		}
 		emailID := r.URL.Query().Get("email")
 		count := h.scheduledSidebarCount(ctx, userID)
 		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == "mail-list" {
@@ -893,11 +897,14 @@ func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.MailAppPartial(accounts, folderID, window.emails, window.selectedEmail, window.totalCount, window.scrollCount, settings, nil, emailID, window.windowStart, count, filters), nil
 		}
 		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Target") == "app-shell" {
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.MailShell(accounts, folderID, nil, nil, -1, -1, settings, nil, emailID, count, filters), nil
 		}
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
 		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, emailID, count, filters), nil
 	})
 }
@@ -915,7 +922,12 @@ func (h *Handler) handleFolderWithEmail(w http.ResponseWriter, r *http.Request) 
 			return nil, err
 		}
 		settings := h.db.GetUISettings(ctx, userID)
-		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, r.PathValue("email"), h.scheduledSidebarCount(ctx, userID), applyEmailListSettings(parseEmailFilters(r), r, settings)), nil
+		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
+			return nil, err
+		}
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
+		return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, r.PathValue("email"), h.scheduledSidebarCount(ctx, userID), filters), nil
 	})
 }
 
@@ -1055,6 +1067,7 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 				accountIDs[info.AccountID] = true
 			}
 		}
+		colorOptions, mixedProviders := flagColorOptions(targets)
 		labelsByMessage, err := h.db.GetMessageLabels(ctx, messageIDs)
 		if err != nil {
 			return nil, err
@@ -1102,7 +1115,7 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		slices.SortFunc(options, func(a, b views.MailLabelOption) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
-		return views.MailLabelsDialog(options), nil
+		return views.MailLabelsDialog(options, colorOptions, mixedProviders), nil
 	})
 }
 
@@ -2430,22 +2443,34 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *message.ParsedMes
 	h.db.UpdateMessageThreadHeadersInternal(ctx, msgID, accountID, parsed.InReplyTo, parsed.References, parsed.Subject)
 }
 
-func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) {
+// ensureBodyFetched downloads and saves a message's body unless it is
+// saved already. The error says why it couldn't be, such as a
+// *message.TooLargeError; callers that show the body another way may
+// ignore it.
+func (h *Handler) ensureBodyFetched(ctx context.Context, msgID int64, accountID string) error {
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
-	h.fetchAndStoreBody(ctx, msgID, accountID)
+	return h.fetchAndStoreBody(ctx, msgID, accountID)
 }
 
-func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) {
+// errBodyNotFetched: another download of the same body, which this one
+// waited for, didn't save it.
+var errBodyNotFetched = errors.New("the message body could not be downloaded")
+
+func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID string) error {
 	h.bodyFetchMu.Lock()
 	if done, ok := h.bodyFetches[msgID]; ok {
 		h.bodyFetchMu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
+			return ctx.Err()
 		}
-		return
+		if !h.db.IsBodyFetchedInternal(ctx, msgID) {
+			return errBodyNotFetched
+		}
+		return nil
 	}
 	done := make(chan struct{})
 	h.bodyFetches[msgID] = done
@@ -2459,13 +2484,17 @@ func (h *Handler) fetchAndStoreBody(ctx context.Context, msgID int64, accountID 
 	}()
 
 	if h.db.IsBodyFetchedInternal(ctx, msgID) {
-		return
+		return nil
 	}
 	parsed, err := h.fetchParsedBody(ctx, msgID, accountID)
-	if err != nil || parsed == nil {
-		return
+	if err != nil {
+		return err
+	}
+	if parsed == nil {
+		return errBodyNotFetched
 	}
 	h.storeParsedBody(ctx, parsed, msgID, accountID)
+	return nil
 }
 
 func (h *Handler) persistParsedBodyAsync(msgID int64, accountID string, parsed *message.ParsedMessage) {
@@ -2677,7 +2706,11 @@ func (h *Handler) handleFolderPartial(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
+			return nil, err
+		}
 		if r.Header.Get("HX-Request") != "true" {
+			ctx = h.withSidebarFlagColors(ctx, userID, settings)
 			return views.Layout(accounts, folderID, nil, nil, -1, -1, 0, settings, nil, "", h.scheduledSidebarCount(ctx, userID), filters), nil
 		}
 		page, err := h.db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, 0, 50, filters)
@@ -2706,6 +2739,9 @@ func (h *Handler) handleFolderFull(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
+			return nil, err
+		}
 		selected := r.URL.Query().Get("selected")
 		window, err := h.loadMailWindow(ctx, userID, folderID, filters, selected, 50, settings["mail_list_navigation"] == "pagination")
 		if err != nil {
@@ -2818,6 +2854,9 @@ func (h *Handler) handleMailItems(w http.ResponseWriter, r *http.Request) {
 		settings := h.db.GetUISettings(ctx, userID)
 		ctx = storage.WithTimezone(ctx, settings["timezone"])
 		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(ctx, h.db, userID, "", folderID, &filters); err != nil {
+			return nil, err
+		}
 		var page *models.EmailPage
 		if around := r.URL.Query().Get("around"); around != "" {
 			page, err = h.db.GetEmailsAroundEmailForUser(ctx, userID, folderID, around, limit, filters, settings["mail_list_navigation"] == "pagination")
@@ -2886,6 +2925,9 @@ func (h *Handler) handleMailItemIDs(w http.ResponseWriter, r *http.Request) {
 		settings := db.GetUISettings(ctx, userID)
 		listCtx := storage.WithTimezone(ctx, settings["timezone"])
 		filters := applyEmailListSettings(parseEmailFilters(r), r, settings)
+		if err := setRetiredFlagLabelWarning(listCtx, db, userID, "", folderID, &filters); err != nil {
+			return err
+		}
 		total := -1
 		for start := 0; ; start += pageSize {
 			page, err := db.GetEmailsRangeFilteredForUserWithTotal(listCtx, userID, folderID, start, pageSize, filters, total)
@@ -2926,6 +2968,9 @@ func (h *Handler) handleMailItemIDs(w http.ResponseWriter, r *http.Request) {
 func parseEmailFilters(r *http.Request) models.EmailFilters {
 	q := r.URL.Query()
 	tag := strings.TrimSpace(q.Get("tag"))
+	if tag == "" {
+		tag = strings.TrimSpace(q.Get("tag_provider_id"))
+	}
 	tagAccountID := ""
 	tagProviderID := ""
 	tagProviderType := ""
@@ -2937,6 +2982,7 @@ func parseEmailFilters(r *http.Request) models.EmailFilters {
 	filters := models.EmailFilters{
 		Unread:          q.Get("unread") == "1",
 		Starred:         q.Get("starred") == "1",
+		FlagColor:       keywords.ParseFlagColor(q.Get("flag_color")),
 		Attachments:     q.Get("attachments") == "1",
 		Read:            q.Get("read") == "1",
 		NoAttach:        q.Get("no_attachments") == "1",
@@ -3088,7 +3134,7 @@ func normalizeEmailSortBy(value string) string {
 }
 
 func emailFiltersActive(filters models.EmailFilters) bool {
-	return filters.Unread || filters.Starred || filters.Attachments || filters.Read || filters.NoAttach || filters.HasTags || filters.NoTags || filters.ThreadsOnly || filters.NoThreads || filters.Participant != "" || filters.From != "" || filters.To != "" || filters.RecipientType != "" || filters.RecipientDomain != "" || filters.Subject != "" || filters.Body != "" || filters.FromDomain != "" || filters.Attachment != "" || filters.AttachmentType != "" || filters.AttachmentExt != "" || filters.MinSizeBytes > 0 || filters.MaxSizeBytes > 0 || filters.Tag != "" || filters.AccountID != "" || filters.Query != "" || filters.After != "" || filters.Before != "" || (filters.SortBy != "" && filters.SortBy != "date") || (filters.SortOrder != "" && filters.SortOrder != "desc")
+	return filters.Unread || filters.Starred || filters.FlagColor.Valid() || filters.Attachments || filters.Read || filters.NoAttach || filters.HasTags || filters.NoTags || filters.ThreadsOnly || filters.NoThreads || filters.Participant != "" || filters.From != "" || filters.To != "" || filters.RecipientType != "" || filters.RecipientDomain != "" || filters.Subject != "" || filters.Body != "" || filters.FromDomain != "" || filters.Attachment != "" || filters.AttachmentType != "" || filters.AttachmentExt != "" || filters.MinSizeBytes > 0 || filters.MaxSizeBytes > 0 || filters.Tag != "" || filters.AccountID != "" || filters.Query != "" || filters.After != "" || filters.Before != "" || (filters.SortBy != "" && filters.SortBy != "date") || (filters.SortOrder != "" && filters.SortOrder != "desc")
 }
 
 func (h *Handler) resolveFolderID(ctx context.Context, userID, requested string) (string, error) {
@@ -4042,10 +4088,20 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
 		return
 	}
+	// Verifying here may lead back to the page that sent the user to do it.
+	returnTo := ""
+	if !managementSurface {
+		returnTo = securityVerificationReturnTo(r.FormValue("return_to"))
+	}
+	if access.StepUpFresh && returnTo != "" && r.Method == http.MethodGet {
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
 	if !access.StepUpFresh {
 		data := views.PasswordSecurityVerificationData{
 			HasTOTP:    access.HasTOTP,
 			HasPasskey: access.HasPasskey,
+			ReturnTo:   returnTo,
 			CSRFTokens: map[string]string{},
 		}
 		if access.HasTOTP {
@@ -4192,6 +4248,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	// In managed mode AI clients hold the trusted issuer's tokens, which
+	// signing out of Gofer doesn't end.
+	data.SignOutEndsAIAccess = h.mcpEnabled() && h.ownedMailbox == nil
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
 		securityTOTPDisablePath, securityPasskeyTOTPPath, securityRecoveryStartPath, securityRecoveryCompletePath,
@@ -5650,6 +5709,7 @@ func (h *Handler) handleMailSidebar(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		settings := h.db.GetUISettings(ctx, userID)
+		ctx = h.withSidebarFlagColors(ctx, userID, settings)
 		return views.MailSidebarBody(accounts, strings.TrimSpace(r.URL.Query().Get("active_folder")), settings, h.scheduledSidebarCount(ctx, userID), applyEmailListSettings(parseEmailFilters(r), r, settings)), nil
 	})
 }
@@ -5875,8 +5935,10 @@ type composeRequestError struct {
 	status  int
 	message string
 	// noDraftsAccount is the account whose missing Drafts folder refused
-	// the draft, which the page offers to choose.
+	// the draft, which the page offers to choose; noSharedDrafts is set when
+	// the folder missing is a shared mailbox's.
 	noDraftsAccount string
+	noSharedDrafts  *storage.SharedFolderMissingError
 }
 
 // noDraftsFolderError refuses a draft of an account without a Drafts folder.
@@ -5884,8 +5946,21 @@ func noDraftsFolderError(accountID string) *composeRequestError {
 	return &composeRequestError{status: http.StatusBadRequest, message: "This account has no Drafts folder.", noDraftsAccount: accountID}
 }
 
+// draftsFolderError refuses a draft whose Drafts folder lookup failed: for
+// want of a Drafts folder in the shared mailbox it is from, or else for a
+// reason the page can't help with.
+func draftsFolderError(accountID string, err error) *composeRequestError {
+	var shared *storage.SharedFolderMissingError
+	if errors.As(err, &shared) {
+		return &composeRequestError{status: http.StatusBadRequest, message: "This shared mailbox has no Drafts folder.", noDraftsAccount: accountID, noSharedDrafts: shared}
+	}
+	return &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+}
+
 func writeComposeRequestError(w http.ResponseWriter, r *http.Request, err *composeRequestError) {
-	if err.noDraftsAccount != "" {
+	if err.noSharedDrafts != nil {
+		missingFolder(w, err.noDraftsAccount, "drafts", "", err.noSharedDrafts)
+	} else if err.noDraftsAccount != "" {
 		noteMissingFolder(w, err.noDraftsAccount, "drafts")
 	}
 	writeComposeJSONError(w, r, err.status, err.message)
@@ -5936,7 +6011,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		return composeDraftSaveResult{}, noDraftsFolderError(accountID)
 	}
 	if err != nil {
-		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to load drafts folder"}
+		return composeDraftSaveResult{}, draftsFolderError(accountID, err)
 	}
 
 	draftID := strings.TrimSpace(r.FormValue("draft_id"))
@@ -6829,11 +6904,8 @@ func (h *Handler) saveSentMessage(ctx context.Context, accountID string, msg *me
 	h.saveSentMessageSnapshot(ctx, accountID, msg, raw)
 }
 
-func (h *Handler) saveSentMessageRecord(ctx context.Context, accountID string, msg *message.OutgoingMessage) {
-	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
-	if err != nil || sentFolderID == "" {
-		return
-	}
+// saveSentMessageRecordIn records a sent message in sentFolderID.
+func (h *Handler) saveSentMessageRecordIn(ctx context.Context, accountID, sentFolderID string, msg *message.OutgoingMessage) {
 
 	toRecipients := make([]storage.Recipient, 0, len(msg.To))
 	for _, addr := range msg.To {
@@ -7083,6 +7155,7 @@ type messageBulkRequest struct {
 	State       string                  `json:"state"`
 	FolderID    string                  `json:"folder_id"`
 	Label       string                  `json:"label"`
+	FlagColor   string                  `json:"flag_color"`
 	// SourceFolderID is the folder a move takes messages from. FolderID is the
 	// destination for moves, so the source travels separately.
 	SourceFolderID string `json:"source_folder_id"`
@@ -7571,7 +7644,7 @@ func (h *Handler) handleToggleStar(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
 	ctx := r.Context()
 
-	msgID, info, err := h.getMessageInfo(ctx, idStr)
+	msgID, info, err := h.getMessageInfoForFolder(ctx, idStr, r.URL.Query().Get("folder_id"))
 	if err != nil {
 		writeMessageTargetError(w, r, err)
 		return
@@ -7874,10 +7947,7 @@ func (h *Handler) handleRefetchBody(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handlePrefetchBody(w http.ResponseWriter, r *http.Request) {
 	idStr := r.PathValue("id")
-	ctx := r.Context()
-	if prefetchInBackground(ctx) {
-		ctx = providerquota.Background(ctx)
-	}
+	ctx := providerquota.Background(r.Context())
 
 	msgID, info, err := h.getMessageInfo(ctx, idStr)
 	if err != nil {

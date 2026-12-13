@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 163
+	return version >= 105 && version <= 166
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -461,10 +461,10 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 		missing = []string{"passkey_totp_required", "mfa_passkey_counts"}
 	} else if table.Name == "users" && version < 148 {
 		missing = []string{"mfa_passkey_counts"}
-	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 163 {
+	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 166 {
 		// Upstream adds them at 151, but this fork's earlier builds used 151
-		// for shared mailboxes, and their databases get them only at 163
-		// (migrateV162ToV163), so any version before 163 may lack them.
+		// for shared mailboxes, and their databases get them only at 166
+		// (migrateV165ToV166), so any version before 166 may lack them.
 		missing = mailActionColumns
 	}
 	if version < 154 {
@@ -481,6 +481,20 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	// Shared mailboxes come at 163, or at 151, 156 or 162 in this fork's earlier builds.
 	if version < 163 && table.Name == "folders" {
 		missing = append(missing, "shared_mailbox", "shared_role")
+	}
+	if version < 165 && table.Name == "message_mutations" {
+		missing = append(missing, "target_flag_color", "target_flag_copy")
+	}
+	// Upstream's 164 makes the MCP tables with these, but this fork made its
+	// own at every start, without them, and its databases get them at 166
+	// (migrateV165ToV166).
+	if version < 166 {
+		switch table.Name {
+		case "mcp_tokens":
+			missing = append(missing, "hint", "auth_version")
+		case "mcp_oauth_codes", "mcp_oauth_grants":
+			missing = append(missing, "auth_version")
+		}
 	}
 	for _, name := range missing {
 		if actual[name] {
@@ -601,8 +615,11 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if (name == "admin_role_assignments" || name == "admin_role_scope_groups") && version < 159 {
 				continue // Added by migrateV158ToV159; the copy gives administrators their role.
 			}
-			if (name == "service_accounts" || name == "api_tokens") && version < 163 {
-				continue // Added empty by migrateV161ToV162, or by migrateV162ToV163 where this fork marked 162.
+			if (name == "service_accounts" || name == "api_tokens") && version < 166 {
+				continue // Added empty by migrateV161ToV162, or by migrateV165ToV166 where this fork marked 162.
+			}
+			if strings.HasPrefix(name, "mcp_") && version < 164 {
+				continue // Added empty by migrateV163ToV164.
 			}
 			return migrationSourceError(name, "required shared table is missing")
 		}

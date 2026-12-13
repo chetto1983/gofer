@@ -2,8 +2,8 @@ package handler
 
 import (
 	"context"
-	"strconv"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -41,39 +41,6 @@ func (h *Handler) withMCPFiles(ctx context.Context, fn func(*storage.DB) error) 
 	return h.withMCPStore(ctx, fn)
 }
 
-// readerWaitingKey marks a body fetch someone is waiting on, as an MCP read
-// is: the prefetch routes then fetch it as the reading pane does, ahead of
-// background work.
-type readerWaitingKey struct{}
-
-// prefetchInBackground reports whether a prefetch request is background
-// work, as the web app's prefetch of messages not opened yet is.
-func prefetchInBackground(ctx context.Context) bool {
-	waiting, _ := ctx.Value(readerWaitingKey{}).(bool)
-	return !waiting
-}
-
-// mcpEnsureBody downloads a message's body the first time it is read, as
-// the reading pane does, through the mode's own route, for a reader who
-// waits. A download that fails leaves the message as it was, and the caller
-// reads what is stored; only an error reaching the store is returned.
-func (h *Handler) mcpEnsureBody(ctx context.Context, userID string, id int64) error {
-	fetch := false
-	err := h.withMCPStore(ctx, func(db *storage.DB) error {
-		if db.IsBodyFetchedInternal(ctx, id) {
-			return nil
-		}
-		info, err := db.GetMessageFetchInfoForUser(ctx, id, userID)
-		fetch = info != nil
-		return err
-	})
-	if err != nil || !fetch {
-		return err
-	}
-	_, _ = h.mcpInvoke(context.WithValue(ctx, readerWaitingKey{}, true), mcpRequest{Path: "/api/messages/{id}/prefetch-body", PathValues: map[string]string{"id": strconv.FormatInt(id, 10)}})
-	return nil
-}
-
 // mcpAccountIdentities are the From addresses of one of the caller's
 // accounts.
 func (h *Handler) mcpAccountIdentities(ctx context.Context, userID, accountID string) ([]models.Identity, error) {
@@ -84,4 +51,19 @@ func (h *Handler) mcpAccountIdentities(ctx context.Context, userID, accountID st
 		return err
 	})
 	return identities, err
+}
+
+// withMCPMessages runs fn with a handler that finds the caller's messages
+// as the selection bar's actions do (userMessageMutationHandler): in
+// managed mode one on the caller's own store, leased for fn; elsewhere h.
+// fn only reads: what it would change is never delivered.
+func (h *Handler) withMCPMessages(ctx context.Context, fn func(*Handler) error) error {
+	if h.userAccounts == nil {
+		return fn(h)
+	}
+	state := &userMessageMutationState{owner: h.userID(ctx), routing: h.userStorage, checked: make(map[string]bool), credentials: h.userCredentials != nil}
+	return h.userAccounts.WithUser(ctx, state.owner, func(accounts *config.AccountStore, db *storage.DB) error {
+		state.accounts = accounts
+		return fn(&Handler{db: db, auth: h.auth, userMutationState: state})
+	})
 }

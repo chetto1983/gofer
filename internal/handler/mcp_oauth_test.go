@@ -82,6 +82,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if err != nil || user == nil {
 		t.Fatal(err)
 	}
+	signedIn := mcpOwnerSession(t, h, true)
 	authorize := func(method string, values url.Values) *httptest.ResponseRecorder {
 		var req *http.Request
 		if method == http.MethodGet {
@@ -91,6 +92,8 @@ func TestMCPOAuthFlow(t *testing.T) {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		req.AddCookie(signedIn)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
 		rec := httptest.NewRecorder()
 		h.handleOAuthAuthorize(rec, req)
 		return rec
@@ -103,8 +106,15 @@ func TestMCPOAuthFlow(t *testing.T) {
 		// The attribute, not a checked: style in its class.
 		return regexp.MustCompile(`\schecked[\s/>]`).MatchString(re.FindString(page.Body.String()))
 	}
-	if page.Code != 200 || !checked("mail.read") || !checked("mail.send") || checked("accounts.manage") {
+	if page.Code != 200 || !checked("mail.read") || !checked("mail.send") || checked("accounts.manage") ||
+		!strings.Contains(page.Body.String(), "/assets/js/mcp-mailboxes.js") || !mcpInputDisabled(t, page.Body.String(), "data-mcp-mailbox=") {
 		t.Fatalf("consent page = %d\n%s", page.Code, page.Body.String())
+	}
+	// It shows where the app leads, and that no app from there was allowed
+	// before: the name is the app's own choice.
+	place := regexp.MustCompile(`(?s)data-mcp-consent-place.*?font-semibold[^>]*>([^<]*)<`).FindStringSubmatch(page.Body.String())
+	if len(place) != 2 || place[1] != "claude.example" || !strings.Contains(page.Body.String(), "data-mcp-consent-new") {
+		t.Fatalf("consent page doesn't say where the new app leads:\n%s", page.Body.String())
 	}
 	// A redirect it did not register is never followed.
 	evil := url.Values{}
@@ -148,6 +158,23 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if status, out := postForm("/oauth/token", exchange); status != 400 || out["error"] != "invalid_grant" {
 		t.Fatalf("code used twice = %d %+v", status, out)
 	}
+	// Once allowed, an app leading to the same place is no longer new,
+	// even registered again; one leading elsewhere still is.
+	for redirect, isNew := range map[string]bool{"https://claude.example/callback": false, "https://notes.example/callback": true} {
+		again, _ := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Claude","redirect_uris":["`+redirect+`"]}`))
+		var reg map[string]any
+		_ = json.NewDecoder(again.Body).Decode(&reg)
+		again.Body.Close()
+		visit := url.Values{}
+		for k, v := range query {
+			visit[k] = v
+		}
+		visit.Set("client_id", reg["client_id"].(string))
+		visit.Set("redirect_uri", redirect)
+		if page := authorize(http.MethodGet, visit); page.Code != 200 || strings.Contains(page.Body.String(), "data-mcp-consent-new") != isNew {
+			t.Fatalf("consent page for %s: new-app notice shown %v, want %v", redirect, !isNew, isNew)
+		}
+	}
 	// A code that comes again revokes what it was traded for (RFC 6749
 	// 4.1.2): someone else may have it.
 	if _, err := db.VerifyMCPToken(t.Context(), access, time.Now()); err == nil {
@@ -173,13 +200,11 @@ func TestMCPOAuthFlow(t *testing.T) {
 		t.Fatal("sent without the scope the user left out")
 	}
 
-	// Refresh turns the refresh token over.
+	// Refresh turns the refresh token over. (Presenting the old one again
+	// ends the grant: TestRefreshTokenUsedAgainEndsItsGrant.)
 	status, renewed := postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID}})
 	if status != 200 || renewed["refresh_token"] == refresh || renewed["access_token"] == "" {
 		t.Fatalf("refresh = %d %+v", status, renewed)
-	}
-	if status, _ := postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID}}); status != 400 {
-		t.Fatalf("old refresh token still works: %d", status)
 	}
 
 	// The app shows in Settings, and revoking it there signs it out.
@@ -187,8 +212,26 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if err != nil || len(grants) != 1 || grants[0].ClientName != "Claude" {
 		t.Fatalf("grants = %+v %v", grants, err)
 	}
-	if err := db.RevokeOAuthGrant(t.Context(), "owner", grants[0].ID); err != nil {
-		t.Fatal(err)
+	revoke := func() int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/grants/"+grants[0].ID+"/revoke", nil)
+		req.SetPathValue("id", grants[0].ID)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		rec := httptest.NewRecorder()
+		h.handleRevokeMCPGrant(rec, req)
+		return rec.Code
+	}
+	if code := revoke(); code != http.StatusOK {
+		t.Fatalf("revoke the app = %d", code)
+	}
+	// Each time the app was allowed shows in sign-in activity, and so does
+	// revoking it, once: revoking it again changes nothing.
+	if code := revoke(); code != http.StatusNotFound {
+		t.Fatalf("revoke the app again = %d", code)
+	}
+	if events := mcpAccessEvents(t, h); events[goferauth.AuthEventAIAppAllowed] != 3 || events[goferauth.AuthEventAIAppRevoked] != 1 {
+		t.Fatalf("AI access events = %v", events)
 	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	req.Header.Set("Authorization", "Bearer "+renewed["access_token"].(string))
@@ -198,5 +241,112 @@ func TestMCPOAuthFlow(t *testing.T) {
 	after.Body.Close()
 	if after.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked app still works: %d %s", after.StatusCode, body)
+	}
+}
+
+// Allowing an app takes a recent verification, as the security settings
+// do. Without one, Allow gives no code and the page leads to the Security
+// page's verification, which leads back to the same request.
+func TestMCPOAuthAllowNeedsRecentVerification(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	client, err := db.RegisterOAuthClient(t.Context(), "Notes app", []string{"https://notes.example.com/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := h.auth.GetUserByID(t.Context(), "owner")
+	if err != nil || user == nil {
+		t.Fatal(err)
+	}
+	_, challenge := oauthPKCE()
+	query := url.Values{"client_id": {client.ID}, "redirect_uri": {"https://notes.example.com/callback"}, "response_type": {"code"},
+		"state": {"abc"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "scope": {"mail.read"}}
+	authorize := func(session *http.Cookie, method string, values url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var req *http.Request
+		if method == http.MethodGet {
+			req = httptest.NewRequest(method, "/oauth/authorize?"+values.Encode(), nil)
+		} else {
+			req = httptest.NewRequest(method, "/oauth/authorize", strings.NewReader(values.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		req = req.WithContext(goferauth.ContextWithUser(req.Context(), user))
+		req.AddCookie(session)
+		rec := httptest.NewRecorder()
+		h.handleOAuthAuthorize(rec, req)
+		return rec
+	}
+	allow := url.Values{"decision": {"allow"}}
+	for k, v := range query {
+		allow[k] = v
+	}
+
+	stale := mcpOwnerSession(t, h, false)
+	rec := authorize(stale, http.MethodPost, allow)
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), "data-mcp-consent-allow") {
+		t.Fatalf("allow without a recent verification = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	link := regexp.MustCompile(`href="(/settings/security\?return_to=[^"]+)"[^>]*data-mcp-consent-verify-link`).FindStringSubmatch(rec.Body.String())
+	if link == nil {
+		t.Fatalf("no link to verify:\n%s", rec.Body.String())
+	}
+	verify, err := url.Parse(strings.ReplaceAll(link[1], "&amp;", "&"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := url.Parse(securityVerificationReturnTo(verify.Query().Get("return_to")))
+	if err != nil || back.Path != "/oauth/authorize" || back.Query().Get("client_id") != client.ID || back.Query().Get("state") != "abc" || back.Query().Get("scope") != "mail.read" {
+		t.Fatalf("verification leads back to %q (%v)", back, err)
+	}
+
+	rec = authorize(mcpOwnerSession(t, h, true), http.MethodPost, allow)
+	if location, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusFound || location.Query().Get("code") == "" {
+		t.Fatalf("allow after verifying = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// Registering apps and presenting codes or refresh tokens are limited for
+// each address: past the limit the address is told to wait, even with a
+// request that would have been fine.
+func TestMCPOAuthLimitsEachAddress(t *testing.T) {
+	_, _, srv := mcpTestServer(t)
+	savedRegistrations, savedFailures := oauthRegistrations, oauthTokenFailures
+	oauthRegistrations, oauthTokenFailures = newAdminAPIWindow(2), newAdminAPIWindow(2)
+	t.Cleanup(func() { oauthRegistrations, oauthTokenFailures = savedRegistrations, savedFailures })
+
+	register := func() *http.Response {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Notes app","redirect_uris":["https://notes.example/callback"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	for range 2 {
+		if resp := register(); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("register = %d", resp.StatusCode)
+		}
+	}
+	if resp := register(); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("third registration in a minute = %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+
+	token := func(form url.Values) int {
+		t.Helper()
+		resp, err := http.PostForm(srv.URL+"/oauth/token", form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	guess := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gofer_refresh_guess"}, "client_id": {"no-such-client"}}
+	for range 2 {
+		if status := token(guess); status != http.StatusUnauthorized {
+			t.Fatalf("guess = %d", status)
+		}
+	}
+	if status := token(guess); status != http.StatusTooManyRequests {
+		t.Fatalf("third refused try in a minute = %d", status)
 	}
 }

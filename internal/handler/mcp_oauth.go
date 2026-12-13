@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,7 +134,40 @@ func validOAuthRedirect(raw string) bool {
 	}
 }
 
+// The OAuth endpoints anyone may call, limited for each address. They are
+// kept in memory, as the admin API's limits are.
+const (
+	// oauthRegisterRate is how many apps an address may register a minute.
+	oauthRegisterRate = 10
+	// oauthTokenFailureRate is how many refused codes or refresh tokens an
+	// address may present a minute before it's turned away for a while.
+	oauthTokenFailureRate = 30
+)
+
+var (
+	oauthRegistrations = newAdminAPIWindow(oauthRegisterRate)
+	oauthTokenFailures = newAdminAPIWindow(oauthTokenFailureRate)
+)
+
+// oauthClientAddress is the address an OAuth request came from, to limit it.
+func oauthClientAddress(r *http.Request) string {
+	address, _ := httpguard.ClientAddressFromContext(r.Context())
+	return address
+}
+
+// writeOAuthRateLimited turns a request away for wait.
+func writeOAuthRateLimited(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	writeOAuthError(w, http.StatusTooManyRequests, "rate_limited", "too many requests: try again later")
+}
+
 func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		if wait := oauthRegistrations.take(oauthClientAddress(r)); wait > 0 {
+			writeOAuthRateLimited(w, wait)
+			return
+		}
+	}
 	var meta oauthex.ClientRegistrationMetadata
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&meta); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "the registration is not valid JSON")
@@ -151,6 +186,9 @@ func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(meta.ClientName)
 	if name == "" {
 		name = "MCP client"
+	}
+	if _, err := h.db.PruneOAuthClients(r.Context(), time.Now()); err != nil {
+		log.Printf("oauth: forget unused clients: %v", err)
 	}
 	client, err := h.db.RegisterOAuthClient(r.Context(), name, meta.RedirectURIs)
 	if err != nil {
@@ -252,6 +290,14 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		fatal(i18n.T(ctx, "mcp.consent.not_signed_in"))
 		return
 	}
+	if h.mcpNeedsVerification(r) {
+		// Verification leads back to this page, as the client asked for it.
+		back := url.Values{"scope": {q.Scope}}
+		for name, value := range q.hidden() {
+			back.Set(name, value)
+		}
+		page.VerifyURL = mcpVerifyURL(httpguard.OAuthAuthorizePath + "?" + back.Encode())
+	}
 
 	if r.Method == http.MethodPost {
 		if r.PostFormValue("decision") != "allow" {
@@ -261,6 +307,9 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		scopes := validMCPScopes(r.PostForm["scope"])
 		mailboxes, mailboxErr := h.mcpChosenMailboxes(ctx, user.ID, mcpFormAllMailboxes(r.PostForm), r.PostForm["mailbox"])
 		switch {
+		case page.VerifyURL != "":
+			// Allowed without a recent verification: the page below asks
+			// for one, and no code is given.
 		case len(scopes) == 0:
 			page.Error = i18n.T(ctx, "settings.mcp.scope_required")
 		case mailboxErr != nil:
@@ -269,7 +318,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			code, err := h.db.CreateOAuthCode(ctx, storage.OAuthCode{
 				ClientID: client.ID, UserID: user.ID, RedirectURI: q.RedirectURI, Scopes: scopes, Mailboxes: mailboxes,
 				CodeChallenge: q.CodeChallenge, Resource: q.Resource,
-			})
+			}, h.mcpAccessAudit(r, goferauth.AuthEventAIAppAllowed))
 			if err != nil {
 				log.Printf("oauth: create code: %v", err)
 				fail("server_error", "the authorization could not be saved")
@@ -296,6 +345,15 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(q.RedirectURI); err == nil {
 		page.RedirectTo = u.Scheme + "://" + u.Host
 	}
+	// Anyone can register an app under any name, so the page shows where
+	// it really leads, and says so when no app from there was allowed yet.
+	page.RedirectPlace = storage.OAuthRedirectPlace(q.RedirectURI)
+	if known, err := h.db.OAuthPlaceAllowedBefore(ctx, user.ID, page.RedirectPlace); err != nil {
+		log.Printf("oauth: check apps allowed before: %v", err)
+		page.NewApp = true
+	} else {
+		page.NewApp = !known
+	}
 	page.CSRF = goferauth.CSRFToken(ctx, http.MethodPost, httpguard.OAuthAuthorizePath)
 	page.UserName = user.Name
 	if page.UserName == "" {
@@ -317,6 +375,14 @@ func pkceMatches(verifier, challenge string) bool {
 }
 
 func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
+	address := oauthClientAddress(r)
+	if wait := oauthTokenFailures.wait(address); wait > 0 {
+		writeOAuthRateLimited(w, wait)
+		return
+	}
+	// Each refusal of a client, code or refresh token counts against the
+	// address, so guessing them is slow.
+	w = &oauthFailureCounter{ResponseWriter: w, address: address}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "the request is not a form")
@@ -362,6 +428,9 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		}
 	case "refresh_token":
 		tokens, err = h.db.RefreshOAuthGrant(ctx, r.PostFormValue("refresh_token"), client.ID, now)
+		if errors.Is(err, storage.ErrOAuthRefreshReused) {
+			log.Printf("oauth: %q (%s) presented a replaced refresh token; its access was ended", client.Name, client.ID)
+		}
 		if errors.Is(err, storage.ErrOAuthInvalidGrant) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is unknown, expired or revoked")
 			return
@@ -382,6 +451,20 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		"refresh_token": tokens.RefreshToken,
 		"scope":         strings.Join(tokens.Scopes, " "),
 	})
+}
+
+// oauthFailureCounter counts an answer refusing a client or grant against
+// the address it went to.
+type oauthFailureCounter struct {
+	http.ResponseWriter
+	address string
+}
+
+func (c *oauthFailureCounter) WriteHeader(status int) {
+	if status == http.StatusBadRequest || status == http.StatusUnauthorized {
+		oauthTokenFailures.add(c.address)
+	}
+	c.ResponseWriter.WriteHeader(status)
 }
 
 func (h *Handler) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {

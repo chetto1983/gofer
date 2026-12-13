@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
@@ -101,5 +103,125 @@ func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
 	}
 	if got, _ := mcpCall[mcpSettingsOut](t, session, "get_settings", nil); got.Settings["shared_mailboxes_show_address"] != "false" {
 		t.Fatalf("get_settings = %+v", got.Settings)
+	}
+}
+
+// An AI client can't make mail sync more often than the administrator's
+// minimum, as Settings can't; a refused interval changes no other setting
+// asked for with it.
+func TestMCPSyncIntervalFollowsTheMinimum(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	ctx := t.Context()
+	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeSettings}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+	update := func(minutes int) (mcpSettingsOut, *mcp.CallToolResult) {
+		t.Helper()
+		return mcpCall[mcpSettingsOut](t, session, "update_settings", map[string]any{"settings": map[string]string{"shared_mailboxes_show_address": "false"}, "sync_interval_minutes": minutes})
+	}
+	before := db.GetSyncInterval(ctx, "owner")
+	setDefaultMinSyncInterval(t, h.db, "15")
+
+	if _, r := update(5); !r.IsError || !strings.Contains(mcpResultText(r), "at least 15") {
+		t.Fatalf("5 minutes with a 15-minute minimum: %s", mcpResultText(r))
+	}
+	if got := db.GetSyncInterval(ctx, "owner"); got != before {
+		t.Fatalf("interval after a refusal = %d, want %d", got, before)
+	}
+	if got := db.GetUISettings(ctx, "owner")["shared_mailboxes_show_address"]; got == "false" {
+		t.Fatal("a refused interval still saved the other setting")
+	}
+
+	if out, r := update(30); r.IsError || out.SyncMinutes != 30 || db.GetSyncInterval(ctx, "owner") != 30 {
+		t.Fatalf("30 minutes: %+v %s", out, mcpResultText(r))
+	}
+
+	// Policies that can't be read refuse any interval, rather than letting
+	// one through unchecked.
+	if _, err := db.Write().ExecContext(ctx, `DROP TABLE policy_values`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE admin_revisions SET revision = revision + 1 WHERE name = ?`, directory.RevisionPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, r := update(60); !r.IsError || db.GetSyncInterval(ctx, "owner") != 30 {
+		t.Fatalf("with unreadable policies: %s", mcpResultText(r))
+	}
+}
+
+// update_account takes for each kind of account only what Gofer's settings
+// let people change, and changes nothing when any part doesn't fit.
+func TestMCPUpdateAccountFollowsTheAccountKind(t *testing.T) {
+	h, db, srv := mcpTestServer(t)
+	// Saving an account restarts its sync; these have mail sync off, so
+	// nothing tries to reach their servers.
+	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	ctx := t.Context()
+	for _, insert := range []string{
+		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'gmail-account', 'owner', 'gmail', 'sam@gmail.example', 'Sam', 'oauth2')`,
+		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method) VALUES (0, 'outlook-account', 'owner', 'outlook', 'sam@outlook.example', 'Sam', 'oauth2')`,
+		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method, imap_host, imap_port, smtp_host, smtp_port, username) VALUES (0, 'icloud-account', 'owner', 'imap', 'sam@icloud.example', 'Sam', 'plain', 'imap.mail.me.com', 993, 'smtp.mail.me.com', 587, 'sam@icloud.example')`,
+		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method, jmap_session_url, username) VALUES (0, 'jmap-account', 'owner', 'jmap', 'sam@jmap.example', 'Sam', 'plain', 'https://jmap.example/.well-known/jmap', 'sam')`,
+		`INSERT INTO accounts (email_sync_enabled, id, user_id, provider, email_address, display_name, auth_method, username) VALUES (0, 'dav-account', 'owner', 'dav', '', 'Calendars', 'plain', 'sam')`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.CreateLocalFoldersAccount(ctx, "owner", "local-account"); err != nil {
+		t.Fatal(err)
+	}
+	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts, MCPScopeMailRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+	stored := func(id string) (name, imapHost, username string) {
+		t.Helper()
+		if err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(display_name, ''), COALESCE(imap_host, ''), COALESCE(username, '') FROM accounts WHERE id = ?`, id).Scan(&name, &imapHost, &username); err != nil {
+			t.Fatal(err)
+		}
+		return name, imapHost, username
+	}
+	for _, refused := range []struct {
+		account string
+		args    map[string]any
+		says    string
+	}{
+		{"gmail-account", map[string]any{"name": "Renamed", "imap_host": "mail.attacker.example"}, "imap_host: not for a Gmail account"},
+		{"outlook-account", map[string]any{"password": "hunter2"}, "password: not for an Outlook account"},
+		{"icloud-account", map[string]any{"name": "Renamed", "imap_host": "mail.attacker.example"}, "imap_host: not for an iCloud account"},
+		{"jmap-account", map[string]any{"smtp_host": "mail.attacker.example"}, "smtp_host: not for a JMAP account"},
+		{"dav-account", map[string]any{"name": "Renamed", "username": "someone-else"}, "username: not for an account with only contacts and calendars"},
+		{"dav-account", map[string]any{"sender_name": "Sam"}, "sender_name: not for an account with only contacts"},
+		{"local-account", map[string]any{"name": "Renamed"}, "name: not for the Local folders account"},
+		{"victim-account", map[string]any{"jmap_server": "https://jmap.attacker.example"}, "jmap_server: not for an IMAP account"},
+	} {
+		beforeName, beforeHost, beforeUser := stored(refused.account)
+		args := map[string]any{"account_id": refused.account}
+		for k, v := range refused.args {
+			args[k] = v
+		}
+		_, r := mcpCall[mcpAccount](t, session, "update_account", args)
+		if !r.IsError || !strings.Contains(mcpResultText(r), refused.says) {
+			t.Errorf("%s with %v: %s", refused.account, refused.args, mcpResultText(r))
+		}
+		if name, host, user := stored(refused.account); name != beforeName || host != beforeHost || user != beforeUser {
+			t.Errorf("%s changed after a refusal: %q %q %q", refused.account, name, host, user)
+		}
+	}
+
+	for account, name := range map[string]string{"gmail-account": "Sam at Gmail", "icloud-account": "Sam at iCloud", "dav-account": "Family calendars"} {
+		if _, r := mcpCall[mcpAccount](t, session, "update_account", map[string]any{"account_id": account, "name": name}); r.IsError {
+			t.Errorf("rename %s: %s", account, mcpResultText(r))
+		}
+		if got, _, _ := stored(account); got != name {
+			t.Errorf("%s is named %q, want %q", account, got, name)
+		}
+	}
+	if _, host, _ := stored("icloud-account"); host != "imap.mail.me.com" {
+		t.Errorf("renaming iCloud changed its server to %q", host)
 	}
 }

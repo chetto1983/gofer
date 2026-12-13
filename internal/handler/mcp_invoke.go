@@ -48,8 +48,12 @@ type mcpResponse struct {
 	Header http.Header
 }
 
-// OK reports a 2xx answer.
-func (r mcpResponse) OK() bool { return r.Status >= 200 && r.Status < 300 }
+// OK reports a 2xx answer that isn't a failure. Gofer's htmx handlers
+// answer some failures with 200, so the page can show them in place,
+// and mark them with an X-Gofer-Status: error header.
+func (r mcpResponse) OK() bool {
+	return r.Status >= 200 && r.Status < 300 && r.Header.Get("X-Gofer-Status") != "error"
+}
 
 // Decode reads a JSON answer into v.
 func (r mcpResponse) Decode(v any) error { return json.Unmarshal(r.Body, v) }
@@ -59,8 +63,7 @@ var htmlTags = regexp.MustCompile(`<[^>]*>`)
 // Err is the handler's refusal as an error a client can read: its JSON
 // "error", or its text without markup.
 func (r mcpResponse) Err() error {
-	// htmlStatus answers a refusal with 200 for HTMX, and says so in a header.
-	if r.OK() && r.Header.Get("X-Gofer-Status") != "error" {
+	if r.OK() {
 		return nil
 	}
 	var payload struct {
@@ -72,22 +75,15 @@ func (r mcpResponse) Err() error {
 		text = strings.TrimSpace(payload.Error + " " + payload.Message)
 	}
 	if text == "" {
-		text = r.Text()
+		text = strings.Join(strings.Fields(htmlTags.ReplaceAllString(string(r.Body), " ")), " ")
 	}
 	if text == "" {
 		text = http.StatusText(r.Status)
 	}
-	return errors.New(text)
-}
-
-// Text is the handler's answer without markup, for handlers that answer a page
-// with a message rather than JSON.
-func (r mcpResponse) Text() string {
-	text := strings.Join(strings.Fields(htmlTags.ReplaceAllString(string(r.Body), " ")), " ")
 	if len(text) > 600 {
 		text = text[:600] + "…"
 	}
-	return text
+	return errors.New(text)
 }
 
 // SetMCPDispatch sets the routes MCP tools run through: the mux the

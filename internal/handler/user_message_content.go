@@ -12,12 +12,9 @@ import (
 )
 
 // handleUserPrefetchBody downloads a message the reader is likely to open.
-// It yields to requests the reader is waiting on, unless one waits on it.
+// It yields to requests the reader is waiting on.
 func (h *Handler) handleUserPrefetchBody(w http.ResponseWriter, r *http.Request) {
-	if prefetchInBackground(r.Context()) {
-		r = r.WithContext(providerquota.Background(r.Context()))
-	}
-	h.handleUserFetchBody(w, r, false)
+	h.handleUserFetchBody(w, r.WithContext(providerquota.Background(r.Context())), false)
 }
 
 func (h *Handler) handleUserRefetchBody(w http.ResponseWriter, r *http.Request) {

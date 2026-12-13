@@ -2,15 +2,95 @@ package storage
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
-// withoutSharedMailboxes gives a current database the shape of upstream
-// Gofer's schema 161: no shared mailbox columns, tables or index.
+// withoutFlagColors drops what upstream's 165 adds.
+const withoutFlagColors = `ALTER TABLE message_mutations DROP COLUMN target_flag_color; ALTER TABLE message_mutations DROP COLUMN target_flag_copy`
+
+// withoutMCPTables drops what upstream's 164 adds.
+const withoutMCPTables = `DROP TABLE mcp_tokens; DROP TABLE mcp_oauth_codes; DROP TABLE mcp_oauth_spent_refresh; DROP TABLE mcp_oauth_grants; DROP TABLE mcp_oauth_clients`
+
+// forkMCPTablesSQL makes the MCP tables as every build of this fork from
+// v0.25.0-aura.1 to .14 made them at each start, whatever the schema's
+// version: without auth_version, hint and the spent refresh tokens.
+const forkMCPTablesSQL = `
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name TEXT NOT NULL DEFAULT '',
+	token_hash TEXT NOT NULL UNIQUE,
+	scopes TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT 'personal' CHECK (kind IN ('personal', 'oauth')),
+	client_id TEXT NOT NULL DEFAULT '',
+	-- The OAuth grant an access token was issued under (mcp_oauth.go).
+	grant_id TEXT NOT NULL DEFAULT '',
+	-- The mailboxes the token may reach, one key a line; '' for all.
+	mailboxes TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	expires_at DATETIME,
+	last_used_at DATETIME,
+	revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at);
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	redirect_uris TEXT NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+	code_hash TEXT PRIMARY KEY,
+	client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	redirect_uri TEXT NOT NULL,
+	scopes TEXT NOT NULL DEFAULT '',
+	code_challenge TEXT NOT NULL,
+	resource TEXT NOT NULL DEFAULT '',
+	expires_at DATETIME NOT NULL,
+	used_at DATETIME,
+	-- The grant the code was traded for, revoked if it comes again.
+	grant_id TEXT NOT NULL DEFAULT '',
+	mailboxes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+	id TEXT PRIMARY KEY,
+	client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	scopes TEXT NOT NULL DEFAULT '',
+	-- The mailboxes the user let it reach, one key a line; '' for all.
+	mailboxes TEXT NOT NULL DEFAULT '',
+	refresh_hash TEXT NOT NULL UNIQUE,
+	refresh_expires_at DATETIME NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	last_used_at DATETIME,
+	revoked_at DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id, created_at)`
+
+// markSchema leaves version as the only one a database records.
+func markSchema(version int) string {
+	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
+}
+
+// asForkSchema163 gives a current database the shape v0.25.0-aura.7 to .14
+// left: upstream's 162 with the shared mailboxes, marked 163, and the fork's
+// own MCP tables.
+const asForkSchema163 = withoutFlagColors + `; ` + withoutMCPTables + `; ` + forkMCPTablesSQL + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (163)`
+
+// asForkSchema162 gives a current database the shape v0.25.0-aura.5 and .6
+// left: the fork's 163 without upstream's service accounts, marked 162.
+const asForkSchema162 = asForkSchema163 + `; DROP TABLE api_tokens; DROP TABLE service_accounts; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (162)`
+
+// withoutSharedMailboxes drops what upstream's 163 adds: the shared mailbox
+// columns, tables and index.
 const withoutSharedMailboxes = `DROP TABLE shared_mailbox_identities; DROP TABLE shared_mailboxes; DROP INDEX idx_folders_shared_mailbox; ALTER TABLE folders DROP COLUMN shared_mailbox; ALTER TABLE folders DROP COLUMN shared_role`
 
 // withoutAdminRoles drops what upstream's 159 adds.
@@ -24,7 +104,7 @@ const withoutUpstream156To161 = withoutAdminRoles + `; DROP TABLE policy_values;
 // asForkSchema151 gives a current database the shape this fork's earlier
 // builds left: upstream's schema 150 with the shared mailboxes, marked 151,
 // without upstream's 151 action columns and its 152 to 161 additions.
-const asForkSchema151 = withoutUpstream156To161 + `; ALTER TABLE calendar_sources DROP COLUMN chosen_color;
+const asForkSchema151 = asForkSchema162 + `; ` + withoutUpstream156To161 + `; ALTER TABLE calendar_sources DROP COLUMN chosen_color;
 DROP TABLE message_provider_keywords; DROP TABLE retired_keyword_labels;
 ALTER TABLE folders DROP COLUMN mailbox_attributes; ALTER TABLE folders DROP COLUMN flags_metadata_synced;
 ALTER TABLE message_folder_state DROP COLUMN remote_keywords;
@@ -39,7 +119,7 @@ DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (151)`
 // asForkSchema156 gives a current database the shape v0.25.0-aura.4 left:
 // upstream's 155 with the shared mailboxes, marked 156, without upstream's
 // 156 to 161.
-const asForkSchema156 = withoutUpstream156To161 + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (156)`
+const asForkSchema156 = asForkSchema162 + `; ` + withoutUpstream156To161 + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (156)`
 
 // forkSchema156Settings are the administrator's settings a database
 // v0.25.0-aura.4 left holds, in the tables upstream's 157, 160 and 161 move
@@ -66,9 +146,10 @@ var forkSchema156Settings = []string{
 }
 
 // forkDatabase writes a database as one of this fork's earlier builds made
-// it, from that build's schema.sql (testdata), with a shared mailbox, one of
-// its folders and queued changes, and returns its path. The schema 156 one
-// also holds forkSchema156Settings.
+// it, from that build's schema.sql (testdata) and the MCP tables it made at
+// its start, with a shared mailbox, one of its folders, queued changes and an
+// AI client's access, and returns its path. The schema 156 one also holds
+// forkSchema156Settings.
 func forkDatabase(t *testing.T, schemaFile string) string {
 	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("testdata", schemaFile))
@@ -84,9 +165,11 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 	raw.SetMaxOpenConns(1)
 	statements := []string{
 		string(schema),
-		`INSERT INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`,
+		forkMCPTablesSQL,
+		`INSERT INTO users (id, username, username_normalized, name, auth_version) VALUES ('default', 'default', 'default', 'Default', 3)`,
 	}
 	statements = append(statements, forkData("default")...)
+	statements = append(statements, forkMCPData("default")...)
 	if schemaFile == "schema_fork_v156.sql" {
 		statements = append(statements, forkSchema156Settings...)
 	}
@@ -105,6 +188,57 @@ func forkData(owner string) []string {
 		`INSERT INTO messages (id, account_id, internet_message_id, subject) VALUES (1, 'a1', '<lunch@example.com>', 'Lunch on Friday?')`,
 		`INSERT INTO message_mutations (id, account_id, message_id, folder_id, provider_type, kind, target_value) VALUES ('queued', 'a1', 1, 'own', 'imap', 'read', 1)`,
 		`INSERT INTO label_mutation_queue (account_id, message_id, folder_id, provider_type, operation, label_name) VALUES ('a1', 1, 'own', 'keyword', 'add', 'Travel')`,
+	}
+}
+
+// forkMCPData is the AI access the fork fixtures hold for owner: a token made
+// in Settings, limited to two mailboxes and used, one revoked, and an app that
+// signed in, with its access token and a code not traded yet. Each secret is
+// the text its hash is made from.
+func forkMCPData(owner string) []string {
+	return []string{
+		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, mailboxes, created_at, expires_at, last_used_at) VALUES ('t1', '` + owner + `', 'Laptop', '` + HashMCPToken(MCPTokenPrefix+"laptop-secret") + `', 'mail.read mail.send', 'account:a1' || char(10) || 'shared:a1:team@example.com', '2026-12-01 10:00:00', '2126-12-01 10:00:00', '2026-12-02 10:00:00')`,
+		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, revoked_at) VALUES ('t2', '` + owner + `', 'Old', '` + HashMCPToken(MCPTokenPrefix+"old-secret") + `', '2026-12-01 10:00:00')`,
+		`INSERT INTO mcp_oauth_clients (id, name, redirect_uris) VALUES ('c1', 'Notes app', 'https://notes.example.com/callback')`,
+		`INSERT INTO mcp_oauth_grants (id, client_id, user_id, scopes, refresh_hash, refresh_expires_at) VALUES ('g1', 'c1', '` + owner + `', 'mail.read', '` + HashMCPToken("refresh-secret") + `', '2126-12-01 10:00:00')`,
+		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, kind, client_id, grant_id, expires_at) VALUES ('t3', '` + owner + `', 'Notes app', '` + HashMCPToken(MCPTokenPrefix+"access-secret") + `', 'mail.read', 'oauth', 'c1', 'g1', '2126-12-01 10:00:00')`,
+		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, expires_at) VALUES ('` + HashMCPToken("code-secret") + `', 'c1', '` + owner + `', 'https://notes.example.com/callback', 'mail.read', 'challenge', '2126-12-01 10:00:00')`,
+	}
+}
+
+// requireForkMCPDataKept checks that forkMCPData still works: each row kept
+// with its values, the live token accepted with its scopes and mailboxes, the
+// revoked one refused, the app's access token accepted, and its grant live.
+// It changes nothing it checks, so it can run again after another start.
+func requireForkMCPDataKept(t *testing.T, db *DB, owner string) {
+	t.Helper()
+	for query, want := range map[string]int{
+		`SELECT COUNT(*) FROM mcp_tokens`:        3,
+		`SELECT COUNT(*) FROM mcp_oauth_clients`: 1,
+		`SELECT COUNT(*) FROM mcp_oauth_codes`:   1,
+		`SELECT COUNT(*) FROM mcp_oauth_grants`:  1,
+		`SELECT COUNT(*) FROM mcp_tokens WHERE id = 't1' AND name = 'Laptop' AND hint = '' AND last_used_at = '2026-12-02 10:00:00' AND created_at = '2026-12-01 10:00:00'`: 1,
+		`SELECT COUNT(*) FROM mcp_oauth_grants WHERE refresh_hash = '` + HashMCPToken("refresh-secret") + `' AND revoked_at IS NULL`:                                        1,
+		`SELECT COUNT(*) FROM mcp_tokens t JOIN users u ON u.id = t.user_id AND u.auth_version = t.auth_version`:                                                            3,
+		`SELECT COUNT(*) FROM mcp_oauth_codes c JOIN users u ON u.id = c.user_id AND u.auth_version = c.auth_version`:                                                       1,
+		`SELECT COUNT(*) FROM mcp_oauth_grants g JOIN users u ON u.id = g.user_id AND u.auth_version = g.auth_version`:                                                      1,
+	} {
+		if n := countRows(t, db, query); n != want {
+			t.Fatalf("%s = %d, want %d", query, n, want)
+		}
+	}
+	// Within a minute of the token's last use, which is then not recorded
+	// again.
+	ctx, now := t.Context(), time.Date(2026, 12, 2, 10, 0, 30, 0, time.UTC)
+	token, err := db.VerifyMCPToken(ctx, MCPTokenPrefix+"laptop-secret", now)
+	if err != nil || token.UserID != owner || !slices.Equal(token.Scopes, []string{"mail.read", "mail.send"}) || !slices.Equal(token.Mailboxes, []string{"account:a1", "shared:a1:team@example.com"}) {
+		t.Fatalf("kept token = %+v, %v", token, err)
+	}
+	if _, err := db.VerifyMCPToken(ctx, MCPTokenPrefix+"access-secret", now); err != nil {
+		t.Fatal("the app's access token stopped working:", err)
+	}
+	if _, err := db.VerifyMCPToken(ctx, MCPTokenPrefix+"old-secret", now); err == nil {
+		t.Fatal("a revoked token works again")
 	}
 }
 
@@ -151,20 +285,23 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema163 checks that db has everything schema 163 holds that came
-// after upstream's 150: the action columns and indexes (151), upstream's 152
-// to 162 additions, and the shared mailboxes.
-func requireSchema163(t *testing.T, db *DB) {
+// requireSchema166 checks that db has everything schema 166 holds that came
+// after upstream's 150: the action columns and indexes (151) and upstream's
+// 152 to 165 additions.
+func requireSchema166(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 163 {
-		t.Fatalf("schema version = %d, want 163", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 166 {
+		t.Fatalf("schema version = %d, want 166", v)
 	}
 	for table, columns := range map[string][]string{
-		"message_mutations":    mailActionColumns,
+		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),
 		"label_mutation_queue": mailActionColumns,
 		"folders":              {"shared_mailbox", "shared_role", "mailbox_attributes", "flags_metadata_synced"},
 		"message_folder_state": {"remote_keywords"},
 		"calendar_sources":     {"chosen_color"},
+		"mcp_tokens":           {"hint", "auth_version"},
+		"mcp_oauth_codes":      {"auth_version"},
+		"mcp_oauth_grants":     {"auth_version"},
 	} {
 		for _, column := range columns {
 			if countRows(t, db, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column) != 1 {
@@ -193,6 +330,9 @@ func requireSchema163(t *testing.T, db *DB) {
 		{"table", "admin_role_scope_groups"},
 		{"table", "service_accounts"},
 		{"table", "api_tokens"},
+		{"table", "mcp_oauth_spent_refresh"},
+		{"index", "idx_mcp_tokens_grant"},
+		{"index", "idx_mcp_oauth_spent_refresh_grant"},
 	} {
 		if countRows(t, db, `SELECT COUNT(*) FROM sqlite_schema WHERE type = ? AND name = ?`, object.kind, object.name) != 1 {
 			t.Errorf("%s %s is missing", object.kind, object.name)
@@ -287,30 +427,71 @@ func requireForkDataKept(t *testing.T, db *DB) {
 	}
 }
 
-// schemaShape lists db's tables with their columns, and its indexes, in a
-// stable order, to compare two databases' schemas.
-func schemaShape(t *testing.T, db *DB) []string {
+// schemaShape lists what db's schema is made of, in a stable order, to
+// compare two databases' schemas: each column and constraint of a table as
+// its SQL defines it, and each index, trigger and view whole, without
+// comments and spacing. The order of a table's columns is left out, as a
+// migration adds them at the end.
+func schemaShape(t *testing.T, db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) []string {
 	t.Helper()
-	rows, err := db.Read().Query(`SELECT s.type, s.name, COALESCE(c.name, '') FROM sqlite_schema s
-		LEFT JOIN pragma_table_info(s.name) c ON s.type = 'table'
-		WHERE s.type IN ('table', 'index') AND s.name NOT LIKE 'sqlite_%'`)
+	rows, err := db.Query(`SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var shape []string
 	for rows.Next() {
-		var kind, name, column string
-		if err := rows.Scan(&kind, &name, &column); err != nil {
+		var kind, name, definition string
+		if err := rows.Scan(&kind, &name, &definition); err != nil {
 			t.Fatal(err)
 		}
-		shape = append(shape, kind+" "+name+" "+column)
+		definition = schemaCommentPattern.ReplaceAllString(definition, " ")
+		definition = schemaSpacePattern.ReplaceAllString(definition, "")
+		if kind != "table" {
+			shape = append(shape, kind+" "+name+": "+definition)
+			continue
+		}
+		for _, part := range tableParts(definition) {
+			shape = append(shape, kind+" "+name+": "+part)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(shape)
 	return shape
+}
+
+var (
+	schemaCommentPattern = regexp.MustCompile(`--[^\n]*`)
+	schemaSpacePattern   = regexp.MustCompile(`[\s"]+`)
+)
+
+// tableParts splits a CREATE TABLE at the commas between its columns and
+// constraints, with what follows its closing bracket first.
+func tableParts(definition string) []string {
+	open, end := strings.Index(definition, "("), strings.LastIndex(definition, ")")
+	if open < 0 || end < open {
+		return []string{definition}
+	}
+	parts := []string{"options " + definition[end+1:]}
+	depth, start, body := 0, 0, definition[open+1:end]
+	for i, r := range body {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, body[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, body[start:])
 }
 
 func requireSameShape(t *testing.T, got, want []string) {
@@ -329,5 +510,15 @@ func requireSameShape(t *testing.T, got, want []string) {
 
 func freshSchemaShape(t *testing.T) []string {
 	t.Helper()
-	return schemaShape(t, openStorage(t, filepath.Join(t.TempDir(), "fresh.db")))
+	return schemaShape(t, openStorage(t, filepath.Join(t.TempDir(), "fresh.db")).Read())
+}
+
+// freshPath makes a new database and returns its path, with it closed.
+func freshPath(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fresh.db")
+	if err := openStorage(t, path).Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

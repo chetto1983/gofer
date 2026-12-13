@@ -2,13 +2,13 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -106,18 +106,16 @@ var errMCPMailboxNotAllowed = errors.New("this token is not allowed to reach tha
 var errMCPLimitedToken = errors.New("this token is limited to some mailboxes, so it cannot reach contacts or manage accounts or settings, which span every mailbox")
 
 // mcpCheckFolder refuses a folder of a mailbox the token may not reach. A
-// folder of every account ("inbox" and the like) is refused to a limited
-// token unless accountID names an account whose own mailbox it may reach.
-func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID, accountID string) error {
+// folder of every account ("inbox", "starred" and the like) is refused to a
+// limited token even with an account: it holds that account's shared
+// mailboxes too, and Starred every account's starred mail.
+func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) error {
 	p := mcpPolicy(ctx)
 	if !p.Limited() {
 		return nil
 	}
 	if isCombinedFolderID(folderID) {
-		if accountID == "" || !p.Allows(mcpOwnMailboxKey(accountID)) {
-			return errors.New("this token is limited to some mailboxes: give the folder's own ID (list_folders), or account_id for an account whose own mailbox it may reach")
-		}
-		return nil
+		return errors.New("this token is limited to some mailboxes, so it cannot open folders that combine mailboxes: give the folder's own ID (list_folders)")
 	}
 	var folderAccount, mailbox string
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
@@ -220,7 +218,8 @@ func mcpCheckSender(ctx context.Context, account *models.Account, address string
 	return nil
 }
 
-// mcpCheckDraft refuses a draft in a mailbox the token may not reach.
+// mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in
+// a mailbox it may not reach, or one the account doesn't have.
 func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) error {
 	if !mcpPolicy(ctx).Limited() {
 		return nil
@@ -232,7 +231,7 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 			return err
 		}
 		if info == nil {
-			return sql.ErrNoRows
+			return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
 		}
 		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
 		return err
@@ -297,7 +296,9 @@ func (h *Handler) mcpChosenMailboxes(ctx context.Context, userID string, all boo
 	return keys, nil
 }
 
-// mcpMailboxLabels names the mailboxes of keys, for showing a token.
+// mcpMailboxLabels names the mailboxes of keys, for showing a token or an
+// app. A mailbox no longer in Gofer, its account removed or its sharing
+// turned off, is named as removed: its key means nothing to people.
 func (h *Handler) mcpMailboxLabels(ctx context.Context, userID string, keys []string) []string {
 	if len(keys) == 0 {
 		return nil
@@ -312,7 +313,7 @@ func (h *Handler) mcpMailboxLabels(ctx context.Context, userID string, keys []st
 		if name := names[key]; name != "" {
 			out = append(out, name)
 		} else {
-			out = append(out, key)
+			out = append(out, i18n.T(ctx, "settings.mcp.mailbox_removed"))
 		}
 	}
 	return out

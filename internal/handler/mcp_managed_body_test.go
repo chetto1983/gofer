@@ -1,20 +1,17 @@
 package handler
 
 import (
-	"context"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // A message's body is read as the reading pane reads it: with the user's
-// files pinned, at the reader's priority, and a body that can't be read is
-// said so, not replaced by its preview.
+// files pinned, and a body that can't be read or downloaded is said so, not
+// replaced by its preview.
 
 // A reply quotes the message's body. When the body's file can't be read,
 // the reply says so instead of quoting the preview as if it were the body.
@@ -100,32 +97,19 @@ func TestManagedMCPReadsPinTheUsersFiles(t *testing.T) {
 	}
 }
 
-// A body read_message downloads is fetched at the reader's priority, as the
-// reading pane fetches it; the web app's prefetch stays background work.
-func TestManagedMCPReadFetchesTheBodyForAWaitingReader(t *testing.T) {
+// A body that isn't here yet and can't be downloaded is said so: the mail
+// server of this account gives no answer, and the preview is not the body.
+func TestManagedMCPReadSaysWhenTheBodyCantBeDownloaded(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
 	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report")
-	var mu sync.Mutex
-	var fetches []context.Context
-	routes := f.h.mcpDispatch
-	f.h.SetMCPDispatch(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/prefetch-body") {
-			mu.Lock()
-			fetches = append(fetches, r.Context())
-			mu.Unlock()
+	calls := map[string]map[string]any{
+		"read_message":     {"message_id": mailbox.messageIDs[1]},
+		"reply_to_message": {"message_id": mailbox.messageIDs[1], "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
+	}
+	for tool, args := range calls {
+		if _, result := mcpCall[map[string]any](t, alex, tool, args); !result.IsError || !strings.Contains(mcpResultText(result), "couldn't be downloaded") {
+			t.Errorf("%s: %v %s", tool, result.IsError, mcpResultText(result))
 		}
-		routes.ServeHTTP(w, r)
-	}))
-	if _, result := mcpCall[mcpMessage](t, alex, "read_message", map[string]any{"message_id": mailbox.messageIDs[1]}); result.IsError {
-		t.Fatal(mcpResultText(result))
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(fetches) != 1 || prefetchInBackground(fetches[0]) {
-		t.Fatalf("%d fetches; the first in the background: %v", len(fetches), len(fetches) > 0 && prefetchInBackground(fetches[0]))
-	}
-	if !prefetchInBackground(t.Context()) {
-		t.Fatal("the web app's prefetch is not background work")
 	}
 }

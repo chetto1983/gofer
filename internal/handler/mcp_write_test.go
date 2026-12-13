@@ -2,16 +2,19 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
-	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -47,6 +50,7 @@ func mcpWriteSessionFor(t *testing.T, mailboxes []string, scopes ...string) (*Ha
 	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "support-inbox", InternetMessageID: "<ticket@example.net>", FromName: "Customer", FromEmail: "customer@example.net", Subject: "Ticket", Snippet: "Please help", ToRecipients: []storage.Recipient{{Email: "owner@example.com"}}}); err != nil {
 		t.Fatal(err)
 	}
+	mcpSaveTestBodies(t, db)
 	_, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Scopes: scopes, Mailboxes: mailboxes})
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +102,7 @@ func TestMCPSendAsASharedMailbox(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()
 
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"Customer <customer@example.net>"}, "body": "We are on it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it."})
 	if isErr {
 		t.Fatalf("reply: %s", text)
 	}
@@ -144,7 +148,127 @@ func TestMCPSendAsASharedMailbox(t *testing.T) {
 	}
 }
 
-// mcpSaveMessage puts a message in the person's own inbox and returns its ID.
+// Deleting a message already in Trash removes it for good, so it takes
+// confirm, as permanent does; once confirmed it goes.
+func TestMCPDeleteFromTrashNeedsConfirm(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailOrganize)
+	ctx := t.Context()
+	inFolder := func() string {
+		t.Helper()
+		var folder string
+		_ = db.Read().QueryRowContext(ctx, `SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, ticket).Scan(&folder)
+		return folder
+	}
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}}); isErr || inFolder() != "support-trash" {
+		t.Fatalf("delete_messages to Trash: %s, now in %q", text, inFolder())
+	}
+	_, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}})
+	if !isErr || !strings.Contains(text, "confirm") || !strings.Contains(text, ticket) {
+		t.Fatalf("delete from Trash without confirm: %v %s", isErr, text)
+	}
+	if inFolder() != "support-trash" {
+		t.Fatalf("refused delete still removed the message (now in %q)", inFolder())
+	}
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}, "confirm": true}); isErr {
+		t.Fatalf("delete from Trash with confirm: %s", text)
+	}
+	if folder := inFolder(); folder != "" {
+		t.Fatalf("confirmed delete left the message in %q", folder)
+	}
+}
+
+// A short message written only in HTML, whose whole text is its preview, is
+// forwarded with that text, not empty.
+func TestMCPForwardHTMLOnlyMessage(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "body.html")
+	if err := os.WriteFile(path, []byte(`<html><body><p>Please <b>help</b></p></body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET body_text_path = NULL, body_html_path = ? WHERE id = ?`, path, ticket); err != nil {
+		t.Fatal(err)
+	}
+	out, isErr, text := call("forward_message", map[string]any{"message_id": ticket, "to": []string{"sam@example.net"}, "body": "See below."})
+	if isErr {
+		t.Fatalf("forward: %s", text)
+	}
+	send, err := db.GetOutgoingSend(ctx, out["send_id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mime := string(send.MIMEData)
+	for _, want := range []string{"See below.", "Forwarded message", "Please help"} {
+		if !strings.Contains(mime, want) {
+			t.Fatalf("forward lacks %q:\n%s", want, mime)
+		}
+	}
+}
+
+// Tools never act on the first account in place of one they weren't told:
+// a From address of no account needs the account that sends it, and a tool
+// that changes one account needs its ID.
+func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend, MCPScopeAccounts, MCPScopeSettings)
+	ctx := t.Context()
+	sends := func() int {
+		t.Helper()
+		var n int
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM outgoing_sends`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	message := map[string]any{"from": "alex@example.org", "to": []string{"sam@example.net"}, "subject": "Lunch on Friday?", "body": "Are you free?"}
+	if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "account_id") || sends() != 0 {
+		t.Fatalf("sent as an address of no account without its account: %s", text)
+	}
+	message["account_id"] = "victim-account"
+	if _, isErr, text := call("send_message", message); isErr || sends() != 1 {
+		t.Fatalf("send as another address through a given account: %s", text)
+	}
+
+	for tool, args := range map[string]map[string]any{
+		"set_account_services": {"account_id": "", "mail": false},
+		"update_account":       {"account_id": "", "sender_name": "Alex"},
+		"remove_account":       {"account_id": ""},
+		"create_folder":        {"account_id": "", "name": "Receipts"},
+	} {
+		if _, isErr, text := call(tool, args); !isErr || !strings.Contains(text, "account_id is required") {
+			t.Errorf("%s without an account: %s", tool, text)
+		}
+	}
+	accounts, err := db.GetAccounts(ctx, "owner")
+	if err != nil || len(accounts) == 0 || !accounts[0].EmailSyncEnabled {
+		t.Fatalf("accounts after the refusals = %+v, %v", accounts, err)
+	}
+}
+
+// Syncing contacts and calendars says what happened to each, and is an
+// error when nothing synced, rather than reporting success with the
+// failures inside it.
+func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeAccounts)
+	// The account doesn't sync contacts; the calendars, none here, sync.
+	out, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": "victim-account"})
+	result, _ := out["result"].(map[string]any)
+	if isErr || !strings.Contains(fmt.Sprint(result["contacts_error"]), "contact sync") || result["calendars"] == nil || result["calendars"] == "syncing" {
+		t.Fatalf("sync with contacts off: %+v %s", out, text)
+	}
+	// The calendar's saved events can't be read either: nothing synced.
+	if _, err := db.Write().ExecContext(t.Context(), `DROP TABLE calendar_events`); err != nil {
+		t.Fatal(err)
+	}
+	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": "victim-account"}); !isErr || !strings.Contains(text, "contacts:") || !strings.Contains(text, "calendars:") {
+		t.Fatalf("sync where nothing synced: %v %s", isErr, text)
+	}
+	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": ""}); !isErr || !strings.Contains(text, "calendars:") {
+		t.Fatalf("calendar sync that failed: %v %s", isErr, text)
+	}
+}
+
+// mcpSaveMessage puts a message, with its body, in the person's own inbox and
+// returns its ID.
 func mcpSaveMessage(t *testing.T, db *storage.DB, internetID, from string, to, cc []string) string {
 	t.Helper()
 	in := storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-inbox", InternetMessageID: internetID, FromEmail: from, Subject: "Lunch on Friday?", Snippet: "Shall we?"}
@@ -157,6 +281,8 @@ func mcpSaveMessage(t *testing.T, db *storage.DB, internetID, from string, to, c
 	if _, err := db.SaveDraftMessage(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
+	// A reply quotes the message, so its body must be there to read.
+	mcpSaveTestBodies(t, db)
 	id, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", internetID)
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +327,99 @@ func mcpListTools(t *testing.T, scopes ...string) []*mcp.Tool {
 		t.Fatal(err)
 	}
 	return tools.Tools
+}
+
+func TestMCPReplyRecipientsRequired(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	before := mcpWritten(t, db)
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "body": "Sure."}); !isErr || !strings.Contains(text, "validating") || !strings.Contains(text, "recipients") {
+		t.Fatalf("reply without recipients: %v %s", isErr, text)
+	}
+	// null passes the schema; the tool refuses it as it does an empty list.
+	for _, recipients := range []any{nil, []string{}} {
+		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": recipients, "body": "Sure."}); !isErr || !strings.Contains(text, "recipients must be exactly the addresses this reply goes to: customer@example.net") {
+			t.Fatalf("reply with recipients %v: %v %s", recipients, isErr, text)
+		}
+	}
+	if after := mcpWritten(t, db); after != before {
+		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
+	}
+}
+
+func TestMCPReplyRecipientsMismatchRefused(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
+	before := mcpWritten(t, db)
+	// A draft is checked too: sending it later goes to the addresses it holds.
+	for _, draftOnly := range []bool{false, true} {
+		_, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"blake@example.net"}, "body": "Sure.", "draft_only": draftOnly,
+			"attachments": []map[string]any{{"filename": "menu.txt", "content_base64": "aGVsbG8="}}})
+		if !isErr || !strings.Contains(text, "alex@example.net") {
+			t.Fatalf("draft_only %v: %v %s", draftOnly, isErr, text)
+		}
+	}
+	if after := mcpWritten(t, db); after != before {
+		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
+	}
+}
+
+func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com", "casey@example.net"}, []string{"dana@example.net"})
+	before := mcpWritten(t, db)
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net"}, "body": "Sure."}); !isErr || !strings.Contains(text, "dana@example.net") {
+		t.Fatalf("reply to all without its Cc: %v %s", isErr, text)
+	}
+	if after := mcpWritten(t, db); after != before {
+		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
+	}
+	// The user's own address is not one the reply goes to, so naming it
+	// changes nothing.
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net", "dana@example.net", "owner@example.com"}, "body": "Sure."})
+	if isErr {
+		t.Fatalf("reply to all: %s", text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net", "casey@example.net", "dana@example.net"}) {
+		t.Fatalf("queued to %v", got)
+	}
+
+	// A message the user sent is answered to its recipients.
+	sent := mcpSaveMessage(t, db, "<sent@example.com>", "owner@example.com", []string{"blake@example.net"}, nil)
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": sent, "recipients": []string{"owner@example.com"}, "body": "And?"}); !isErr || !strings.Contains(text, "blake@example.net") {
+		t.Fatalf("reply to the user's own message, to the user: %v %s", isErr, text)
+	}
+	out, isErr, text = call("reply_to_message", map[string]any{"message_id": sent, "recipients": []string{"blake@example.net"}, "body": "And?"})
+	if isErr {
+		t.Fatalf("reply to the user's own message: %s", text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"blake@example.net"}) {
+		t.Fatalf("queued to %v", got)
+	}
+}
+
+func TestMCPReplyRecipientsCompareAddressesOnly(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"Alex <ALEX@EXAMPLE.NET>", "alex@example.net"}, "body": "Sure."})
+	if isErr {
+		t.Fatalf("reply: %s", text)
+	}
+	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
+		t.Fatalf("queued to %v", got)
+	}
+}
+
+func TestMCPReplyRecipientsLeaveOutTheCallersCc(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, []string{"dana@example.net"})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net"}, "cc": []string{"Dana <dana@example.net>", "eve@example.org"}, "body": "Sure."})
+	if isErr {
+		t.Fatalf("reply: %s", text)
+	}
+	// Dana, in the reply's Cc and the caller's cc, is in the envelope twice.
+	if got := slices.Compact(mcpQueuedTo(t, db, out)); !slices.Equal(got, []string{"alex@example.net", "dana@example.net", "eve@example.org"}) {
+		t.Fatalf("queued to %v", got)
+	}
 }
 
 func TestMCPSendToolsDeclareRecipientFields(t *testing.T) {
@@ -261,96 +480,14 @@ func TestMCPSaveDraftIsClosedWorld(t *testing.T) {
 	t.Fatal("save_draft is not listed")
 }
 
-func TestMCPReplyRecipientsMismatchRefused(t *testing.T) {
-	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
-	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
-	before := mcpWritten(t, db)
-	// A draft is checked too: sending it later goes to the addresses it holds.
-	for _, draftOnly := range []bool{false, true} {
-		_, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"blake@example.net"}, "body": "Sure.", "draft_only": draftOnly,
-			"attachments": []map[string]any{{"filename": "menu.txt", "content_base64": "aGVsbG8="}}})
-		if !isErr || !strings.Contains(text, "alex@example.net") {
-			t.Fatalf("draft_only %v: %v %s", draftOnly, isErr, text)
-		}
-	}
-	if after := mcpWritten(t, db); after != before {
-		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
-	}
-}
-
-func TestMCPReplyRecipientsCompareAddressesOnly(t *testing.T) {
-	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
-	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"Alex <ALEX@EXAMPLE.NET>", "alex@example.net"}, "body": "Sure."})
+func TestMCPSaveDraftUpdatesADraft(t *testing.T) {
+	_, _, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	draft, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch", "body": "first"})
 	if isErr {
-		t.Fatalf("reply: %s", text)
+		t.Fatalf("save_draft: %s", text)
 	}
-	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
-		t.Fatalf("queued to %v", got)
-	}
-}
-
-func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
-	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
-	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com", "casey@example.net"}, []string{"dana@example.net"})
-	before := mcpWritten(t, db)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net"}, "body": "Sure."}); !isErr || !strings.Contains(text, "dana@example.net") {
-		t.Fatalf("reply to all without its Cc: %v %s", isErr, text)
-	}
-	if after := mcpWritten(t, db); after != before {
-		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
-	}
-	// The user's own address is not one the reply goes to, so naming it
-	// changes nothing.
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net", "dana@example.net", "owner@example.com"}, "body": "Sure."})
-	if isErr {
-		t.Fatalf("reply to all: %s", text)
-	}
-	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net", "casey@example.net", "dana@example.net"}) {
-		t.Fatalf("queued to %v", got)
-	}
-
-	// A message the user sent is answered to its recipients.
-	sent := mcpSaveMessage(t, db, "<sent@example.com>", "owner@example.com", []string{"blake@example.net"}, nil)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": sent, "recipients": []string{"owner@example.com"}, "body": "And?"}); !isErr || !strings.Contains(text, "blake@example.net") {
-		t.Fatalf("reply to the user's own message, to the user: %v %s", isErr, text)
-	}
-	out, isErr, text = call("reply_to_message", map[string]any{"message_id": sent, "recipients": []string{"blake@example.net"}, "body": "And?"})
-	if isErr {
-		t.Fatalf("reply to the user's own message: %s", text)
-	}
-	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"blake@example.net"}) {
-		t.Fatalf("queued to %v", got)
-	}
-}
-
-func TestMCPReplyRecipientsRequired(t *testing.T) {
-	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
-	before := mcpWritten(t, db)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "body": "Sure."}); !isErr || !strings.Contains(text, "validating") || !strings.Contains(text, "recipients") {
-		t.Fatalf("reply without recipients: %v %s", isErr, text)
-	}
-	// null passes the schema; the tool refuses it as it does an empty list.
-	for _, recipients := range []any{nil, []string{}} {
-		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": recipients, "body": "Sure."}); !isErr || !strings.Contains(text, "recipients must be exactly the addresses this reply goes to: customer@example.net") {
-			t.Fatalf("reply with recipients %v: %v %s", recipients, isErr, text)
-		}
-	}
-	if after := mcpWritten(t, db); after != before {
-		t.Fatalf("a refused reply wrote %d messages or sends", after-before)
-	}
-}
-
-func TestMCPReplyRecipientsLeaveOutTheCallersCc(t *testing.T) {
-	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
-	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, []string{"dana@example.net"})
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "reply_all": true, "recipients": []string{"alex@example.net"}, "cc": []string{"Dana <dana@example.net>", "eve@example.org"}, "body": "Sure."})
-	if isErr {
-		t.Fatalf("reply: %s", text)
-	}
-	// Dana, in the reply's Cc and the caller's cc, is in the envelope twice.
-	if got := slices.Compact(mcpQueuedTo(t, db, out)); !slices.Equal(got, []string{"alex@example.net", "dana@example.net", "eve@example.org"}) {
-		t.Fatalf("queued to %v", got)
+	if again, isErr, text := call("save_draft", map[string]any{"draft_id": draft["draft_id"], "to": []string{"blake@example.net"}, "subject": "Lunch", "body": "second"}); isErr || again["draft_id"] != draft["draft_id"] {
+		t.Fatalf("update the draft: %+v %s", again, text)
 	}
 }
 
@@ -423,16 +560,5 @@ func TestMCPSaveDraftRefusesADraftQueuedWhileSaving(t *testing.T) {
 	}
 	if got := mcpQueuedTo(t, db, out); !slices.Equal(got, []string{"alex@example.net"}) {
 		t.Fatalf("the waiting send now goes to %v", got)
-	}
-}
-
-func TestMCPSaveDraftUpdatesADraft(t *testing.T) {
-	_, _, _, call := mcpWriteSession(t, MCPScopeMailSend)
-	draft, isErr, text := call("save_draft", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch", "body": "first"})
-	if isErr {
-		t.Fatalf("save_draft: %s", text)
-	}
-	if again, isErr, text := call("save_draft", map[string]any{"draft_id": draft["draft_id"], "to": []string{"blake@example.net"}, "subject": "Lunch", "body": "second"}); isErr || again["draft_id"] != draft["draft_id"] {
-		t.Fatalf("update the draft: %+v %s", again, text)
 	}
 }

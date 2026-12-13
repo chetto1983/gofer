@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -149,7 +150,7 @@ func mcpFlattenFolders(accountID string, folders []models.Folder, parentID, pare
 // set (an unknown one is an error).
 func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]models.Account, error) {
 	var accounts []models.Account
-	err := h.withUserDB(ctx, userID, func(db *storage.DB) error {
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error
 		accounts, err = db.GetAccounts(ctx, userID)
 		return err
@@ -168,17 +169,17 @@ func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]
 	return nil, errors.New("no account with that ID (see list_accounts)")
 }
 
-// mcpAccountByID is the caller's account a tool acts on. An empty ID is
-// refused: given to mcpAccounts, it would mean every account.
-func (h *Handler) mcpAccountByID(ctx context.Context, userID, accountID string) (*models.Account, error) {
+// mcpOneAccount is the account a tool that acts on one account was given.
+// An empty account_id is refused rather than taken as the first account.
+func (h *Handler) mcpOneAccount(ctx context.Context, userID, accountID string) (models.Account, error) {
 	if strings.TrimSpace(accountID) == "" {
-		return nil, errors.New("account_id is required: find it with list_accounts")
+		return models.Account{}, errors.New("account_id is required: give the ID of the account to change (see list_accounts)")
 	}
 	accounts, err := h.mcpAccounts(ctx, userID, accountID)
 	if err != nil {
-		return nil, err
+		return models.Account{}, err
 	}
-	return &accounts[0], nil
+	return accounts[0], nil
 }
 
 type mcpListAccountsIn struct{}
@@ -379,7 +380,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpMessagePage{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, folderID, strings.TrimSpace(in.AccountID)); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
 				return nil, mcpMessagePage{}, err
 			}
 			filters := models.EmailFilters{
@@ -467,7 +468,12 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			if err != nil || msgID <= 0 {
 				return nil, mcpMessage{}, errors.New("message_id is a message ID from list_messages or search_messages")
 			}
-			if err := h.mcpEnsureBody(ctx, userID, msgID); err != nil {
+			// A token limited to some mailboxes may not even make Gofer
+			// download a message of another.
+			if err := h.mcpCheckMessage(ctx, userID, msgID); err != nil {
+				return nil, mcpMessage{}, err
+			}
+			if err := h.mcpFetchBody(ctx, userID, msgID); err != nil {
 				return nil, mcpMessage{}, err
 			}
 			var email *models.Email
@@ -478,10 +484,11 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID); err != nil || email == nil {
 					return err
 				}
-				// A body that can't be read leaves the text the message has.
-				if raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID); err == nil {
-					html = string(raw)
+				raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID)
+				if err != nil {
+					return fmt.Errorf("load the message's body: %w", err)
 				}
+				html = string(raw)
 				return nil
 			})
 			if err != nil {
@@ -489,9 +496,6 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			if email == nil {
 				return nil, mcpMessage{}, errors.New("no message with that ID")
-			}
-			if err := h.mcpCheckMessage(ctx, userID, msgID); err != nil {
-				return nil, mcpMessage{}, err
 			}
 			out := mcpMessage{
 				mcpMessageSummary: mcpSummary(*email),
@@ -515,6 +519,46 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 		})
 }
 
+// mcpFetchBody downloads a message's body the first time it is read, as the
+// reading pane does, and says why when it can't: too large to download
+// here, or the mail server didn't give it.
+func (h *Handler) mcpFetchBody(ctx context.Context, userID string, msgID int64) error {
+	var info *storage.MessageFetchInfo
+	fetched := false
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		if fetched = db.IsBodyFetchedInternal(ctx, msgID); fetched {
+			return nil
+		}
+		var err error
+		if info, err = db.GetMessageFetchInfoForUser(ctx, msgID, userID); err != nil {
+			return fmt.Errorf("load the message: %w", err)
+		}
+		return nil
+	})
+	if err != nil || fetched {
+		return err
+	}
+	if info == nil {
+		return errors.New("no message with that ID")
+	}
+	// In managed mode the message is in the caller's own store, which the
+	// reading pane downloads into through userIMAP.
+	if h.userIMAP != nil {
+		err = h.userIMAP.EnsureBody(ctx, userID, msgID)
+	} else {
+		err = h.ensureBodyFetched(message.WithDownloadLimit(ctx, message.AutoDownloadMaxBytes), msgID, info.AccountID)
+	}
+	var tooLarge *message.TooLargeError
+	if errors.As(err, &tooLarge) {
+		_, text, _ := messageTooLargeFailure(tooLarge)
+		return errors.New(text)
+	}
+	if err != nil {
+		return fmt.Errorf("the message's body couldn't be downloaded from the mail server: %w", err)
+	}
+	return nil
+}
+
 // mcpAllowedFolders keeps the folders of the mailboxes the token may reach.
 func mcpAllowedFolders(ctx context.Context, folders []mcpFolder) []mcpFolder {
 	policy := mcpPolicy(ctx)
@@ -536,7 +580,7 @@ func mcpAllowedFolders(ctx context.Context, folders []mcpFolder) []mcpFolder {
 func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []string, accountID string) ([]string, error) {
 	if len(asked) > 0 {
 		for _, id := range asked {
-			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(id), ""); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(id)); err != nil {
 				return nil, err
 			}
 		}
@@ -578,11 +622,12 @@ func (h *Handler) mcpAccountDetails(ctx context.Context, a models.Account) mcpAc
 	}
 	if !policy.Limited() {
 		var off map[string]bool
-		if err := h.withUserDB(ctx, h.userID(ctx), func(db *storage.DB) error {
+		err := h.withMCPStore(ctx, func(db *storage.DB) error {
 			var err error
 			off, err = db.DisabledSharedMailboxes(ctx, a.ID)
 			return err
-		}); err == nil {
+		})
+		if err == nil {
 			for address := range off {
 				view.SharedMailboxesOff = append(view.SharedMailboxesOff, address)
 			}

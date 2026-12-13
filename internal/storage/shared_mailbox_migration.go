@@ -1,10 +1,8 @@
 package storage
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
-	"time"
 )
 
 // sharedMailboxTablesSQL holds what shared mailboxes need besides the two
@@ -37,54 +35,11 @@ CREATE TABLE IF NOT EXISTS shared_mailbox_identities (
 	UNIQUE (account_id, mailbox_email)
 );`
 
-// ensurePolicyTables adds upstream's policy tables (policy_migration.go)
-// where they are missing, without marking a version. The builds of this
-// fork that marked shared mailboxes 156 left a database at 156 without
-// them, so upstream's 156 skips it, while its 157, 160 and 161 still run
-// and move the allowed mail lists, the server exceptions and who the
-// proxies are for into them. 157 is the first of those, so this runs before
-// it.
-func ensurePolicyTables(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(policyTablesSQL); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // migrateV162ToV163 adds shared mailboxes: the shared mailbox a folder is in
 // and its role there, and the shared_mailboxes and shared_mailbox_identities
 // tables. Both tables start empty; the next folder sync fills them.
-//
-// Earlier builds of this fork numbered shared mailboxes 151, 156, then 162,
-// all numbers upstream Gofer later took. A database those builds made
-// skipped upstream's migration of that number, so this one adds what those
-// migrations add where it is missing: the action columns of the mail queues
-// (151, mail_actions.go) and the service accounts and their API tokens
-// (162, service_accounts.go). The shared mailbox objects already there are
-// kept.
-//
-// The repair of a fork-156 database is ensurePolicyTables, which runs before
-// upstream's 157 so that 157, 160 and 161 find the policy tables. This one
-// also creates the policy tables and moves the allowed mail lists (157,
-// once) only as the existence checks the fork's migrations repair by
-// (CONTRIBUTING.md): on a database that reached 161 both find their work
-// done and change nothing. Moving the repair here would run 157 to 161 on a
-// fork-156 database without the tables.
-//
-// Upstream's 159 to 161 need nothing from it: 159 makes the administrator
-// roles from the users table alone, and 160 and 161 find the policy tables
-// that ensurePolicyTables made before 157. Their moves are recorded only
-// when something moved, and Open runs them again each time
-// (moveCopiedServerExceptions, moveCopiedProxyAccess), so nothing is left
-// for this one to redo. Upstream's 162 only creates two empty tables.
 func migrateV162ToV163(db *sql.DB) error {
-	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
@@ -95,18 +50,6 @@ func migrateV162ToV163(db *sql.DB) error {
 	}
 	if version >= 163 {
 		return nil
-	}
-	if err := addMailActionColumnsTx(tx); err != nil {
-		return fmt.Errorf("add mail action columns: %w", err)
-	}
-	if _, err := tx.Exec(serviceAccountTablesSQL); err != nil {
-		return fmt.Errorf("create the service accounts: %w", err)
-	}
-	if _, err := tx.Exec(policyTablesSQL); err != nil {
-		return fmt.Errorf("create policy tables: %w", err)
-	}
-	if err := moveMailListsOnce(ctx, tx, time.Now().UTC()); err != nil {
-		return err
 	}
 	// An older database being upgraded in parts may have no folders yet.
 	folders, err := tableExistsTx(tx, "folders")
@@ -128,7 +71,9 @@ func migrateV162ToV163(db *sql.DB) error {
 			return fmt.Errorf("add folders.%s: %w", column, err)
 		}
 	}
-	// Some old test databases hold a folders table without accounts.
+	// A database migrated from far back in a test may hold a folders table
+	// with no account_id column, as TestMigrateV63AddsProviderSyncProgress
+	// does; the index needs that column.
 	indexable := false
 	if folders {
 		if indexable, err = columnExistsTx(tx, "folders", "account_id"); err != nil {

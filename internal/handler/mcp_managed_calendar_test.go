@@ -299,6 +299,32 @@ func (c *managedCalendar) checkSamFindsNothing(t *testing.T, tool string, args m
 	}
 }
 
+func TestManagedMCPReadsTheOwnersCalendar(t *testing.T) {
+	c := newManagedCalendar(t)
+	window := map[string]any{"from": "2026-12-01", "to": "2026-12-31"}
+	listed, result := mcpCall[mcpEventsOut](t, c.alex, "list_events", window)
+	if result.IsError {
+		t.Fatal(mcpResultText(result))
+	}
+	summaries := map[string]string{}
+	for _, event := range listed.Events {
+		summaries[event.ID] = event.Summary
+	}
+	if summaries["alex-meeting"] != "Planning" || summaries["alex-standup"] != "Standup" {
+		t.Fatalf("Alex's events: %v", summaries)
+	}
+	read, result := mcpCall[mcpEvent](t, c.alex, "read_event", map[string]any{"event_id": "alex-meeting"})
+	if result.IsError || read.Summary != "Planning" || read.Organizer == nil || read.Organizer.Email != "alex@example.com" || len(read.Attendees) != 2 {
+		t.Fatalf("Alex's meeting: %+v %s", read, mcpResultText(result))
+	}
+	listed, result = mcpCall[mcpEventsOut](t, c.sam, "list_events", window)
+	if result.IsError || len(listed.Events) != 0 {
+		t.Fatalf("Sam lists %+v %s", listed.Events, mcpResultText(result))
+	}
+	c.checkSamFindsNothing(t, "read_event", map[string]any{"event_id": "alex-meeting"})
+	c.checkDecoy(t)
+}
+
 func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 	c := newManagedCalendar(t)
 	c.checkSamFindsNothing(t, "update_event", map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
+	"io"
 	"math/rand"
 	"net/url"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/components/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/mail/keywords"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/themebuilder"
@@ -105,14 +107,31 @@ func mailFolderIDIsSpam(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "spam" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsSpam(folder.Role) {
-				return true
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsSpam(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsSpam(folder.SharedRole)))
+}
+
+// mailFolderByID finds an account's folder by id, at any depth, as a shared
+// mailbox's folders sit inside the folder that holds them.
+func mailFolderByID(accounts []models.Account, folderID string) (models.Folder, bool) {
+	var find func([]models.Folder) (models.Folder, bool)
+	find = func(folders []models.Folder) (models.Folder, bool) {
+		for _, folder := range folders {
+			if folder.ID == folderID {
+				return folder, true
+			}
+			if found, ok := find(folder.Children); ok {
+				return found, true
 			}
 		}
+		return models.Folder{}, false
 	}
-	return false
+	for _, account := range accounts {
+		if folder, ok := find(account.Folders); ok {
+			return folder, true
+		}
+	}
+	return models.Folder{}, false
 }
 
 func mailEmailIsSpam(email *models.Email) bool {
@@ -147,8 +166,9 @@ func mailEmailIsArchived(email *models.Email) bool {
 // MailLabelOption is a label in the Labels dialog, with how many of the
 // emails have it.
 type MailLabelOption struct {
-	Name  string
-	State string
+	Name      string
+	State     string
+	FlagColor keywords.FlagColor
 }
 
 const (
@@ -225,14 +245,8 @@ func mailFolderIDIsTrash(folderID string, accounts []models.Account) bool {
 	if strings.TrimSpace(folderID) == "trash" {
 		return true
 	}
-	for _, account := range accounts {
-		for _, folder := range account.Folders {
-			if folder.ID == folderID && mailRoleIsTrash(folder.Role) {
-				return true
-			}
-		}
-	}
-	return false
+	folder, ok := mailFolderByID(accounts, folderID)
+	return ok && (mailRoleIsTrash(folder.Role) || (folder.SharedMailbox != "" && mailRoleIsTrash(folder.SharedRole)))
 }
 
 func mailEmailIsTrash(email *models.Email) bool {
@@ -588,6 +602,9 @@ func folderHasActiveDescendant(folder models.Folder, activeFolder string) bool {
 }
 
 func unifiedHasActiveFolder(activeFolder string, settings map[string]string, filters models.EmailFilters) bool {
+	if sidebarFlagColorMatch(filters, "") {
+		return true
+	}
 	if sidebarUnifiedHasActiveTag(filters) {
 		return true
 	}
@@ -711,6 +728,45 @@ func sidebarTagBaseFolder(activeFolder string) string {
 	return folder
 }
 
+func hasFlagColorAccounts(accounts []models.Account) bool {
+	for _, account := range accounts {
+		if account.EmailSyncEnabled && !account.Hidden && !account.IsDeleting && storage.SupportsFlagColors(account.Provider) {
+			return true
+		}
+	}
+	return false
+}
+
+type sidebarFlagColorsKey struct{}
+
+// WithSidebarFlagColors supplies the colors present in the unified search scope.
+func WithSidebarFlagColors(ctx context.Context, colors []keywords.FlagColor) context.Context {
+	return context.WithValue(ctx, sidebarFlagColorsKey{}, colors)
+}
+
+func sidebarFlagColors(ctx context.Context) []keywords.FlagColor {
+	colors, _ := ctx.Value(sidebarFlagColorsKey{}).([]keywords.FlagColor)
+	return colors
+}
+
+func mailFlagStarLabel(ctx context.Context, color keywords.FlagColor) string {
+	label := i18n.T(ctx, "mail.actions.unstar")
+	if color.Valid() {
+		label += " · " + i18n.T(ctx, "mail.flag_color."+color.Key())
+	}
+	return label
+}
+
+func sidebarFlagColorURL(folderID string, color keywords.FlagColor, accountID string) templ.SafeURL {
+	values := url.Values{"scope": {string(models.MailSearchAll)}, "flag_color": {color.Key()},
+		"exclude_spam_trash": {"1"}, "search_from": {sidebarTagBaseFolder(folderID)}}
+	if accountID != "" {
+		values.Set("scope", string(models.MailSearchAccount))
+		values.Set("scope_account_id", accountID)
+	}
+	return templ.SafeURL("/mail/search?" + values.Encode())
+}
+
 // sidebarTagFilterURL lists a tag's mail wherever it is: every folder of the
 // tag's account, or of every account for a unified tag, except Spam and
 // Trash. It is a search, which goes back to folderID when it ends.
@@ -740,7 +796,7 @@ func sidebarTagFilterURL(folderID string, label models.Label, accountID string) 
 
 // sidebarTagActive reports whether the open search is the tag's own list.
 func sidebarTagActive(activeFolder string, filters models.EmailFilters, label models.Label, accountID string) bool {
-	if strings.TrimSpace(activeFolder) != "search" || filters.SearchScope == nil {
+	if strings.TrimSpace(activeFolder) != "search" || filters.SearchScope == nil || filters.RetiredFlagLabel != "" {
 		return false
 	}
 	if !strings.EqualFold(strings.TrimSpace(filters.Tag), strings.TrimSpace(label.Name)) {
@@ -764,6 +820,17 @@ func sidebarAccountHasActiveTag(accountID string, filters models.EmailFilters) b
 
 func sidebarUnifiedHasActiveTag(filters models.EmailFilters) bool {
 	return filters.SearchScope != nil && strings.TrimSpace(filters.Tag) != "" && strings.TrimSpace(filters.TagAccountID) == ""
+}
+
+func sidebarFlagColorMatch(filters models.EmailFilters, accountID string) bool {
+	scope := filters.SearchScope
+	if !filters.FlagColor.Valid() || filters.Tag != "" || scope == nil || !scope.ExcludeSpamTrash {
+		return false
+	}
+	if accountID == "" {
+		return scope.Kind == models.MailSearchAll
+	}
+	return scope.Kind == models.MailSearchAccount && scope.AccountID == accountID
 }
 
 func sidebarTagGroupActive(filters models.EmailFilters, accountID string) bool {
@@ -991,11 +1058,51 @@ func mailListAccountDisplay(accounts []models.Account, accountID string) string 
 	return accountID
 }
 
+// mailListSharedMailboxKey holds, in a list's render context, the shared
+// mailbox of each shared folder, so each card looks its folder up instead of
+// walking every folder of the account.
+type mailListSharedMailboxKey struct{}
+
+// mailListSharedFolder is a shared folder's mailbox, by address and by name.
+type mailListSharedFolder struct{ address, name string }
+
+// mailListSharedMailboxes renders its children with the shared mailbox of
+// each of the accounts' shared folders at hand, for mailListSharedMailbox.
+func mailListSharedMailboxes(accounts []models.Account) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		children := templ.GetChildren(ctx)
+		ctx = templ.ClearChildren(ctx)
+		index := map[string]map[string]mailListSharedFolder{}
+		var add func(accountID string, folders []models.Folder)
+		add = func(accountID string, folders []models.Folder) {
+			for _, folder := range folders {
+				if folder.SharedMailbox != "" {
+					if index[accountID] == nil {
+						index[accountID] = map[string]mailListSharedFolder{}
+					}
+					index[accountID][folder.ID] = mailListSharedFolder{folder.SharedMailbox, sharedmailbox.MailboxName(folder.SharedMailbox, folder.SharedMailboxName, "")}
+				}
+				add(accountID, folder.Children)
+			}
+		}
+		for _, account := range accounts {
+			add(account.ID, account.Folders)
+		}
+		return children.Render(context.WithValue(ctx, mailListSharedMailboxKey{}, index), w)
+	})
+}
+
 // mailListSharedMailbox gives the shared mailbox an email's folder is in,
-// by address and by name, "" for one of the account's own folders.
-func mailListSharedMailbox(accounts []models.Account, email models.Email) (string, string) {
+// by address and by name, "" for one of the account's own folders. Inside
+// mailListSharedMailboxes it looks the folder up; a card rendered on its own
+// walks the account's folders.
+func mailListSharedMailbox(ctx context.Context, accounts []models.Account, email models.Email) (string, string) {
 	if email.FolderID == "" {
 		return "", ""
+	}
+	if index, ok := ctx.Value(mailListSharedMailboxKey{}).(map[string]map[string]mailListSharedFolder); ok {
+		folder := index[email.AccountID][email.FolderID]
+		return folder.address, folder.name
 	}
 	var find func(folders []models.Folder) (string, string)
 	find = func(folders []models.Folder) (string, string) {

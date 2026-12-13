@@ -66,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 163
+const CurrentSchemaVersion = 166
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -99,10 +99,6 @@ func New(dbPath string) (*DB, error) {
 	if err := db.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	if err := ensureMCPTokenSchema(db.write); err != nil {
-		db.Close()
-		return nil, err
 	}
 	if err := repairFolderThreadTriggers(db.write); err != nil {
 		db.Close()
@@ -1262,7 +1258,6 @@ func (db *DB) migrate() error {
 			return fmt.Errorf("migrate v150 to v151: %w", err)
 		}
 	}
-
 	if currentVersion <= 151 {
 		if err := migrateV151ToV152(db.write); err != nil {
 			return fmt.Errorf("migrate v151 to v152: %w", err)
@@ -1280,7 +1275,6 @@ func (db *DB) migrate() error {
 			return fmt.Errorf("migrate v153 to v154: %w", err)
 		}
 	}
-
 	if currentVersion <= 154 {
 		if err := migrateV154ToV155(db.write); err != nil {
 			return fmt.Errorf("migrate v154 to v155: %w", err)
@@ -1341,6 +1335,24 @@ func (db *DB) migrate() error {
 	if currentVersion <= 162 {
 		if err := migrateV162ToV163(db.write); err != nil {
 			return fmt.Errorf("migrate v162 to v163: %w", err)
+		}
+	}
+
+	if currentVersion <= 163 {
+		if err := migrateV163ToV164(db.write); err != nil {
+			return fmt.Errorf("migrate v163 to v164: %w", err)
+		}
+	}
+
+	if currentVersion <= 164 {
+		if err := migrateV164ToV165(db.write); err != nil {
+			return fmt.Errorf("migrate v164 to v165: %w", err)
+		}
+	}
+
+	if currentVersion <= 165 {
+		if err := migrateV165ToV166(db.write); err != nil {
+			return fmt.Errorf("migrate v165 to v166: %w", err)
 		}
 	}
 

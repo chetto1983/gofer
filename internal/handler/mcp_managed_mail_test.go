@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -74,11 +75,7 @@ func (f *managedMCPFixture) seedMailbox(t *testing.T, session *mcp.ClientSession
 			}
 			m.messageIDs = append(m.messageIDs, strconv.FormatInt(id, 10))
 			if i == 0 {
-				path, err := f.h.ownedMailbox.blobStore.StoreBodyText(ctx, account.ID, id, []byte("Shall we try the new place on Friday at noon?"))
-				if err != nil {
-					return err
-				}
-				if err := db.UpdateMessageBodyInternal(ctx, id, path, "", "", subject+" preview", 0); err != nil {
+				if err := f.storeBody(ctx, db, account.ID, id, "Shall we try the new place on Friday at noon?", subject+" preview"); err != nil {
 					return err
 				}
 			}
@@ -129,11 +126,11 @@ func TestManagedMCPReadsTheUsersMail(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, message.Date); err != nil {
 		t.Fatalf("read_message date %q: %v", message.Date, err)
 	}
-	// A body not downloaded yet is fetched through the mode's own route.
-	// The server does not exist, so the message reads as what is stored.
-	report, result := mcpCall[mcpMessage](t, alex, "read_message", map[string]any{"message_id": mailbox.messageIDs[1]})
-	if result.IsError || report.Subject != "Re: the report" {
-		t.Fatalf("read_message without a body = %+v (%s)", report, mcpResultText(result))
+	// A body not downloaded yet is fetched from the mail server first. This
+	// one does not exist, and the answer says so.
+	_, result = mcpCall[mcpMessage](t, alex, "read_message", map[string]any{"message_id": mailbox.messageIDs[1]})
+	if !result.IsError || !strings.Contains(mcpResultText(result), "couldn't be downloaded from the mail server") {
+		t.Fatalf("read_message without a body: %v (%s)", result.IsError, mcpResultText(result))
 	}
 
 	page, result = mcpCall[mcpMessagePage](t, alex, "search_messages", map[string]any{"query": "lunch"})
@@ -193,6 +190,15 @@ func (f *managedMCPFixture) centralDecoy(t *testing.T, m managedMCPMailbox) stri
 	return f.centralDump(t)
 }
 
+// storeBody gives a message the body its mail server would have sent.
+func (f *managedMCPFixture) storeBody(ctx context.Context, db *storage.DB, accountID string, id int64, text, preview string) error {
+	path, err := f.h.ownedMailbox.blobStore.StoreBodyText(ctx, accountID, id, []byte(text))
+	if err != nil {
+		return err
+	}
+	return db.UpdateMessageBodyInternal(ctx, id, path, "", "", preview, 0)
+}
+
 // centralDump is every row the central database holds of mail, calendars
 // and contacts.
 func (f *managedMCPFixture) centralDump(t *testing.T) string {
@@ -237,6 +243,15 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 	message, shared := theirs.messageIDs[4], theirs.messageIDs[2]
 	if shared != mine.messageIDs[2] {
 		t.Fatalf("Alex's messages %v, Sam's %v", theirs.messageIDs, mine.messageIDs)
+	}
+	for _, body := range []struct{ owner, account, message string }{{managedMCPAlex, theirs.accountID, message}, {managedMCPSam, mine.accountID, shared}} {
+		f.inStore(t, body.owner, func(db *storage.DB) error {
+			id, err := strconv.ParseInt(body.message, 10, 64)
+			if err != nil {
+				return err
+			}
+			return f.storeBody(t.Context(), db, body.account, id, "See you then.", "See you then.")
+		})
 	}
 
 	answer := func(tool string, args map[string]any, ids ...string) string {

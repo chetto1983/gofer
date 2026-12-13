@@ -62,7 +62,15 @@ func copyUserStorageMigrationRows(ctx context.Context, sourcePath string, destin
 			if table.Destination == migrationSearch {
 				columns = `rowid,` + columns
 			}
-			query := `INSERT INTO main.` + quoteStoreIdentifier(table.Name) + `(` + columns + `) SELECT ` + columns + ` FROM migration_source.` + quoteStoreIdentifier(table.Name) + ` r WHERE ` + selection
+			values := columns
+			// The MCP tables this fork's earlier builds made have no
+			// auth_version. A copied row takes its user's, as
+			// migrateV165ToV166 gives it.
+			if forkMCPTable(table.Name) && !migrationHasColumn(table, "auth_version") {
+				columns += `,auth_version`
+				values += `,(SELECT u.auth_version FROM migration_source.users u WHERE u.id=r.user_id)`
+			}
+			query := `INSERT INTO main.` + quoteStoreIdentifier(table.Name) + `(` + columns + `) SELECT ` + values + ` FROM migration_source.` + quoteStoreIdentifier(table.Name) + ` r WHERE ` + selection
 			if _, err := tx.ExecContext(ctx, query, migrationSelectionArguments(owner)...); err != nil {
 				return fmt.Errorf("copy migration table %s: %w", table.Name, err)
 			}
