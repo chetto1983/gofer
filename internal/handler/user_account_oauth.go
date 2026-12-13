@@ -109,8 +109,10 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 	var signIn mailauth.MicrosoftSignIn
 	if deviceCode && form["account_id"] != "" {
 		// Its grant's own client signs it in again, which the flow carries
-		// to the save.
-		if signIn, err = h.userCredentials.MicrosoftReconnectFor(r.Context(), owner, form["account_id"]); err != nil {
+		// to the save. Only the mail access button asks for more than the
+		// grant allows.
+		mailAccess := r.FormValue("mail_access") == "1"
+		if signIn, err = h.userCredentials.MicrosoftReconnectFor(r.Context(), owner, form["account_id"], mailAccess); err != nil {
 			log.Printf("routed mailbox OAuth authorize: %v", err)
 			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 			return

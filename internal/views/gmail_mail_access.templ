@@ -12,9 +12,10 @@ import (
 // access. Google refuses to be framed, so Gmail's consent runs in a tab of
 // its own, and Google keeps what was granted before
 // (include_granted_scopes): calendars and contacts stay allowed. Outlook's
-// device sign-in stays in the frame, as its reconnect does, and asks in one
-// consent for sending over SMTP, IMAP and the mailbox settings. returnTo is
-// the page the frame shows once it is done.
+// device sign-in stays in the frame, as its reconnect does, and mail_access
+// asks in one consent for sending over SMTP, IMAP and the mailbox settings,
+// which its plain reconnect does not. returnTo is the page the frame shows
+// once it is done.
 templ MailAccessButton(provider, accountID, email, returnTo string) {
 	<form
 		method="POST"
@@ -32,6 +33,9 @@ templ MailAccessButton(provider, accountID, email, returnTo string) {
 		<input type="hidden" name="return_to" value={ returnTo }/>
 		if provider == "gmail" {
 			@oauthTabField()
+		}
+		if provider == "outlook" {
+			<input type="hidden" name="mail_access" value="1"/>
 		}
 		<button type="submit" class={ accountReconnectButtonClass }>
 			@icon.KeyRound(icon.Props{Class: "size-3.5"})

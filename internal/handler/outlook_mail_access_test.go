@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,11 +17,15 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 	"golang.org/x/oauth2"
 )
 
-const graph = "https://graph.microsoft.com/"
+const (
+	graph        = "https://graph.microsoft.com/"
+	pushedClient = "pushed-client"
+)
 
 var authorizeFormPattern = regexp.MustCompile(`(?s)<form[^>]*action="/api/accounts/oauth2/authorize"[^>]*>.*?</form>`)
 
@@ -29,37 +34,66 @@ type microsoftRequest struct {
 	path, client, grantType, scope string
 }
 
-// pushedOutlookFixture is alice's Outlook account, connected through Gofer's
-// own client, beside the pushed outlook.com app on another client.
+// pushedOutlookFixture is alice's Outlook account beside the pushed
+// outlook.com app, which has a client of its own.
 type pushedOutlookFixture struct {
 	*userOAuthFixture
 	id string
 
 	mu       sync.Mutex
 	requests []microsoftRequest
-	// subject is whose account the next device sign-in names.
-	subject string
-	asked   string
+	// person is whom the next device sign-in names.
+	person string
+	asked  string
+	// added is what a new account's device sign-in asks for.
+	added string
 }
 
-func newPushedOutlookFixture(t *testing.T) *pushedOutlookFixture {
+func newOutlookConsentFixture(t *testing.T) *pushedOutlookFixture {
 	t.Helper()
-	p := &pushedOutlookFixture{subject: "same-subject"}
+	p := &pushedOutlookFixture{person: "person"}
 	p.userOAuthFixture = newUserOAuthFixtureWithConfig(t, p.serveMicrosoft, func(cfg *mailauth.Config) {
 		cfg.MicrosoftDeviceCode = true
 		cfg.MicrosoftClient.Endpoint.DeviceAuthURL = strings.TrimSuffix(cfg.MicrosoftClient.Endpoint.TokenURL, "/token") + "/devicecode"
 	})
-	if err := p.h.userCredentials.PutProviderApp(t.Context(), mailauth.ProviderApp{Provider: mailauth.ProviderAppOutlookCom, ClientID: "pushed-client", Tenant: "consumers"}); err != nil {
+	if err := p.h.userCredentials.PutProviderApp(t.Context(), mailauth.ProviderApp{Provider: mailauth.ProviderAppOutlookCom, ClientID: pushedClient, Tenant: "consumers"}); err != nil {
 		t.Fatal(err)
 	}
+	return p
+}
+
+// newPushedOutlookFixture is the account as the host's import creates it:
+// under the subject the pushed app knows the person by, with no grant yet.
+func newPushedOutlookFixture(t *testing.T) *pushedOutlookFixture {
+	t.Helper()
+	p := newOutlookConsentFixture(t)
+	account, err := p.h.userAccounts.CreateAccount(t.Context(), "alice", providers.OutlookAccountRequest("shared@mail.test", "Device Person", p.subjectFor(pushedClient)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.id = account.ID
+	return p
+}
+
+// newOwnOutlookFixture is the account connected through Gofer's own device
+// sign-in.
+func newOwnOutlookFixture(t *testing.T) *pushedOutlookFixture {
+	t.Helper()
+	p := newOutlookConsentFixture(t)
 	if result := p.devicePoll(t, "alice", p.start(t, "alice", "outlook", "add")); result["status"] != "done" || strings.Contains(result["redirect"], "error") {
 		t.Fatalf("add: %v", result)
 	}
 	p.id = p.accounts(t, "alice")[0].ID
 	p.mu.Lock()
-	p.requests = nil
+	p.added, p.requests = p.asked, nil
 	p.mu.Unlock()
 	return p
+}
+
+// subjectFor is the person's subject as client knows them: Microsoft gives
+// each app its own.
+func (p *pushedOutlookFixture) subjectFor(client string) string {
+	return p.person + "@" + client
 }
 
 // serveMicrosoft answers device sign-ins and refreshes, at Gofer's own
@@ -89,7 +123,7 @@ func (p *pushedOutlookFixture) serveMicrosoft(w http.ResponseWriter, r *http.Req
 			allowed = append(allowed, scope)
 		}
 	}
-	claims, _ := json.Marshal(map[string]any{"sub": p.subject, "email": "shared@mail.test", "name": "Device Person", "aud": r.FormValue("client_id"), "exp": time.Now().Add(time.Hour).Unix()})
+	claims, _ := json.Marshal(map[string]any{"sub": p.subjectFor(r.FormValue("client_id")), "email": "shared@mail.test", "name": "Device Person", "aud": r.FormValue("client_id"), "exp": time.Now().Add(time.Hour).Unix()})
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "device-access", "refresh_token": "device-refresh", "token_type": "Bearer", "expires_in": 3600, "scope": strings.Join(allowed, " "), "id_token": "header." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"})
 	return true
 }
@@ -105,7 +139,7 @@ func (p *pushedOutlookFixture) seen() []microsoftRequest {
 func (p *pushedOutlookFixture) importGrant(t *testing.T, scopes string) {
 	t.Helper()
 	expires := time.Now().Add(time.Hour)
-	if err := p.h.userCredentials.UpsertForUserFromApp(t.Context(), mailauth.ProviderAppOutlookCom, "alice", p.id, "microsoft", "same-subject", "imported-access", "imported-refresh", "Bearer", &expires, scopes); err != nil {
+	if err := p.h.userCredentials.UpsertForUserFromApp(t.Context(), mailauth.ProviderAppOutlookCom, "alice", p.id, "microsoft", p.subjectFor(pushedClient), "imported-access", "imported-refresh", "Bearer", &expires, scopes); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -130,15 +164,24 @@ func (p *pushedOutlookFixture) needsConsent(t *testing.T) bool {
 	return needs
 }
 
-// reconnect starts the account's reconnect and returns its state with the
-// device code request it made.
-func (p *pushedOutlookFixture) reconnect(t *testing.T) (string, microsoftRequest) {
+// reconnect starts the account's reconnect, from the mail access button when
+// mailAccess, and returns its state with the device code request it made.
+func (p *pushedOutlookFixture) reconnect(t *testing.T, mailAccess bool) (string, microsoftRequest) {
+	t.Helper()
+	form := url.Values{"provider": {"outlook"}, "email_address": {"shared@mail.test"}, "flow_action": {"reconnect"}, "account_id": {p.id}}
+	if mailAccess {
+		form.Set("mail_access", "1")
+	}
+	return p.startDevice(t, form)
+}
+
+func (p *pushedOutlookFixture) startDevice(t *testing.T, form url.Values) (string, microsoftRequest) {
 	t.Helper()
 	before := len(p.seen())
-	state := p.startReconnect(t, "alice", "outlook", p.id)
+	state := startedState(t, p.postAuthorize(t, "alice", form))
 	requests := p.seen()[before:]
 	if len(requests) != 1 || !strings.HasSuffix(requests[0].path, "/devicecode") {
-		t.Fatalf("reconnect asked Microsoft %+v", requests)
+		t.Fatalf("sign-in asked Microsoft %+v", requests)
 	}
 	return state, requests[0]
 }
@@ -147,17 +190,17 @@ func TestOutlookReconnectUsesTheGrantsPushedApp(t *testing.T) {
 	p := newPushedOutlookFixture(t)
 	p.importGrant(t, graph+"Mail.ReadWrite "+graph+"Mail.Send")
 
-	state, start := p.reconnect(t)
-	if start.path != "/consumers/oauth2/v2.0/devicecode" || start.client != "pushed-client" {
+	state, start := p.reconnect(t, true)
+	if start.path != "/consumers/oauth2/v2.0/devicecode" || start.client != pushedClient {
 		t.Fatalf("device code asked at %s by %q, want the consumers tenant and the pushed client", start.path, start.client)
 	}
 	if result := p.devicePoll(t, "alice", state); result["redirect"] != "/settings/accounts?account_reconnected=1" {
 		t.Fatalf("poll: %v", result)
 	}
-	if redeem := p.seen()[1]; redeem.path != "/consumers/oauth2/v2.0/token" || redeem.client != "pushed-client" {
+	if redeem := p.seen()[1]; redeem.path != "/consumers/oauth2/v2.0/token" || redeem.client != pushedClient {
 		t.Fatalf("device code redeemed with %+v", redeem)
 	}
-	if g := p.grant(t); g.app != mailauth.ProviderAppOutlookCom || g.client != "pushed-client" || !strings.Contains(g.scopes, graph+"SMTP.Send") {
+	if g := p.grant(t); g.app != mailauth.ProviderAppOutlookCom || g.client != pushedClient || !strings.Contains(g.scopes, graph+"SMTP.Send") {
 		t.Fatalf("grant after the consent = %+v", g)
 	}
 	if p.needsConsent(t) {
@@ -170,24 +213,29 @@ func TestOutlookReconnectUsesTheGrantsPushedApp(t *testing.T) {
 	if _, err := p.h.userCredentials.RefreshOAuthTokenForUser(ctx, "alice", p.id); err != nil {
 		t.Fatalf("refresh after the consent: %v", err)
 	}
-	if refresh := p.seen()[2]; refresh.grantType != "refresh_token" || refresh.path != "/consumers/oauth2/v2.0/token" || refresh.client != "pushed-client" {
+	if refresh := p.seen()[2]; refresh.grantType != "refresh_token" || refresh.path != "/consumers/oauth2/v2.0/token" || refresh.client != pushedClient {
 		t.Fatalf("refresh went to %+v", refresh)
 	}
 }
 
+// grantInEveryForm holds its permissions in the forms a grant may: full and
+// bare Graph names in any case, IMAP under Outlook's name after an IMAP
+// refresh, and sign-in scopes.
+const grantInEveryForm = "openid profile " + graph + "Mail.ReadWrite mail.send Calendars.ReadWrite " + graph + "contacts.readwrite User.Read https://outlook.office.com/IMAP.AccessAsUser.All offline_access"
+
+// grantInEveryFormUnderGraph is grantInEveryForm's permissions under Graph's
+// names.
+var grantInEveryFormUnderGraph = []string{"openid", "email", "profile", "offline_access",
+	graph + "Mail.ReadWrite", graph + "Mail.Send", graph + "Calendars.ReadWrite", graph + "Contacts.ReadWrite", graph + "User.Read", graph + "IMAP.AccessAsUser.All"}
+
 func TestOutlookReconnectAsksTheConsentScopes(t *testing.T) {
 	p := newPushedOutlookFixture(t)
-	// The forms a grant may hold its permissions in: full and bare Graph
-	// names in any case, IMAP under Outlook's name after an IMAP refresh,
-	// and sign-in scopes.
-	p.importGrant(t, "openid profile "+graph+"Mail.ReadWrite mail.send Calendars.ReadWrite "+graph+"contacts.readwrite User.Read https://outlook.office.com/IMAP.AccessAsUser.All offline_access")
+	p.importGrant(t, grantInEveryForm)
 
-	_, start := p.reconnect(t)
-	want := []string{"openid", "email", "profile", "offline_access",
-		graph + "Mail.ReadWrite", graph + "Mail.Send", graph + "Calendars.ReadWrite", graph + "Contacts.ReadWrite", graph + "User.Read",
-		graph + "SMTP.Send", graph + "IMAP.AccessAsUser.All", graph + "MailboxSettings.ReadWrite"}
-	if start.scope != strings.Join(want, " ") {
-		t.Fatalf("consent asks\n%s\nwant\n%s", start.scope, strings.Join(want, " "))
+	_, start := p.reconnect(t, true)
+	want := strings.Join(slices.Concat(grantInEveryFormUnderGraph, []string{graph + "SMTP.Send", graph + "MailboxSettings.ReadWrite"}), " ")
+	if start.scope != want {
+		t.Fatalf("consent asks\n%s\nwant\n%s", start.scope, want)
 	}
 	for _, scope := range strings.Fields(start.scope) {
 		if strings.Contains(scope, "://") && !strings.HasPrefix(scope, graph) {
@@ -196,16 +244,38 @@ func TestOutlookReconnectAsksTheConsentScopes(t *testing.T) {
 	}
 }
 
-// Gofer's own sign-in keeps its own client; its consent adds the same
-// permissions.
-func TestOutlookReconnectOfOwnSignInKeepsGofersClient(t *testing.T) {
+// A reconnect other than the mail access button's asks the pushed app for
+// what the grant allows, and nothing a tenant's admin may have to approve.
+func TestOutlookPlainReconnectOfAPushedGrantAsksNoNewPermission(t *testing.T) {
 	p := newPushedOutlookFixture(t)
+	p.importGrant(t, grantInEveryForm)
+
+	_, start := p.reconnect(t, false)
+	if want := strings.Join(grantInEveryFormUnderGraph, " "); start.scope != want || start.client != pushedClient {
+		t.Fatalf("plain reconnect asks %q with %q\nwant %q with the pushed client", start.scope, start.client, want)
+	}
+}
+
+// Gofer's own sign-in keeps its own client. Its plain reconnect asks what a
+// new sign-in asks; the mail access button adds SMTP sending, which a plain
+// reconnect then keeps asking for, since the save records only Microsoft's
+// answer.
+func TestOutlookReconnectOfOwnSignInKeepsGofersClient(t *testing.T) {
+	p := newOwnOutlookFixture(t)
 	if !p.needsConsent(t) {
 		t.Fatal("a grant without SMTP.Send does not need the consent")
 	}
-	state, start := p.reconnect(t)
+	state, start := p.reconnect(t, false)
+	if start.path != "/devicecode" || start.client != "client" || start.scope != p.added || strings.Contains(start.scope, "SMTP.Send") {
+		t.Fatalf("plain reconnect = %+v, want Gofer's own client asking %q", start, p.added)
+	}
+	if result := p.devicePoll(t, "alice", state); result["redirect"] != "/settings/accounts?account_reconnected=1" || !p.needsConsent(t) {
+		t.Fatalf("plain reconnect: %v, grant %+v", result, p.grant(t))
+	}
+
+	state, start = p.reconnect(t, true)
 	if start.path != "/devicecode" || start.client != "client" || !strings.Contains(start.scope, graph+"SMTP.Send") {
-		t.Fatalf("device code = %+v, want Gofer's own client asking for SMTP.Send", start)
+		t.Fatalf("mail access = %+v, want Gofer's own client asking for SMTP.Send", start)
 	}
 	if result := p.devicePoll(t, "alice", state); result["redirect"] != "/settings/accounts?account_reconnected=1" {
 		t.Fatalf("poll: %v", result)
@@ -213,21 +283,38 @@ func TestOutlookReconnectOfOwnSignInKeepsGofersClient(t *testing.T) {
 	if g := p.grant(t); g.app != "" || g.client != "client" || p.needsConsent(t) {
 		t.Fatalf("grant after the consent = %+v", g)
 	}
+
+	state, start = p.reconnect(t, false)
+	if !strings.Contains(start.scope, graph+"SMTP.Send") {
+		t.Fatalf("plain reconnect of a grant allowing SMTP asks %q", start.scope)
+	}
+	if result := p.devicePoll(t, "alice", state); result["redirect"] != "/settings/accounts?account_reconnected=1" || p.needsConsent(t) {
+		t.Fatalf("plain reconnect dropped SMTP: %v, grant %+v", result, p.grant(t))
+	}
+}
+
+// mail_access widens a reconnect of the account it names, and nothing else.
+func TestOutlookMailAccessOnANewSignInAsksNothingMore(t *testing.T) {
+	p := newOwnOutlookFixture(t)
+	_, start := p.startDevice(t, url.Values{"provider": {"outlook"}, "email_address": {"shared@mail.test"}, "flow_action": {"add"}, "mail_access": {"1"}})
+	if start.scope != p.added {
+		t.Fatalf("new sign-in with mail_access asks %q, want %q", start.scope, p.added)
+	}
 }
 
 func TestOutlookReconnectWithAnotherAccountIsRefused(t *testing.T) {
 	p := newPushedOutlookFixture(t)
 	scopes := graph + "Mail.ReadWrite " + graph + "Mail.Send"
 	p.importGrant(t, scopes)
-	state, _ := p.reconnect(t)
+	state, _ := p.reconnect(t, false)
 	p.mu.Lock()
-	p.subject = "other-subject"
+	p.person = "other-person"
 	p.mu.Unlock()
 
 	if result := p.devicePoll(t, "alice", state); !strings.Contains(result["redirect"], "oauth_identity_mismatch") {
 		t.Fatalf("poll with another account: %v", result)
 	}
-	if g := p.grant(t); g != (savedGrant{mailauth.ProviderAppOutlookCom, "pushed-client", scopes}) {
+	if g := p.grant(t); g != (savedGrant{mailauth.ProviderAppOutlookCom, pushedClient, scopes}) {
 		t.Fatalf("grant after the refusal = %+v", g)
 	}
 	token, err := p.h.userCredentials.GetOAuthTokenForUser(t.Context(), "alice", p.id)
@@ -244,8 +331,8 @@ func TestOutlookReconnectWithAnotherAccountIsRefused(t *testing.T) {
 func TestOutlookReconnectsRacing(t *testing.T) {
 	p := newPushedOutlookFixture(t)
 	p.importGrant(t, graph+"Mail.ReadWrite")
-	first, _ := p.reconnect(t)
-	second, _ := p.reconnect(t)
+	first, _ := p.reconnect(t, true)
+	second, _ := p.reconnect(t, true)
 	results := make([]map[string]string, 2)
 	var wg sync.WaitGroup
 	for i, state := range []string{first, second} {
@@ -264,7 +351,7 @@ func TestOutlookReconnectsRacing(t *testing.T) {
 			t.Errorf("reconnect %d: %v", i, result)
 		}
 	}
-	if g := p.grant(t); g.app != mailauth.ProviderAppOutlookCom || g.client != "pushed-client" || p.needsConsent(t) {
+	if g := p.grant(t); g.app != mailauth.ProviderAppOutlookCom || g.client != pushedClient || p.needsConsent(t) {
 		t.Fatalf("grant after both = %+v", g)
 	}
 	if accounts := p.accounts(t, "alice"); len(accounts) != 1 {
@@ -290,14 +377,15 @@ func TestOutlookMailAccessNoteOnAccountCard(t *testing.T) {
 	if !strings.Contains(before, "data-mail-access-needed") || !strings.Contains(before, `data-mail-access="`+p.id+`"`) {
 		t.Fatalf("card without SMTP.Send has no note or button:\n%s", before)
 	}
-	forms := authorizeFormPattern.FindAllString(before, -1)
 	var button string
-	for _, form := range forms {
+	for _, form := range authorizeFormPattern.FindAllString(before, -1) {
 		if strings.Contains(form, "data-mail-access=") {
 			button = form
+		} else if strings.Contains(form, "mail_access") {
+			t.Errorf("another sign-in form asks for mail access: %s", form)
 		}
 	}
-	if !strings.Contains(button, `name="provider" value="outlook"`) || !strings.Contains(button, `name="flow_action" value="reconnect"`) || strings.Contains(button, "_blank") || strings.Contains(button, "oauth_tab") {
+	if !strings.Contains(button, `name="provider" value="outlook"`) || !strings.Contains(button, `name="flow_action" value="reconnect"`) || !strings.Contains(button, `name="mail_access" value="1"`) || strings.Contains(button, "_blank") || strings.Contains(button, "oauth_tab") {
 		t.Fatalf("mail access button = %s", button)
 	}
 	p.importGrant(t, graph+"Mail.ReadWrite "+graph+"SMTP.Send")

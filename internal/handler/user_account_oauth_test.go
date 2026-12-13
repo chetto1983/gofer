@@ -145,11 +145,18 @@ func (f *userOAuthFixture) startReconnect(t *testing.T, owner, provider, account
 
 func (f *userOAuthFixture) postStart(t *testing.T, owner, provider, action, accountID string) *httptest.ResponseRecorder {
 	t.Helper()
-	path := "/api/accounts/oauth2/authorize"
-	form := url.Values{"provider": {provider}, "email_address": {"shared@mail.test"}, "display_name": {owner + " mailbox"}, "flow_action": {action}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions[owner].Token, path)}}
+	form := url.Values{"provider": {provider}, "email_address": {"shared@mail.test"}, "display_name": {owner + " mailbox"}, "flow_action": {action}}
 	if accountID != "" {
 		form.Set("account_id", accountID)
 	}
+	return f.postAuthorize(t, owner, form)
+}
+
+// postAuthorize posts form to the sign-in start as owner.
+func (f *userOAuthFixture) postAuthorize(t *testing.T, owner string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	path := "/api/accounts/oauth2/authorize"
+	form.Set(auth.CSRFFormFieldName, csrfProofForSession(t, f.h.auth, f.sessions[owner].Token, path))
 	rec := httptest.NewRecorder()
 	f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request(owner, "POST", path, form.Encode()))
 	return rec
@@ -157,7 +164,12 @@ func (f *userOAuthFixture) postStart(t *testing.T, owner, provider, action, acco
 
 func (f *userOAuthFixture) startForm(t *testing.T, owner, provider, action, accountID string) string {
 	t.Helper()
-	rec := f.postStart(t, owner, provider, action, accountID)
+	return startedState(t, f.postStart(t, owner, provider, action, accountID))
+}
+
+// startedState is the flow state a sign-in start redirected with.
+func startedState(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
 	if rec.Code != 303 {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
 	}

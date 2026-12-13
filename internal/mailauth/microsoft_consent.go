@@ -43,12 +43,16 @@ type microsoftGrantSummary struct {
 
 // MicrosoftReconnectFor is how the owner's Outlook account signs in again:
 // through the client that issued its grant, since a refresh token works only
-// with that client and the account's id is the app's own, asking in one
-// consent for the grant's Graph permissions and the ones SMTP sending, IMAP
-// and the mailbox settings need. An account with no grant signs in through
-// Gofer's own client. A grant that cannot be read, or whose app is no longer
-// pushed, is an error and starts nothing.
-func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id string) (MicrosoftSignIn, error) {
+// with that client and the account's id is the app's own. mailAccess, the
+// note's button, asks in one consent for the grant's Graph permissions and
+// the ones SMTP sending, IMAP and the mailbox settings need, and so does a
+// grant that allows SMTP already, since the save records only what Microsoft
+// answers. Any other reconnect asks for no new permission: a tenant may need
+// an admin to approve one, and the account would stay signed out until then.
+// An account with no grant signs in through Gofer's own client. A grant that
+// cannot be read, or whose app is no longer pushed, is an error and starts
+// nothing.
+func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id string, mailAccess bool) (MicrosoftSignIn, error) {
 	grant, found, err := s.grantSummary(ctx, owner, id)
 	if err != nil {
 		return MicrosoftSignIn{}, err
@@ -56,7 +60,13 @@ func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id s
 	if found && grant.provider != providers.OAuthMicrosoft {
 		return MicrosoftSignIn{}, errors.New("mailbox grant is not a Microsoft one")
 	}
-	signIn := MicrosoftSignIn{App: grant.app, scopes: microsoftConsentScopes(grant.scopes)}
+	signIn := MicrosoftSignIn{App: grant.app}
+	switch {
+	case mailAccess || grantAllowsSMTP(grant.scopes):
+		signIn.scopes = microsoftConsentScopes(grant.scopes)
+	case grant.app != "":
+		signIn.scopes = microsoftGrantScopes(grant.scopes)
+	}
 	if _, err := s.issuerClient(issuerRecord(providers.OAuthMicrosoft, signIn.App)); err != nil {
 		return MicrosoftSignIn{}, err
 	}
@@ -107,26 +117,33 @@ func grantAllowsSMTP(granted string) bool {
 	return false
 }
 
-// microsoftConsentScopes are what a reconnect asks for: the sign-in scopes,
-// the grant's Graph permissions and the ones SMTP sending, IMAP and the
-// mailbox settings need. All are Graph's, since Microsoft refuses to redeem
-// a device sign-in that names two services (AADSTS70011). A grant with no
-// Graph permission recorded is asked for what Gofer always asks, since
-// nothing says what it had.
+// microsoftConsentScopes are what the consent asks for: the grant's scopes
+// and the ones SMTP sending, IMAP and the mailbox settings need.
 func microsoftConsentScopes(granted string) []string {
+	return strings.Fields(mergeKnownScopes(strings.Join(microsoftGrantScopes(granted), " "), microsoftGraphSMTPScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope))
+}
+
+// microsoftGrantScopes are what renewing a grant asks for: the sign-in
+// scopes and the grant's Graph permissions. All are Graph's, since Microsoft
+// refuses to redeem a device sign-in that names two services (AADSTS70011).
+// A grant with no Graph permission recorded is asked for what Gofer always
+// asks, since nothing says what it had.
+func microsoftGrantScopes(granted string) []string {
 	graph := grantGraphScopes(granted)
-	if len(graph) == 0 {
+	if graph == "" {
 		graph = grantGraphScopes(strings.Join(microsoftAccountTokenExchangeScopes(), " "))
 	}
-	scopes := append(append([]string(nil), microsoftSignInScopes...), graph...)
-	return appendMissingScopes(scopes, microsoftGraphSMTPScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope)
+	return strings.Fields(mergeKnownScopes(strings.Join(microsoftSignInScopes, " "), graph))
 }
 
 // grantGraphScopes are granted's Graph permissions, each under its full
-// Graph name once. A bare name is Graph's; another service's is left out.
-func grantGraphScopes(granted string) []string {
+// Graph name once. A bare name is Graph's, and IMAP and SMTP under Outlook's
+// name, which their refreshes record, are the same permissions under
+// Graph's; another service's is left out.
+func grantGraphScopes(granted string) string {
 	var graph []string
 	for _, scope := range strings.Fields(granted) {
+		scope = outlookScopeUnderGraph(scope)
 		name, found := strings.CutPrefix(strings.ToLower(scope), microsoftGraphPrefix)
 		switch {
 		case found:
@@ -136,9 +153,19 @@ func grantGraphScopes(granted string) []string {
 		default:
 			name = scope
 		}
-		graph = appendMissingScopes(graph, canonicalGraphScope(name))
+		graph = append(graph, canonicalGraphScope(name))
 	}
-	return graph
+	return mergeKnownScopes(graph...)
+}
+
+func outlookScopeUnderGraph(scope string) string {
+	switch {
+	case strings.EqualFold(scope, microsoftIMAPScope):
+		return microsoftGraphIMAPScope
+	case strings.EqualFold(scope, microsoftSMTPScope):
+		return microsoftGraphSMTPScope
+	}
+	return scope
 }
 
 // canonicalGraphScope is name under the spelling Gofer asks for, when Gofer
@@ -160,24 +187,6 @@ func isMicrosoftSignInScope(scope string) bool {
 		}
 	}
 	return false
-}
-
-// appendMissingScopes appends each of more that scopes does not name yet,
-// in any case.
-func appendMissingScopes(scopes []string, more ...string) []string {
-	for _, scope := range more {
-		missing := true
-		for _, named := range scopes {
-			if strings.EqualFold(named, scope) {
-				missing = false
-				break
-			}
-		}
-		if missing {
-			scopes = append(scopes, scope)
-		}
-	}
-	return scopes
 }
 
 // issuerRecord is a record whose grant app issued, for issuerClient.

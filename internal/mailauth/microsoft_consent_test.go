@@ -48,27 +48,33 @@ func TestOutlookGrantWithoutSMTPNeedsMailAccess(t *testing.T) {
 	}
 }
 
+// A grant's scopes are renewed under Graph's names alone; the consent adds
+// SMTP sending, IMAP and the mailbox settings to them.
 func TestMicrosoftConsentScopesAreGraphOnly(t *testing.T) {
 	signIn := []string{"openid", "email", "profile", "offline_access"}
-	added := []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}
+	defaults := []string{microsoftGraphContactsScope, microsoftGraphCalendarWriteScope, microsoftGraphMailScope, microsoftGraphMailSendScope, microsoftGraphMailboxSettingsScope}
+	files := "https://graph.microsoft.com/Files.Read"
 	for name, test := range map[string]struct {
-		granted string
-		graph   []string
+		granted        string
+		grant, consent []string
 	}{
-		"nothing recorded": {"", []string{microsoftGraphContactsScope, microsoftGraphCalendarWriteScope, microsoftGraphMailScope, microsoftGraphMailSendScope, microsoftGraphMailboxSettingsScope}},
-		"only sign-in":     {"openid profile email offline_access", []string{microsoftGraphContactsScope, microsoftGraphCalendarWriteScope, microsoftGraphMailScope, microsoftGraphMailSendScope, microsoftGraphMailboxSettingsScope}},
-		"mixed forms":      {"MAIL.READWRITE " + microsoftGraphMailScope + " https://outlook.office.com/SMTP.Send Files.Read https://example.test/Other", []string{microsoftGraphMailScope, "https://graph.microsoft.com/Files.Read"}},
-		"already allowed":  {microsoftGraphSMTPScope + " " + microsoftGraphMailScope, []string{microsoftGraphSMTPScope, microsoftGraphMailScope}},
+		"nothing recorded": {"", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
+		"only sign-in":     {"openid profile email offline_access", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
+		"mixed forms":      {"MAIL.READWRITE " + microsoftGraphMailScope + " https://outlook.office.com/SMTP.Send Files.Read https://example.test/Other", []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files}, []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
+		"IMAP as Outlook's": {microsoftGraphMailScope + " " + microsoftIMAPScope, []string{microsoftGraphMailScope, microsoftGraphIMAPScope}, []string{microsoftGraphMailScope, microsoftGraphIMAPScope, microsoftGraphSMTPScope, microsoftGraphMailboxSettingsScope}},
+		"already allowed":  {microsoftGraphSMTPScope + " " + microsoftGraphMailScope, []string{microsoftGraphSMTPScope, microsoftGraphMailScope}, []string{microsoftGraphSMTPScope, microsoftGraphMailScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := appendMissingScopes(append(slices.Clone(signIn), test.graph...), added...)
-			got := microsoftConsentScopes(test.granted)
-			if !slices.Equal(got, want) {
-				t.Fatalf("consent scopes\n%v\nwant\n%v", got, want)
-			}
-			for _, scope := range got {
-				if strings.Contains(scope, "://") && !strings.HasPrefix(scope, microsoftGraphPrefix) {
-					t.Errorf("consent names another service's scope %q", scope)
+			for _, got := range []struct {
+				scopes, want []string
+			}{{microsoftGrantScopes(test.granted), slices.Concat(signIn, test.grant)}, {microsoftConsentScopes(test.granted), slices.Concat(signIn, test.consent)}} {
+				if !slices.Equal(got.scopes, got.want) {
+					t.Fatalf("scopes\n%v\nwant\n%v", got.scopes, got.want)
+				}
+				for _, scope := range got.scopes {
+					if strings.Contains(scope, "://") && !strings.HasPrefix(scope, microsoftGraphPrefix) {
+						t.Errorf("sign-in names another service's scope %q", scope)
+					}
 				}
 			}
 		})
@@ -84,8 +90,10 @@ func TestOutlookReconnectRefusesAGrantWhoseAppIsGone(t *testing.T) {
 	if err := f.service.saveGrant(t.Context(), "alice", f.ids["outlook"], providers.OAuthMicrosoft, "microsoft-subject", "access", "refresh", "Bearer", &expires, microsoftGraphMailScope, grantIssuer{app: ProviderAppMicrosoft365, clientID: "gone-client"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.MicrosoftReconnectFor(t.Context(), "alice", f.ids["outlook"]); !errors.Is(err, ErrMailboxNeedsRelink) {
-		t.Fatalf("reconnect through a gone app = %v", err)
+	for _, mailAccess := range []bool{false, true} {
+		if _, err := f.service.MicrosoftReconnectFor(t.Context(), "alice", f.ids["outlook"], mailAccess); !errors.Is(err, ErrMailboxNeedsRelink) {
+			t.Fatalf("reconnect through a gone app (mail access %v) = %v", mailAccess, err)
+		}
 	}
 	if _, err := f.service.StartMicrosoftDeviceSignIn(t.Context(), "state", "alice", "session", MicrosoftSignIn{App: ProviderAppMicrosoft365}); !errors.Is(err, ErrMailboxNeedsRelink) {
 		t.Fatalf("device sign-in through a gone app = %v", err)
