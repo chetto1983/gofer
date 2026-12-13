@@ -11730,7 +11730,7 @@ func SettingsAccountCard(account models.Account) templ.Component {
 			}
 		}
 		if account.NeedsMailAccess && !account.IsDeleting {
-			templ_7745c5c3_Err = gmailMailAccessNote().Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = mailAccessNote(account.Provider).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -11773,7 +11773,7 @@ func SettingsAccountCard(account models.Account) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if account.NeedsMailAccess {
-				templ_7745c5c3_Err = GmailMailAccessButton(account.ID, account.Email, "").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = MailAccessButton(account.Provider, account.ID, account.Email, "").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -35056,7 +35056,7 @@ func mailOperationGroupRow(group models.MailOperationGroup) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if group.NeedsMailAccess > 0 && group.Accounts == 1 {
-			templ_7745c5c3_Err = GmailMailAccessButton(group.AccountID, group.AccountEmail, "/settings/operations").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = MailAccessButton("gmail", group.AccountID, group.AccountEmail, "/settings/operations").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -35608,7 +35608,7 @@ func mailOperationButtons(operation models.MailOperationSummary) templ.Component
 		}
 		ctx = templ.ClearChildren(ctx)
 		if operation.NeedsMailAccess && operation.ActionID == "" {
-			templ_7745c5c3_Err = GmailMailAccessButton(operation.AccountID, operation.AccountEmail, "/settings/operations").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = MailAccessButton("gmail", operation.AccountID, operation.AccountEmail, "/settings/operations").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

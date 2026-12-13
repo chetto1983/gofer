@@ -220,13 +220,23 @@ func (s *UserCredentials) withIdentity(ctx context.Context, owner, id string, wr
 	})
 }
 
-// UpsertForUser saves a grant the provider has just issued, recording the
-// client it was issued to: the provider's client in effect now, which
-// exchanged or redeemed it moments before.
+// UpsertForUser saves a grant Gofer's own client has just been issued.
 func (s *UserCredentials) UpsertForUser(ctx context.Context, owner, id, provider, subject, access, refresh, tokenType string, expires *time.Time, scopes string) error {
-	var issuer grantIssuer
-	if client, err := s.codec.oauthConfigForProvider(strings.TrimSpace(provider)); err == nil {
+	return s.UpsertForUserFromApp(ctx, "", owner, id, provider, subject, access, refresh, tokenType, expires, scopes)
+}
+
+// UpsertForUserFromApp saves a grant the provider has just issued, recording
+// the client it was issued to: app's client in effect now, which exchanged
+// or redeemed it moments before. app is a pushed app, or "" for Gofer's own
+// client. A pushed app that is gone saves nothing.
+func (s *UserCredentials) UpsertForUserFromApp(ctx context.Context, app, owner, id, provider, subject, access, refresh, tokenType string, expires *time.Time, scopes string) error {
+	issuer := grantIssuer{app: app}
+	client, err := s.issuerClient(issuerRecord(strings.TrimSpace(provider), app))
+	switch {
+	case err == nil:
 		issuer.clientID = client.ClientID
+	case app != "":
+		return err
 	}
 	return s.saveGrant(ctx, owner, id, provider, subject, access, refresh, tokenType, expires, scopes, issuer)
 }

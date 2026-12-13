@@ -42,7 +42,8 @@ type Account struct {
 	DAVLogin   string
 	DAVServer  string
 	// NeedsMailAccess is set for a Gmail account a change of which Google
-	// refused for want of mail access (GmailMailAccessError).
+	// refused for want of mail access (GmailMailAccessError), and for an
+	// Outlook account whose grant does not allow sending over SMTP yet.
 	NeedsMailAccess bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.

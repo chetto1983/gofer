@@ -52,6 +52,8 @@ type microsoftDeviceFlow struct {
 	// proxy is the one of the account being connected, which the polls go
 	// through too.
 	proxy *netguard.Proxy
+	// client asked for the code and alone redeems it.
+	client *oauth2.Config
 }
 
 func (m *Service) UsesMicrosoftDeviceCode() bool {
@@ -64,13 +66,20 @@ func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID,
 	if !m.UsesMicrosoftDeviceCode() {
 		return nil, errors.New("microsoft device sign-in is not configured")
 	}
+	return m.startMicrosoftDeviceSignIn(ctx, m.config.MicrosoftClient, microsoftDeviceSignInScopes(), state, userID, sessionToken)
+}
+
+// startMicrosoftDeviceSignIn is StartMicrosoftDeviceSignIn through client,
+// asking for scopes. A device sign-in is a public client flow, so the
+// client's secret, if it has one, is never sent.
+func (m *Service) startMicrosoftDeviceSignIn(ctx context.Context, client *oauth2.Config, scopes []string, state, userID, sessionToken string) (*MicrosoftDeviceSignIn, error) {
 	if strings.TrimSpace(state) == "" || strings.TrimSpace(userID) == "" {
 		return nil, errors.New("microsoft device sign-in requires a flow state and user")
 	}
-	cfg := m.config.MicrosoftClient
+	cfg := &oauth2.Config{ClientID: client.ClientID, Scopes: scopes, Endpoint: client.Endpoint}
 	// Through the proxy of the account being connected, which ctx carries.
 	proxy := netguard.ProxyFrom(ctx)
-	response, err := (&oauth2.Config{ClientID: cfg.ClientID, Scopes: microsoftDeviceSignInScopes(), Endpoint: cfg.Endpoint}).DeviceAuth(withOAuthProxy(ctx, proxy))
+	response, err := cfg.DeviceAuth(withOAuthProxy(ctx, proxy))
 	if err != nil {
 		return nil, fmt.Errorf("start microsoft device sign-in: %w", err)
 	}
@@ -96,6 +105,7 @@ func (m *Service) StartMicrosoftDeviceSignIn(ctx context.Context, state, userID,
 		userID:      userID,
 		sessionHash: accountOAuthFlowSecretHash(sessionToken),
 		proxy:       proxy,
+		client:      cfg,
 	}
 	m.deviceMu.Lock()
 	defer m.deviceMu.Unlock()
@@ -142,7 +152,7 @@ func (m *Service) PollMicrosoftDeviceSignIn(ctx context.Context, state, userID, 
 	flow.polling = true
 	m.deviceMu.Unlock()
 
-	token, err := m.redeemMicrosoftDeviceCode(withOAuthProxy(ctx, flow.proxy), flow.deviceCode)
+	token, err := redeemMicrosoftDeviceCode(withOAuthProxy(ctx, flow.proxy), flow.client, flow.deviceCode)
 	if err == nil && token != nil {
 		netguard.BindBearerProxy(token.AccessToken, flow.proxy)
 	}
@@ -184,8 +194,7 @@ func (m *Service) pendingMicrosoftDeviceFlow(state, userID, sessionToken string)
 	return key, flow, nil
 }
 
-func (m *Service) redeemMicrosoftDeviceCode(ctx context.Context, deviceCode string) (*oauth2.Token, error) {
-	cfg := m.config.MicrosoftClient
+func redeemMicrosoftDeviceCode(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
 	values := url.Values{}
 	values.Set("grant_type", microsoftDeviceCodeGrant)
 	values.Set("client_id", cfg.ClientID)

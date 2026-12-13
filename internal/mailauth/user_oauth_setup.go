@@ -116,12 +116,13 @@ func (s *UserCredentials) ExchangeMailboxCode(ctx context.Context, provider, cod
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.MailboxGrant(ctx, provider, token)
+	return s.MailboxGrant(ctx, provider, "", token)
 }
 
 // MailboxGrant identifies the mailbox a provider token belongs to, whether
-// the token came from a redirect code or a device sign-in.
-func (s *UserCredentials) MailboxGrant(ctx context.Context, provider string, token *oauth2.Token) (*models.CreateAccountRequest, *oauth2.Token, error) {
+// the token came from a redirect code or a device sign-in. app is the pushed
+// app whose client the token was issued to, "" for Gofer's own.
+func (s *UserCredentials) MailboxGrant(ctx context.Context, provider, app string, token *oauth2.Token) (*models.CreateAccountRequest, *oauth2.Token, error) {
 	var req *models.CreateAccountRequest
 	var err error
 	switch provider {
@@ -133,7 +134,7 @@ func (s *UserCredentials) MailboxGrant(ctx context.Context, provider string, tok
 		}
 	case providers.ProviderOutlook:
 		var info *MicrosoftAccountInfo
-		info, err = s.codec.GetMicrosoftAccountInfo(ctx, token)
+		info, err = s.microsoftAccountInfo(app, token)
 		if err == nil {
 			req = providers.OutlookAccountRequest(info.EmailAddress(), info.Name, info.ProviderAccountID())
 		}
@@ -152,16 +153,6 @@ func (s *UserCredentials) MailboxGrant(ctx context.Context, provider string, tok
 
 func (s *UserCredentials) UsesMicrosoftDeviceCode() bool {
 	return s != nil && s.codec.UsesMicrosoftDeviceCode()
-}
-
-func (s *UserCredentials) StartMicrosoftDeviceSignIn(ctx context.Context, state, owner, session string) (*MicrosoftDeviceSignIn, error) {
-	if err := s.routing.ValidateUser(ctx, owner); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(session) == "" {
-		return nil, errors.New("authenticated session required")
-	}
-	return s.codec.StartMicrosoftDeviceSignIn(ctx, state, owner, session)
 }
 
 func (s *UserCredentials) MicrosoftDeviceSignIn(ctx context.Context, state, owner, session string) (*MicrosoftDeviceSignIn, error) {

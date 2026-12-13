@@ -7577,6 +7577,7 @@
   "settings.local_folders.stored": "Diese Nachrichten werden ausschließlich auf diesem Gofer-Server gespeichert.",
   "settings.mail_access.grant": "E-Mail-Zugriff erlauben",
   "settings.mail_access.needed": "Google braucht deine Erlaubnis, bevor Gofer das mit deinen E-Mails tun kann.",
+  "settings.mail_access.outlook_needed": "Microsoft braucht deine Erlaubnis, bevor Gofer deine E-Mails senden kann.",
   "settings.mailto.confirm": "Dein Browser wird dich um Bestätigung bitten.",
   "settings.mailto.description_after": " Links von Websites in einer neuen Gofer-Nachricht.",
   "settings.mailto.description_before": "Öffne ",

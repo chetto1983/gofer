@@ -105,13 +105,25 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
 		return
 	}
+	deviceCode := provider == providers.ProviderOutlook && h.userCredentials.UsesMicrosoftDeviceCode()
+	var signIn mailauth.MicrosoftSignIn
+	if deviceCode && form["account_id"] != "" {
+		// Its grant's own client signs it in again, which the flow carries
+		// to the save.
+		if signIn, err = h.userCredentials.MicrosoftReconnectFor(r.Context(), owner, form["account_id"]); err != nil {
+			log.Printf("routed mailbox OAuth authorize: %v", err)
+			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
+			return
+		}
+		form["provider_app"] = signIn.App
+	}
 	state, err := h.userCredentials.CreateAccountOAuthFlow(r.Context(), owner, auth.GetSessionToken(r), provider, form)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.could_not_start_account_authorization"), 503)
 		return
 	}
-	if provider == providers.ProviderOutlook && h.userCredentials.UsesMicrosoftDeviceCode() {
-		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r)); err != nil {
+	if deviceCode {
+		if _, err := h.userCredentials.StartMicrosoftDeviceSignIn(proxyCtx, state, owner, auth.GetSessionToken(r), signIn); err != nil {
 			log.Printf("routed mailbox OAuth authorize: %v", err)
 			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 			return
@@ -235,7 +247,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				if provider == providers.ProviderOutlook {
 					oauthProvider = providers.OAuthMicrosoft
 				}
-				if err := h.userCredentials.UpsertForUser(ctx, owner, id, oauthProvider, req.ProviderAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes); err != nil {
+				if err := h.userCredentials.UpsertForUserFromApp(ctx, flow.FormData["provider_app"], owner, id, oauthProvider, req.ProviderAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes); err != nil {
 					return err
 				}
 				failure = "oauth_metadata_failed"

@@ -7622,6 +7622,7 @@
   "settings.local_folders.stored": "Estas mensagens ficam guardadas só neste servidor do Gofer.",
   "settings.mail_access.grant": "Permitir acesso ao e-mail",
   "settings.mail_access.needed": "O Google precisa da sua permissão antes que o Gofer possa fazer isso com seus e-mails.",
+  "settings.mail_access.outlook_needed": "A Microsoft precisa da sua permissão antes que o Gofer possa enviar seus e-mails.",
   "settings.mailto.confirm": "Seu navegador vai pedir confirmação.",
   "settings.mailto.description_after": " de sites em uma nova mensagem do Gofer.",
   "settings.mailto.description_before": "Abrir links ",

@@ -7622,6 +7622,7 @@
   "settings.local_folders.stored": "这些邮件只存储在此 Gofer 服务器上。",
   "settings.mail_access.grant": "允许访问邮件",
   "settings.mail_access.needed": "Gofer 需要你在 Google 上的许可，才能对你的邮件执行此操作。",
+  "settings.mail_access.outlook_needed": "Gofer 需要你在 Microsoft 上的许可，才能发送你的邮件。",
   "settings.mailto.confirm": "你的浏览器会请求你确认。",
   "settings.mailto.description_after": " 链接。",
   "settings.mailto.description_before": "在新的 Gofer 邮件中打开网站上的 ",

@@ -2134,7 +2134,7 @@ templ SettingsAccountCard(account models.Account) {
 							</p>
 						}
 						if account.NeedsMailAccess && !account.IsDeleting {
-							@gmailMailAccessNote()
+							@mailAccessNote(account.Provider)
 						}
 					</div>
 				</div>
@@ -2149,7 +2149,7 @@ templ SettingsAccountCard(account models.Account) {
 							@AccountReconnectButton(account)
 						}
 						if account.NeedsMailAccess {
-							@GmailMailAccessButton(account.ID, account.Email, "")
+							@MailAccessButton(account.Provider, account.ID, account.Email, "")
 						}
 						if accountHasNoMail(account) {
 							@AccountAddMailButton(account.ID, account.Name, accountReconnectButtonClass)
@@ -7351,7 +7351,7 @@ templ mailOperationGroupRow(group models.MailOperationGroup) {
 			</div>
 			<div class="flex shrink-0 flex-wrap items-center gap-2">
 				if group.NeedsMailAccess > 0 && group.Accounts == 1 {
-					@GmailMailAccessButton(group.AccountID, group.AccountEmail, "/settings/operations")
+					@MailAccessButton("gmail", group.AccountID, group.AccountEmail, "/settings/operations")
 				}
 				if group.Parked > 0 {
 					<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailActionURL(group.ActionID, "undo") } data-mail-operation-undo-text={ i18n.N(ctx, "settings.operations.undo.group", group.Parked) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
@@ -7455,7 +7455,7 @@ templ MailOperationGroupChanges(changes []models.MailOperationGroupMessage) {
 // mailOperationButtons are a change's own Undo or Retry.
 templ mailOperationButtons(operation models.MailOperationSummary) {
 	if operation.NeedsMailAccess && operation.ActionID == "" {
-		@GmailMailAccessButton(operation.AccountID, operation.AccountEmail, "/settings/operations")
+		@MailAccessButton("gmail", operation.AccountID, operation.AccountEmail, "/settings/operations")
 	}
 	if operation.CanUndo {
 		<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailOperationURL(operation.ID, "undo") } data-mail-operation-undo-text={ mailOperationUndoText(ctx, operation) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
