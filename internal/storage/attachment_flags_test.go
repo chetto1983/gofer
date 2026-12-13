@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"testing"
@@ -277,5 +278,62 @@ func TestListAndFilterFollowACorrectedFlag(t *testing.T) {
 		if got := list(models.EmailFilters{ByMessage: byMessage}); len(got) != 2 || !got["Note file"] || got["Note plain"] {
 			t.Fatalf("list = %v (by message %v)", got, byMessage)
 		}
+	}
+}
+
+// A conversation reads every message's files at once, and each message gets
+// its own.
+func TestConversationGivesEachMessageItsOwnFiles(t *testing.T) {
+	db, local := seedGmailMessages(t, "m1", "m2", "m3")
+	openGmailMessage(t, db, local["m1"], "m1", testAttachedFile)
+	openGmailMessage(t, db, local["m2"], "m2", testBodyImage)
+	if _, err := db.Write().Exec(`UPDATE messages SET thread_id = (SELECT thread_id FROM messages WHERE id = ?)`, local["m1"]); err != nil {
+		t.Fatal(err)
+	}
+	email, err := db.GetEmailByIDInternal(t.Context(), strconv.FormatInt(local["m1"], 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := db.GetThreadMessagesForUser(t.Context(), "acc", email.ThreadID, "default")
+	if err != nil || len(thread) != 3 {
+		t.Fatalf("conversation = %+v, %v, want 3 messages", thread, err)
+	}
+	files := map[string][]string{}
+	for _, item := range thread {
+		for _, a := range item.Attachments {
+			files[item.ID] = append(files[item.ID], a.Filename)
+		}
+	}
+	want := map[string][]string{
+		strconv.FormatInt(local["m1"], 10): {"plan.pdf"},
+		strconv.FormatInt(local["m2"], 10): {"sun.png"},
+	}
+	if len(files) != len(want) || !slices.Equal(files[strconv.FormatInt(local["m1"], 10)], want[strconv.FormatInt(local["m1"], 10)]) ||
+		!slices.Equal(files[strconv.FormatInt(local["m2"], 10)], want[strconv.FormatInt(local["m2"], 10)]) {
+		t.Fatalf("files by message = %v, want %v", files, want)
+	}
+}
+
+// The correction reads on the read connections, so it doesn't wait for the
+// writer, or hold it, when every flag is already right (#201).
+func TestStoredAttachmentFlagCorrectionDoesNotNeedTheWriterToRead(t *testing.T) {
+	db, local := seedGmailMessages(t, "m1", "m2")
+	openGmailMessage(t, db, local["m1"], "m1", testAttachedFile)
+	openGmailMessage(t, db, local["m2"], "m2", testBodyImage)
+
+	// Another write is under way the whole time.
+	tx, err := db.Write().BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE accounts SET display_name = 'Alex' WHERE id = 'acc'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	last, err := db.CorrectStoredAttachmentFlags(ctx, "acc", 0, 10)
+	if err != nil || last != local["m2"] {
+		t.Fatalf("checking correct flags = %d, %v, want to reach message %d without the writer", last, err, local["m2"])
 	}
 }
