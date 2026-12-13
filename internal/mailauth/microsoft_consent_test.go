@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"golang.org/x/oauth2"
 )
 
 func TestOutlookGrantWithoutSMTPNeedsMailAccess(t *testing.T) {
@@ -106,15 +108,31 @@ func TestOutlookReconnectRefusesAGrantWhoseAppIsGone(t *testing.T) {
 	}
 }
 
-// A restart forgets the device sign-ins it had started: their polls find
-// nothing and never reach Microsoft.
+// A restart forgets the device sign-ins it had started, a pushed app's too,
+// whose client lives only in the flow: their polls find nothing and never
+// reach Microsoft.
 func TestMicrosoftDeviceSignInDoesNotOutliveARestart(t *testing.T) {
-	server := newMicrosoftDeviceServer(t, "success")
-	if _, err := newMicrosoftDeviceService(server).StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session"); err != nil {
+	var mu sync.Mutex
+	var paths []string
+	endpoint := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"device_code":"device-secret","user_code":"ABCD-1234","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":5}`))
+	})
+	ctx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Transport: handlerTransport{endpoint}})
+	f := newUserCredentialFixture(t, http.NotFoundHandler())
+	f.service.codec.config.MicrosoftDeviceCode = true
+	f.pushMicrosoft(t, ProviderAppOutlookCom, "pushed-client", "consumers")
+	if _, err := f.service.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", MicrosoftSignIn{App: ProviderAppOutlookCom}); err != nil {
 		t.Fatal(err)
 	}
-	restarted := newMicrosoftDeviceService(server)
-	if _, err := restarted.PollMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session"); !errors.Is(err, ErrAccountOAuthFlowNotFound) || server.polls.Load() != 0 {
-		t.Fatalf("poll after a restart = %v after %d token requests", err, server.polls.Load())
+	f.reopen(t)
+	_, err := f.service.PollMicrosoftDeviceSignIn(ctx, "state", "alice", "session")
+	mu.Lock()
+	defer mu.Unlock()
+	if !errors.Is(err, ErrAccountOAuthFlowNotFound) || !slices.Equal(paths, []string{"/consumers/oauth2/v2.0/devicecode"}) {
+		t.Fatalf("poll after a restart = %v after requests %q", err, paths)
 	}
 }

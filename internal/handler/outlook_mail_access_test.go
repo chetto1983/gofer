@@ -393,3 +393,59 @@ func TestOutlookMailAccessNoteOnAccountCard(t *testing.T) {
 		t.Fatal("card with SMTP.Send still asks for it")
 	}
 }
+
+// settingsAccounts is the accounts tab of alice's settings.
+func settingsAccounts(t *testing.T, f *userOAuthFixture) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountSettings)).ServeHTTP(rec, f.request("alice", "GET", "/settings/accounts", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settings: %d %s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// The settings page shows the note, and the card a service toggle swaps in
+// keeps it.
+func TestOutlookMailAccessNoteOnTheSettingsPage(t *testing.T) {
+	p := newPushedOutlookFixture(t)
+	p.importGrant(t, graph+"Mail.ReadWrite")
+	if page := settingsAccounts(t, p.userOAuthFixture); !strings.Contains(page, "data-mail-access-needed") {
+		t.Fatalf("settings page has no mail access note:\n%s", page)
+	}
+	path := "/api/accounts/" + p.id + "/services"
+	form := url.Values{"service": {"contacts"}, "enabled": {"false"}, auth.CSRFFormFieldName: {csrfProofForSession(t, p.h.auth, p.sessions["alice"].Token, path)}}
+	req := p.request("alice", "POST", path, form.Encode())
+	req.Header.Set("HX-Request", "true")
+	req.SetPathValue("id", p.id)
+	rec := httptest.NewRecorder()
+	p.h.auth.Middleware(http.HandlerFunc(p.h.handleUserEmailService)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "data-mail-access-needed") {
+		t.Fatalf("swapped card: %d\n%s", rec.Code, rec.Body.String())
+	}
+}
+
+// A grant that cannot be read shows no note, whose button would fail on the
+// same read.
+func TestOutlookMailAccessNoteNeedsAReadableGrant(t *testing.T) {
+	p := newPushedOutlookFixture(t)
+	p.importGrant(t, graph+"Mail.ReadWrite")
+	if _, err := p.h.userCredentials.MicrosoftNeedsSMTPConsentForUser(t.Context(), "bob", p.id); err == nil {
+		t.Fatal("bob read alice's grant")
+	}
+	accounts := p.accounts(t, "alice")
+	p.h.markOutlookMailAccess(t.Context(), "bob", accounts)
+	if accounts[0].NeedsMailAccess {
+		t.Fatal("a grant that cannot be read is noted")
+	}
+}
+
+// Without device sign-in the button cannot ask for SMTP sending, so no
+// Outlook account is noted.
+func TestOutlookMailAccessNoteOnlyWithDeviceSignIn(t *testing.T) {
+	f := newUserOAuthFixture(t, nil)
+	assertOAuthSuccess(t, f.callback("alice", "outlook", f.start(t, "alice", "outlook", "add"), "alice-grant"))
+	if page := settingsAccounts(t, f); strings.Contains(page, "data-mail-access") {
+		t.Fatalf("redirect sign-in shows the mail access note:\n%s", page)
+	}
+}

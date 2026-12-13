@@ -76,11 +76,17 @@ func (m *Service) GetGoogleAccountInfo(ctx context.Context, token *oauth2.Token)
 
 func (m *Service) GetMicrosoftAccountInfo(ctx context.Context, token *oauth2.Token) (*MicrosoftAccountInfo, error) {
 	_ = ctx
+	return microsoftTokenAccountInfo(token, m.config.MicrosoftClient.ClientID)
+}
+
+// microsoftTokenAccountInfo names the account an Outlook token belongs to,
+// from the id_token clientID was issued with it.
+func microsoftTokenAccountInfo(token *oauth2.Token, clientID string) (*MicrosoftAccountInfo, error) {
 	idToken, ok := token.Extra("id_token").(string)
 	if !ok || strings.TrimSpace(idToken) == "" {
 		return nil, fmt.Errorf("microsoft id token not returned")
 	}
-	return microsoftAccountInfoFromIDToken(idToken, m.config.MicrosoftClient.ClientID, time.Now())
+	return microsoftAccountInfoFromIDToken(idToken, clientID, time.Now())
 }
 
 func microsoftAccountInfoFromIDToken(idToken, clientID string, now time.Time) (*MicrosoftAccountInfo, error) {

@@ -11,10 +11,12 @@ import (
 )
 
 // markOutlookMailAccess notes the owner's Outlook accounts whose grant does
-// not allow sending over SMTP yet, which one consent adds. A grant that
-// cannot be read is noted too: signing in again is what repairs it.
+// not allow sending over SMTP yet, which one consent adds. Only a device
+// sign-in asks for it, so the note is shown only where Gofer signs Outlook
+// in that way. A grant that cannot be read is not noted: the button would
+// fail on the same read.
 func (h *Handler) markOutlookMailAccess(ctx context.Context, owner string, accounts []models.Account) {
-	if h.userCredentials == nil {
+	if h.userCredentials == nil || !h.userCredentials.UsesMicrosoftDeviceCode() {
 		return
 	}
 	for i := range accounts {
@@ -25,13 +27,15 @@ func (h *Handler) markOutlookMailAccess(ctx context.Context, owner string, accou
 		needs, err := h.userCredentials.MicrosoftNeedsSMTPConsentForUser(ctx, owner, account.ID)
 		if err != nil {
 			log.Printf("Outlook mail access for %s: %v", account.ID, err)
-			needs = true
+			continue
 		}
 		account.NeedsMailAccess = needs
 	}
 }
 
-// renderUserAccountCard answers with the owner's account card.
+// renderUserAccountCard answers with the owner's account card, marked again
+// as the settings page marks it: an HTMX swap of the card would otherwise
+// drop the mail access note.
 func (h *Handler) renderUserAccountCard(ctx context.Context, w http.ResponseWriter, owner string, account models.Account) {
 	accounts := []models.Account{account}
 	h.markOutlookMailAccess(ctx, owner, accounts)

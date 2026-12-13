@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"golang.org/x/oauth2"
@@ -227,9 +226,5 @@ func (s *UserCredentials) microsoftAccountInfo(app string, token *oauth2.Token) 
 	if err != nil {
 		return nil, err
 	}
-	idToken, _ := token.Extra("id_token").(string)
-	if strings.TrimSpace(idToken) == "" {
-		return nil, errors.New("microsoft id token not returned")
-	}
-	return microsoftAccountInfoFromIDToken(idToken, client.ClientID, time.Now())
+	return microsoftTokenAccountInfo(token, client.ClientID)
 }
