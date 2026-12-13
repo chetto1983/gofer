@@ -1050,10 +1050,15 @@ type ProviderSyncMessage struct {
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
+	// OriginalInternetMessageID is the Message-ID this copy was submitted
+	// with, when the provider renamed it on the way in. Exchange does so for
+	// SMTP submissions and keeps the submitted one in
+	// X-Microsoft-Original-Message-ID.
+	OriginalInternetMessageID string
 }
 
 const (
-	LabelProviderGmail   = "gmail"
+	LabelProviderGmail  = "gmail"
 	LabelProviderOutlook = "outlook"
 	// LabelProviderJMAP names the JMAP sync cursors in label_sync_state. JMAP
 	// labels themselves are keywords, so they use LabelProviderKeyword.
@@ -2027,7 +2032,7 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 			snippet = truncatePreview(m.Subject)
 		}
 
-		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID)
+		msgID, err := db.findProviderSyncMessageTx(ctx, tx, m.AccountID, m.ProviderMessageID, m.InternetMessageID, m.OriginalInternetMessageID)
 		if err != nil {
 			return nil, err
 		}
@@ -2492,7 +2497,7 @@ func chunkStrings(values []string, size int) [][]string {
 	return chunks
 }
 
-func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, accountID, providerMessageID, internetMessageID string) (int64, error) {
+func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, accountID, providerMessageID, internetMessageID, originalMessageID string) (int64, error) {
 	if providerMessageID != "" {
 		msgID, err := findProviderCopyMessage(ctx, tx, accountID, providerMessageID)
 		if err != nil || msgID != 0 {
@@ -2507,6 +2512,9 @@ func (db *DB) findProviderSyncMessageTx(ctx context.Context, tx *sql.Tx, account
 		if err != nil && err != sql.ErrNoRows {
 			return 0, fmt.Errorf("query internet message id: %w", err)
 		}
+	}
+	if msgID == 0 && originalMessageID != "" {
+		return findRenamedProviderCopyTx(ctx, tx, accountID, originalMessageID)
 	}
 	return msgID, nil
 }
