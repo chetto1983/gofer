@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -57,7 +58,9 @@ func (h *Handler) startUserCalendars(ctx context.Context, account string) {
 		return
 	}
 	err = h.userIMAP.StartBackgroundService(h.userStorageContext, func(ctx context.Context) {
-		result, err := h.runUserCalendarDiscovery(ctx, owner, account, nil, nil, false)
+		result, err := retryChangedCalendarDiscovery(ctx, calendarDiscoveryRetryWait, func(ctx context.Context) (userCalendarDiscovery, error) {
+			return h.runUserCalendarDiscovery(ctx, owner, account, nil, nil, false)
+		})
 		if err == nil && result.failed {
 			// The message quotes the provider's answer, which the log does not.
 			err = fmt.Errorf("the calendars of account %s could not be listed", account)
@@ -68,5 +71,30 @@ func (h *Handler) startUserCalendars(ctx context.Context, account string) {
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("calendar discovery after connect: %v", err)
+	}
+}
+
+const (
+	calendarDiscoveryAttempts  = 4
+	calendarDiscoveryRetryWait = 2 * time.Second
+)
+
+// retryChangedCalendarDiscovery runs a discovery again when it ended because
+// the grant or the account changed under it, the errors the Calendar form
+// answers with "try again". A mail sync or a contacts pull that refreshes
+// the same token while the calendars are listed is enough, and nothing
+// else lists the calendars of an account that has none.
+func retryChangedCalendarDiscovery(ctx context.Context, wait time.Duration, run func(context.Context) (userCalendarDiscovery, error)) (userCalendarDiscovery, error) {
+	for attempt := 1; ; attempt++ {
+		result, err := run(ctx)
+		changed := errors.Is(err, mailauth.ErrMailboxAuthorizationChanged) || errors.Is(err, storage.ErrCalendarDiscoveryChanged) || errors.Is(err, config.ErrAccountServicesChanged)
+		if !changed || attempt == calendarDiscoveryAttempts {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(wait):
+		}
 	}
 }
