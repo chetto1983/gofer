@@ -57,6 +57,21 @@ type mailFromError struct{ err error }
 func (e *mailFromError) Error() string { return "mail from: " + e.err.Error() }
 func (e *mailFromError) Unwrap() error { return e.err }
 
+// authError is the server's answer to AUTH, so a refused sign-in is told
+// apart from a refused greeting or STARTTLS, which can carry the same codes.
+type authError struct{ err error }
+
+func (e *authError) Error() string { return e.err.Error() }
+func (e *authError) Unwrap() error { return e.err }
+
+// IsAuthRefused reports whether the server refused the sign-in for good: a
+// permanent reply to AUTH. Nothing was sent, since MAIL FROM comes after it.
+func IsAuthRefused(err error) bool {
+	var auth *authError
+	var smtpErr *smtp.SMTPError
+	return errors.As(err, &auth) && errors.As(auth.err, &smtpErr) && smtpErr.Code >= 500
+}
+
 func markDeliveryError(err error, retryable bool) error {
 	if err == nil {
 		return nil
@@ -133,6 +148,11 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 
 	addr := net.JoinHostPort(cfg.SMTPHost, strconv.Itoa(cfg.SMTPPort))
 	dialer := &net.Dialer{Timeout: connectTimeout}
+	tlsConfig := &tls.Config{
+		ServerName: cfg.SMTPHost,
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    cfg.SMTPRootCAs,
+	}
 
 	var conn net.Conn
 	var client *smtp.Client
@@ -143,10 +163,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 		if err != nil {
 			return nil, err
 		}
-		tlsConn := tls.Client(conn, &tls.Config{
-			ServerName: cfg.SMTPHost,
-			MinVersion: tls.VersionTLS12,
-		})
+		tlsConn := tls.Client(conn, tlsConfig)
 		if err := tlsConn.HandshakeContext(setupCtx); err != nil {
 			_ = conn.Close()
 			return nil, markDeliveryError(fmt.Errorf("connect to %s: %w", addr, contextError(setupCtx, err)), true)
@@ -161,10 +178,6 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 		}
 		stopCancellation := context.AfterFunc(setupCtx, func() { _ = conn.Close() })
 		defer stopCancellation()
-		tlsConfig := &tls.Config{
-			ServerName: cfg.SMTPHost,
-			MinVersion: tls.VersionTLS12,
-		}
 		client, err = startTLS(conn, helloName(conn, cfg.Proxy != nil), tlsConfig)
 		if err != nil {
 			_ = conn.Close()
@@ -205,7 +218,7 @@ func NewClient(ctx context.Context, cfg *models.AccountConfig, password string) 
 
 	if err != nil {
 		_ = conn.Close()
-		return nil, classifyPreAcceptanceError(fmt.Errorf("authenticate: %w", contextError(setupCtx, err)))
+		return nil, classifyPreAcceptanceError(&authError{err: fmt.Errorf("authenticate: %w", contextError(setupCtx, err))})
 	}
 
 	return &Client{

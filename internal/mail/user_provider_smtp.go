@@ -1,0 +1,105 @@
+package mail
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"strings"
+
+	"github.com/emersion/go-message/textproto"
+
+	smtpclient "github.com/cristianadrielbraun/gofer/internal/mail/smtp"
+	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// outlookSMTPServer is Microsoft's SMTP submission server:
+// https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth
+var outlookSMTPServer = models.AccountConfig{SMTPHost: "smtp-mail.outlook.com", SMTPPort: 587, SMTPTLSMode: mailtransport.TLSModeStartTLS, AuthMethod: "oauth2"}
+
+type smtpTokenProvider interface {
+	GetMicrosoftSMTPTokenForAccount(ctx context.Context, accountID string) (string, error)
+}
+
+// sendOutlookSMTP sends an Outlook message through Microsoft's SMTP server
+// when the account's grant allows it. Microsoft bounces what outside apps
+// send through Graph from personal accounts (550 5.7.501, measured
+// 2026-11-30), and not what they send over SMTP (measured 2026-12-12).
+// Microsoft files the Sent copy of an SMTP send itself.
+//
+// It returns false, having sent nothing, when the message should go through
+// Graph: the grant does not allow SMTP, or Microsoft refuses the sign-in for
+// good, as a tenant with SMTP sign-in turned off does (535 5.7.139). Any other
+// failure is the send's answer: before MAIL FROM nothing was sent, and once
+// DATA is under way the message may have been, so it is never sent again
+// another way.
+func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestrator, from string, recipients []string, mime []byte) (UserProviderSendResult, bool) {
+	result := UserProviderSendResult{Outcome: models.SendFailed}
+	scope := p.scope
+	tokens, ok := scope.tokens.(smtpTokenProvider)
+	if !ok {
+		return result, false
+	}
+	token, err := tokens.GetMicrosoftSMTPTokenForAccount(ctx, scope.id)
+	if errors.Is(err, mailauth.ErrMicrosoftSMTPNotGranted) {
+		return result, false
+	}
+	if err != nil {
+		result.Error, result.Retryable = o.recordOutlookRetry(ctx, err), true
+		return result, true
+	}
+	if scope.account == nil || strings.TrimSpace(scope.account.Email) == "" || strings.TrimSpace(from) == "" || len(recipients) == 0 {
+		result.Error = errors.New("the Outlook account's address, the sender or the recipients are missing")
+		return result, true
+	}
+	data, err := withoutBcc(mime)
+	if err != nil {
+		result.Error = err
+		return result, true
+	}
+	if err := scope.call(ctx, func(*storage.DB) error { return nil }); err != nil {
+		result.Error, result.Retryable = err, true
+		return result, true
+	}
+	server := outlookSMTPServer
+	server.SmtpUsername, server.Proxy = strings.TrimSpace(scope.account.Email), scope.config.Proxy
+	client, err := smtpclient.NewClient(ctx, &server, token)
+	if smtpclient.IsAuthRefused(err) {
+		log.Printf("outlook send account=%s: Microsoft refused the SMTP sign-in (%v), sending through Graph", scope.id, err)
+		return result, false
+	}
+	if err != nil {
+		result.Error, result.Retryable = err, smtpclient.IsRetryable(err)
+		return result, true
+	}
+	defer client.Close()
+	result.Outcome, result.Error = client.SendRaw(ctx, from, recipients, data)
+	result.Retryable = result.Outcome == models.SendFailed && smtpclient.IsRetryable(result.Error)
+	return result, true
+}
+
+// withoutBcc is mime without its Bcc header. Graph takes the blind copies
+// from it and leaves it out of what it delivers. An SMTP server is given
+// them as recipients, and whether Microsoft's drops the header before
+// delivery was not measured.
+func withoutBcc(mime []byte) ([]byte, error) {
+	reader := bufio.NewReader(bytes.NewReader(mime))
+	header, err := textproto.ReadHeader(reader)
+	if err != nil {
+		return nil, err
+	}
+	header.Del("Bcc")
+	var out bytes.Buffer
+	if err := textproto.WriteHeader(&out, header); err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(&out, reader); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}

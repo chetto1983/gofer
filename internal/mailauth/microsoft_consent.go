@@ -90,6 +90,11 @@ func (s *UserCredentials) grantSummary(ctx context.Context, owner, id string) (g
 	return grant, found, err
 }
 
+// ErrMicrosoftSMTPNotGranted is the answer for an Outlook account whose grant
+// does not allow sending over SMTP, such as one from before Gofer asked for
+// it. Its mail goes through Graph instead.
+var ErrMicrosoftSMTPNotGranted = errors.New("this Outlook account's sign-in does not allow sending over SMTP")
+
 // grantAllowsSMTP reports whether granted names SMTP sending under Graph's
 // name, bare or in full, or Outlook's.
 func grantAllowsSMTP(granted string) bool {
