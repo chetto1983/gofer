@@ -64,12 +64,15 @@ type authError struct{ err error }
 func (e *authError) Error() string { return e.err.Error() }
 func (e *authError) Unwrap() error { return e.err }
 
-// IsAuthRefused reports whether the server refused the sign-in for good: a
-// permanent reply to AUTH. Nothing was sent, since MAIL FROM comes after it.
-func IsAuthRefused(err error) bool {
+// IsAuthDisabled reports whether the server refused the sign-in because SMTP
+// sign-in is turned off for the mailbox or its tenant: a permanent reply to
+// AUTH with Microsoft's enhanced code 5.7.139. Nothing was sent, since MAIL
+// FROM comes after it.
+// https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission
+func IsAuthDisabled(err error) bool {
 	var auth *authError
 	var smtpErr *smtp.SMTPError
-	return errors.As(err, &auth) && errors.As(auth.err, &smtpErr) && smtpErr.Code >= 500
+	return errors.As(err, &auth) && errors.As(auth.err, &smtpErr) && smtpErr.Code >= 500 && smtpErr.EnhancedCode == smtp.EnhancedCode{5, 7, 139}
 }
 
 func markDeliveryError(err error, retryable bool) error {

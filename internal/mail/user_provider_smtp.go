@@ -33,11 +33,13 @@ type smtpTokenProvider interface {
 // Microsoft files the Sent copy of an SMTP send itself.
 //
 // It returns false, having sent nothing, when the message should go through
-// Graph: the grant does not allow SMTP, or Microsoft refuses the sign-in for
-// good, as a tenant with SMTP sign-in turned off does (535 5.7.139). Any other
-// failure is the send's answer: before MAIL FROM nothing was sent, and once
-// DATA is under way the message may have been, so it is never sent again
-// another way.
+// Graph: the grant does not allow SMTP, or Microsoft says SMTP sign-in is
+// turned off for the account (5.7.139), which a work tenant can do and Graph
+// still delivers for. Any other failure is the send's answer, a refused
+// sign-in included: Graph would accept a personal account's message and then
+// bounce it, and Gofer cannot tell the two kinds of account apart. Before
+// MAIL FROM nothing was sent, and once DATA is under way the message may have
+// been, so it is never sent again another way.
 func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestrator, from string, recipients []string, mime []byte) (UserProviderSendResult, bool) {
 	result := UserProviderSendResult{Outcome: models.SendFailed}
 	scope := p.scope
@@ -69,8 +71,8 @@ func (p *UserProviderMail) sendOutlookSMTP(ctx context.Context, o *SyncOrchestra
 	server := outlookSMTPServer
 	server.SmtpUsername, server.Proxy = strings.TrimSpace(scope.account.Email), scope.config.Proxy
 	client, err := smtpclient.NewClient(ctx, &server, token)
-	if smtpclient.IsAuthRefused(err) {
-		log.Printf("outlook send account=%s: Microsoft refused the SMTP sign-in (%v), sending through Graph", scope.id, err)
+	if smtpclient.IsAuthDisabled(err) {
+		log.Printf("outlook send account=%s: SMTP sign-in is turned off (%v), sending through Graph", scope.id, err)
 		return result, false
 	}
 	if err != nil {

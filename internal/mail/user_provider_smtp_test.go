@@ -245,13 +245,22 @@ func outlookSMTPMIME(t *testing.T, owner string) []byte {
 }
 
 func sendOutlook(t *testing.T, f *userOutlookFixture, owner string) (UserProviderSendResult, error) {
+	return sendOutlookWith(t, f, owner, outlookSMTPRecipients, nil)
+}
+
+// sendOutlookWith sends owner's message to recipients through the account's
+// scope as change leaves it.
+func sendOutlookWith(t *testing.T, f *userOutlookFixture, owner string, recipients []string, change func(*userIMAPScope)) (UserProviderSendResult, error) {
 	var result UserProviderSendResult
 	err := f.worker.operation(t.Context(), owner, f.ids[owner], 0, manualSyncTimeout, func(ctx context.Context) error {
 		scope, err := f.worker.snapshot(ctx, owner, f.ids[owner])
 		if err != nil {
 			return err
 		}
-		result = (&UserProviderMail{scope: scope, lifetime: ctx}).Send(ctx, owner+"@mail.test", outlookSMTPRecipients, outlookSMTPMIME(t, owner))
+		if change != nil {
+			change(scope)
+		}
+		result = (&UserProviderMail{scope: scope, lifetime: ctx}).Send(ctx, owner+"@mail.test", recipients, outlookSMTPMIME(t, owner))
 		return nil
 	})
 	return result, err
@@ -311,19 +320,47 @@ func TestOutlookSendStaysOnGraphWithoutSMTPGrant(t *testing.T) {
 	}
 }
 
+// Microsoft's 5.7.139 says SMTP sign-in is turned off for the tenant, which
+// Graph still delivers for.
 func TestOutlookSendFallsBackToGraphWhenSMTPAuthIsRefused(t *testing.T) {
-	f := newUserOutlookFixture(t)
-	grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
-	smtp := startFakeOutlookSMTP(t, "535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Tenant.\r\n", "")
-	result, err := sendOutlook(t, f, "alice")
-	if err != nil || result.Error != nil || result.Outcome != models.SendSuccess {
-		t.Fatalf("send = %+v, %v; want success through Graph", result, err)
+	for _, reply := range []string{"535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Tenant.\r\n", "554 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox.\r\n"} {
+		t.Run(reply[:3], func(t *testing.T) {
+			f := newUserOutlookFixture(t)
+			grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
+			smtp := startFakeOutlookSMTP(t, reply, "")
+			result, err := sendOutlook(t, f, "alice")
+			if err != nil || result.Error != nil || result.Outcome != models.SendSuccess {
+				t.Fatalf("send = %+v, %v; want success through Graph", result, err)
+			}
+			if smtp.saw("AUTH XOAUTH2") != 1 || smtp.saw("MAIL FROM") != 0 || smtp.saw("DATA") != 0 {
+				t.Fatalf("SMTP commands after a refused sign-in: %q", smtp.commandList())
+			}
+			if f.api.count("alice", "/me/sendMail") != 1 {
+				t.Fatalf("Graph sends = %d, want 1", f.api.count("alice", "/me/sendMail"))
+			}
+		})
 	}
-	if smtp.saw("AUTH XOAUTH2") != 1 || smtp.saw("MAIL FROM") != 0 || smtp.saw("DATA") != 0 {
-		t.Fatalf("SMTP commands after a refused sign-in: %q", smtp.commandList())
-	}
-	if f.api.count("alice", "/me/sendMail") != 1 {
-		t.Fatalf("Graph sends = %d, want 1", f.api.count("alice", "/me/sendMail"))
+}
+
+// Any other refusal fails the send for good, and visibly: Graph would accept
+// a personal account's message and then bounce it (550 5.7.501).
+func TestOutlookSMTPAuthRefusalIsPermanent(t *testing.T) {
+	for name, reply := range map[string]string{
+		"bad token":        "535 5.7.3 Authentication unsuccessful\r\n",
+		"no enhanced code": "535 Authentication failed\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUserOutlookFixture(t)
+			grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
+			smtp := startFakeOutlookSMTP(t, reply, "")
+			result, err := sendOutlook(t, f, "alice")
+			if err != nil || result.Error == nil || result.Outcome != models.SendFailed || result.Retryable {
+				t.Fatalf("send = %+v, %v; want a permanent failure", result, err)
+			}
+			if smtp.saw("MAIL FROM") != 0 || graphRequests(f.api, "alice") != 0 {
+				t.Fatalf("SMTP commands %q, Graph requests %d; want nothing sent", smtp.commandList(), graphRequests(f.api, "alice"))
+			}
+		})
 	}
 }
 
