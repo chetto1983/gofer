@@ -456,17 +456,24 @@ func TestOutlookSMTPChecksTheMessageBeforeTheToken(t *testing.T) {
 	}
 }
 
-// Credentials that cannot sign in to SMTP fail the send rather than send
-// through Graph, where a personal account's message bounces.
+// Credentials that can sign in to Graph and not to SMTP fail the send
+// rather than send through Graph, where a personal account's message
+// bounces.
 func TestOutlookSendWithoutSMTPCredentialsFails(t *testing.T) {
 	f := newUserOutlookFixture(t)
 	grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
 	smtp := startFakeOutlookSMTP(t, outlookSMTPAccepted, "")
-	result, err := sendOutlookWith(t, f, "alice", outlookSMTPRecipients, func(scope *userIMAPScope) { scope.tokens = struct{ TokenProvider }{scope.tokens} })
-	if err != nil || result.Error == nil || result.Outcome != models.SendFailed {
-		t.Fatalf("send = %+v, %v; want a failure", result, err)
+	graphOnly := func(scope *userIMAPScope) {
+		scope.tokens = struct {
+			TokenProvider
+			graphMailTokenProvider
+		}{scope.tokens, scope.tokens.(graphMailTokenProvider)}
 	}
-	if graphRequests(f.api, "alice") != 0 || smtp.connectionCount() != 0 {
-		t.Fatalf("Graph requests %d, SMTP connections %d; want nothing sent", graphRequests(f.api, "alice"), smtp.connectionCount())
+	result, err := sendOutlookWith(t, f, "alice", outlookSMTPRecipients, graphOnly)
+	if err != nil || result.Error == nil || !strings.Contains(result.Error.Error(), "SMTP credentials") || result.Outcome != models.SendFailed {
+		t.Fatalf("send = %+v, %v; want a failure for want of SMTP credentials", result, err)
+	}
+	if f.api.count("alice", "/me/sendMail") != 0 || smtp.connectionCount() != 0 {
+		t.Fatalf("Graph sends %d, SMTP connections %d; want nothing sent", f.api.count("alice", "/me/sendMail"), smtp.connectionCount())
 	}
 }

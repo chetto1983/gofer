@@ -60,11 +60,11 @@ func TestMicrosoftConsentScopesAreGraphOnly(t *testing.T) {
 		granted        string
 		grant, consent []string
 	}{
-		"nothing recorded": {"", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
-		"only sign-in":     {"openid profile email offline_access", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
-		"mixed forms":      {"MAIL.READWRITE " + microsoftGraphMailScope + " https://outlook.office.com/SMTP.Send Files.Read https://example.test/Other", []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files}, []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
+		"nothing recorded":  {"", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
+		"only sign-in":      {"openid profile email offline_access", defaults, slices.Concat(defaults, []string{microsoftGraphSMTPScope, microsoftGraphIMAPScope})},
+		"mixed forms":       {"MAIL.READWRITE " + microsoftGraphMailScope + " https://outlook.office.com/SMTP.Send Files.Read https://example.test/Other", []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files}, []string{microsoftGraphMailScope, microsoftGraphSMTPScope, files, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
 		"IMAP as Outlook's": {microsoftGraphMailScope + " " + microsoftIMAPScope, []string{microsoftGraphMailScope, microsoftGraphIMAPScope}, []string{microsoftGraphMailScope, microsoftGraphIMAPScope, microsoftGraphSMTPScope, microsoftGraphMailboxSettingsScope}},
-		"already allowed":  {microsoftGraphSMTPScope + " " + microsoftGraphMailScope, []string{microsoftGraphSMTPScope, microsoftGraphMailScope}, []string{microsoftGraphSMTPScope, microsoftGraphMailScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
+		"already allowed":   {microsoftGraphSMTPScope + " " + microsoftGraphMailScope, []string{microsoftGraphSMTPScope, microsoftGraphMailScope}, []string{microsoftGraphSMTPScope, microsoftGraphMailScope, microsoftGraphIMAPScope, microsoftGraphMailboxSettingsScope}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, got := range []struct {
