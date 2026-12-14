@@ -23,6 +23,7 @@ func TestCredentialsFromAnEarlierBuildKeepRefreshing(t *testing.T) {
 			`ALTER TABLE gofer_mailbox_credentials DROP COLUMN client_id`,
 			`DROP TABLE gofer_instance_provider_apps`,
 			`DROP TABLE instance_imports`,
+			`DROP TABLE instance_removed_subjects`,
 		}},
 		"before the issuing app was recorded": {"client", []string{withoutApp}},
 	} {
@@ -65,7 +66,7 @@ func TestCredentialsFromAnEarlierBuildKeepRefreshing(t *testing.T) {
 				t.Fatalf("%d refreshes", refreshes.Load())
 			}
 			var tables int
-			if err := f.system.Read().QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('gofer_instance_provider_apps','instance_imports')`).Scan(&tables); err != nil || tables != 2 {
+			if err := f.system.Read().QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('gofer_instance_provider_apps','instance_imports','instance_removed_subjects')`).Scan(&tables); err != nil || tables != 3 {
 				t.Fatalf("instance tables %d, %v", tables, err)
 			}
 		})

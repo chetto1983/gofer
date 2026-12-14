@@ -116,6 +116,14 @@ func (w *userRemovalWorker) enqueue(job userRemovalJob) error {
 	}
 }
 
+// start stops owner's mail and queues the removal of their data, whose
+// intent must already be durable. errUserRemovalBusy leaves the job to the
+// recovery pass, which finds that intent.
+func (w *userRemovalWorker) start(owner, actorSession string) error {
+	w.h.userIMAP.StopUser(owner)
+	return w.enqueue(userRemovalJob{owner: owner, actorSession: actorSession})
+}
+
 func (w *userRemovalWorker) recoverPage(ctx context.Context) {
 	// Alternate discovery priority so neither durable queue monopolizes capacity.
 	if w.accountsFirst {

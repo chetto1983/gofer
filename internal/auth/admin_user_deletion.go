@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
@@ -91,96 +92,139 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 		if options.Confirmation != result.Username {
 			return ErrAdministratorUserDeletionConfirmationInvalid
 		}
-		var isSetupOwner int
-		if err := tx.QueryRowContext(ctx, `
-			SELECT EXISTS(SELECT 1 FROM auth_system_state WHERE id = 1 AND owner_user_id = ?)`, targetUserID,
-		).Scan(&isSetupOwner); err != nil {
-			return fmt.Errorf("check user deletion owner boundary: %w", err)
-		}
-		if isSetupOwner != 0 {
-			return ErrAdministratorUserDeletionTargetInvalid
+		if err := refuseSetupOwnerDeletion(ctx, tx, targetUserID); err != nil {
+			return err
 		}
 
 		result.Resumed = deletionPending == 1
 		if !result.Resumed {
-			updated, err := tx.ExecContext(ctx, `
-				UPDATE users
-				SET deletion_pending = 1, deletion_started_at = ?, deletion_started_by = ?, updated_at = ?
-				WHERE id = ? AND status = 'disabled' AND user_type = 'webmail' AND is_admin = 0
-				  AND deletion_pending = 0`, now, actorUserID, now, targetUserID,
-			)
-			if err != nil {
-				return fmt.Errorf("mark user deletion pending: %w", err)
-			}
-			updatedRows, err := updated.RowsAffected()
-			if err != nil {
-				return fmt.Errorf("count pending user deletions: %w", err)
-			}
-			if updatedRows != 1 {
-				return ErrAdministratorUserDeletionTargetInvalid
-			}
-			eventID, err := m.tokens.ID()
-			if err != nil {
-				return fmt.Errorf("generate user deletion event ID: %w", err)
-			}
-			metadata, err := json.Marshal(userDeletionAuditMetadata{
-				TargetUserID: targetUserID, TargetUsername: result.Username,
-				RemoteProviderDataChanged: false,
+			eventID, err := m.markUserDeletionPendingTx(ctx, tx, userDeletionStart{
+				targetUserID: targetUserID, username: result.Username, startedBy: actorUserID,
+				sessionID: actorSessionID, reason: AuthEventReasonAdministratorAction, now: now,
 			})
 			if err != nil {
-				return fmt.Errorf("encode user deletion event: %w", err)
+				return err
 			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO auth_events (
-					id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
-					success, reason, metadata_json
-				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-				eventID, now, actorUserID, targetUserID, nullableIdentifier(actorSessionID),
-				AuthEventUserDeletionStarted, AuthEventReasonAdministratorAction, string(metadata),
-			); err != nil {
-				return fmt.Errorf("record user deletion start: %w", err)
-			}
-			if err := m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
-				Action:        "user.deletion_started",
-				Target:        audit.Target{Kind: auditTargetUser, ID: targetUserID, Label: result.Username},
-				Changes:       map[string]audit.Change{"deletion_pending": {From: false, To: true}},
-				CorrelationID: eventID,
-			}); err != nil {
+			if err := m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, userDeletionStartedAudit(targetUserID, result.Username, eventID)); err != nil {
 				return err
 			}
 		}
-
-		if owned != nil {
-			ids, err := owned.PreparePendingUserDeletionTx(ctx, tx, targetUserID)
-			result.AccountIDs = ids
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE accounts SET is_deleting = 1, updated_at = ? WHERE user_id = ?`, now, targetUserID,
-		); err != nil {
-			return fmt.Errorf("mark user mailboxes deleting: %w", err)
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM accounts WHERE user_id = ? ORDER BY id`, targetUserID)
-		if err != nil {
-			return fmt.Errorf("list user deletion mailboxes: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var accountID string
-			if err := rows.Scan(&accountID); err != nil {
-				return fmt.Errorf("scan user deletion mailbox: %w", err)
-			}
-			result.AccountIDs = append(result.AccountIDs, accountID)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate user deletion mailboxes: %w", err)
-		}
-		return nil
+		ids, err := markUserMailboxesDeletingTx(ctx, tx, owned, targetUserID, now)
+		result.AccountIDs = ids
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// refuseSetupOwnerDeletion keeps the person who set Gofer up: no deletion
+// may remove them.
+func refuseSetupOwnerDeletion(ctx context.Context, tx *sql.Tx, userID string) error {
+	var isSetupOwner int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM auth_system_state WHERE id = 1 AND owner_user_id = ?)`, userID,
+	).Scan(&isSetupOwner); err != nil {
+		return fmt.Errorf("check user deletion owner boundary: %w", err)
+	}
+	if isSetupOwner != 0 {
+		return ErrAdministratorUserDeletionTargetInvalid
+	}
+	return nil
+}
+
+// userDeletionStart is who began a deletion, and why.
+type userDeletionStart struct {
+	targetUserID, username string
+	// startedBy is kept on the person until the deletion completes, which
+	// refuses a pending person without one.
+	startedBy string
+	sessionID string
+	reason    AuthEventReason
+	now       time.Time
+}
+
+// markUserDeletionPendingTx marks a disabled, ordinary webmail user as
+// being deleted and records the start, returning the event's ID.
+func (m *Manager) markUserDeletionPendingTx(ctx context.Context, tx *sql.Tx, start userDeletionStart) (string, error) {
+	updated, err := tx.ExecContext(ctx, `
+		UPDATE users
+		SET deletion_pending = 1, deletion_started_at = ?, deletion_started_by = ?, updated_at = ?
+		WHERE id = ? AND status = 'disabled' AND user_type = 'webmail' AND is_admin = 0
+		  AND deletion_pending = 0`, start.now, start.startedBy, start.now, start.targetUserID,
+	)
+	if err != nil {
+		return "", fmt.Errorf("mark user deletion pending: %w", err)
+	}
+	updatedRows, err := updated.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("count pending user deletions: %w", err)
+	}
+	if updatedRows != 1 {
+		return "", ErrAdministratorUserDeletionTargetInvalid
+	}
+	eventID, err := m.tokens.ID()
+	if err != nil {
+		return "", fmt.Errorf("generate user deletion event ID: %w", err)
+	}
+	metadata, err := json.Marshal(userDeletionAuditMetadata{
+		TargetUserID: start.targetUserID, TargetUsername: start.username,
+		RemoteProviderDataChanged: false,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode user deletion event: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO auth_events (
+			id, occurred_at, actor_user_id, subject_user_id, session_id, event_type,
+			success, reason, metadata_json
+		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		eventID, start.now, start.startedBy, start.targetUserID, nullableIdentifier(start.sessionID),
+		AuthEventUserDeletionStarted, start.reason, string(metadata),
+	); err != nil {
+		return "", fmt.Errorf("record user deletion start: %w", err)
+	}
+	return eventID, nil
+}
+
+func userDeletionStartedAudit(targetUserID, username, eventID string) audit.Event {
+	return audit.Event{
+		Action:        "user.deletion_started",
+		Target:        audit.Target{Kind: auditTargetUser, ID: targetUserID, Label: username},
+		Changes:       map[string]audit.Change{"deletion_pending": {From: false, To: true}},
+		CorrelationID: eventID,
+	}
+}
+
+// markUserMailboxesDeletingTx stops a pending person's mailboxes from
+// resuming provider work while their data is purged, returning their IDs.
+func markUserMailboxesDeletingTx(ctx context.Context, tx *sql.Tx, owned *storage.AccountRouting, userID string, now time.Time) ([]string, error) {
+	if owned != nil {
+		return owned.PreparePendingUserDeletionTx(ctx, tx, userID)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE accounts SET is_deleting = 1, updated_at = ? WHERE user_id = ?`, now, userID,
+	); err != nil {
+		return nil, fmt.Errorf("mark user mailboxes deleting: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM accounts WHERE user_id = ? ORDER BY id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list user deletion mailboxes: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var accountID string
+		if err := rows.Scan(&accountID); err != nil {
+			return nil, fmt.Errorf("scan user deletion mailbox: %w", err)
+		}
+		ids = append(ids, accountID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate user deletion mailboxes: %w", err)
+	}
+	return ids, nil
 }
 
 // CompleteAdministratorUserDeletion removes the disabled login identity only

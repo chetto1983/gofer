@@ -17,6 +17,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/handler/mcptest"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -47,6 +48,17 @@ type managedMCPFixture struct {
 	issuer   *mcptest.Issuer
 	// mux holds the routes, without the middleware the server wraps them in.
 	mux *http.ServeMux
+	// stop shuts the server and its stores down, once; a test that opens
+	// the same directory again calls it first.
+	stop func()
+}
+
+// managedServerOptions shape openManagedServer. dir holds the system
+// database and the per-user stores; with instanceSecret the instance routes
+// are mounted, with the mailbox credentials they need.
+type managedServerOptions struct {
+	dir            string
+	instanceSecret string
 }
 
 // newManagedMCPFixture serves a managed Gofer's routes, MCP included, for a
@@ -67,18 +79,31 @@ func newManagedMCPFixture(t *testing.T, audiences ...string) *managedMCPFixture 
 // issuer trusted by the MCP server (nil: none).
 func newManagedMCPServer(t *testing.T, issuer *MCPExternalIssuer) *managedMCPFixture {
 	t.Helper()
+	return openManagedServer(t, issuer, managedServerOptions{dir: t.TempDir()})
+}
+
+func openManagedServer(t *testing.T, issuer *MCPExternalIssuer, options managedServerOptions) *managedMCPFixture {
+	t.Helper()
 	f := &managedMCPFixture{}
+	var closers []func()
+	onStop := func(fn func()) { closers = append(closers, fn) }
+	f.stop = sync.OnceFunc(func() {
+		for i := len(closers) - 1; i >= 0; i-- {
+			closers[i]()
+		}
+	})
+	t.Cleanup(f.stop)
 	var err error
-	f.system, err = storage.New(filepath.Join(t.TempDir(), "system.db"))
+	f.system, err = storage.New(filepath.Join(options.dir, "system.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.system.Close() })
+	onStop(func() { _ = f.system.Close() })
 	stores, err := storage.NewUserStores(f.system, storage.UserStoreOptions{MaxOpen: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	onStop(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := stores.Close(ctx); err != nil {
@@ -96,7 +121,7 @@ func newManagedMCPServer(t *testing.T, issuer *MCPExternalIssuer) *managedMCPFix
 	manager := auth.NewManager(&auth.Config{Enabled: true, Mode: auth.ModeManaged, BaseURL: "http://aura-gofer:8090"}, f.system)
 	ctx, cancel := context.WithCancel(t.Context())
 	syncer := mail.NewSyncOrchestrator(f.system, nil, nil, nil)
-	imap, err := mail.NewUserIMAP(ctx, f.accounts, store.NewBlobStore(t.TempDir()), syncer.Events())
+	imap, err := mail.NewUserIMAP(ctx, f.accounts, store.NewBlobStore(filepath.Join(options.dir, "blobs")), syncer.Events())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,24 +130,39 @@ func newManagedMCPServer(t *testing.T, issuer *MCPExternalIssuer) *managedMCPFix
 	previousPolicy := davServerPolicy.Load()
 	t.Cleanup(func() { davServerPolicy.Store(previousPolicy) })
 	f.h = New(f.system, nil, syncer, imap.Blobs(), manager, "")
-	t.Cleanup(func() {
+	userStorage := UserStorageOptions{Accounts: f.accounts, IMAP: imap}
+	if options.instanceSecret != "" {
+		userStorage.Credentials, err = mailauth.NewUserCredentials(ctx, &mailauth.Config{}, routing, testMailboxCredentialKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	onStop(func() {
 		cancel()
 		imap.Wait()
+		if userStorage.Credentials != nil {
+			userStorage.Credentials.Wait()
+		}
 		f.h.WaitUserContactBackfills()
 		f.h.WaitUserDeletions()
 		f.h.WaitAvatarWorkers()
 	})
 	mux := http.NewServeMux()
-	if err := f.h.RegisterUserStorageRoutes(ctx, mux, routing, UserStorageOptions{Accounts: f.accounts, IMAP: imap}); err != nil {
+	if err := f.h.RegisterUserStorageRoutes(ctx, mux, routing, userStorage); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.h.RegisterManagedMCPRoutes(ctx, mux, issuer); err != nil {
 		t.Fatal(err)
 	}
+	if options.instanceSecret != "" {
+		if err := f.h.RegisterInstanceRoutes(mux, options.instanceSecret); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.h.SetMCPDispatch(mux)
 	f.mux = mux
 	f.server = httptest.NewServer(manager.Middleware(mux))
-	t.Cleanup(f.server.Close)
+	onStop(f.server.Close)
 	return f
 }
 

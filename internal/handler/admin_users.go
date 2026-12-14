@@ -717,8 +717,7 @@ func (h *Handler) startUserDeletion(ctx context.Context, actor admin.Actor, user
 		return 0, err
 	}
 	if owned != nil {
-		owned.h.userIMAP.StopUser(result.TargetUserID)
-		err := owned.enqueue(userRemovalJob{owner: result.TargetUserID, actorSession: actor.SessionID})
+		err := owned.start(result.TargetUserID, actor.SessionID)
 		if errors.Is(err, errUserRemovalBusy) {
 			return userDeletionQueued, nil
 		}

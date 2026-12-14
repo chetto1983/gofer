@@ -219,7 +219,7 @@ own. Every request without the header is refused, except:
 - requests to this machine's own names (`localhost`, `127.0.0.1`, `[::1]`) on
   any port, which keep Gofer's own sign-in, for the administrator reaching the
   published port through an SSH tunnel;
-- the two instance routes below, which take the host's shared secret.
+- the three instance routes below, which take the host's shared secret.
 
 The proxy may be reached at several addresses, such as an IP address and a
 tunnel's host name. Gofer takes its public address from the request: the
@@ -235,7 +235,7 @@ points another name at Gofer gets nothing, because the proxy gives it no token.
 The service that fronts Gofer can hand it the OAuth clients it already has and
 the accounts a mail service it replaces holds, so nobody links them again. Set
 `GOFER_ADMIN_SECRET` to a long random value the service also knows; without it
-both routes answer 404. Each request carries it in `X-Gofer-Admin-Secret`, and
+the routes answer 404. Each request carries it in `X-Gofer-Admin-Secret`, and
 the proxy in front of the browser must answer 404 for `/MailClient/instance/`.
 
 - `PUT /instance/providers/{google|microsoft365|outlook.com}` with
@@ -250,7 +250,19 @@ the proxy in front of the browser must answer 404 for `/MailClient/instance/`.
   `already-imported` for a `source_id` seen before, even after the person
   deleted that account; 409 when the provider's client was not handed over yet;
   502 with the provider's own error code when it refuses the token, or
-  `profile-unavailable` when it does not say whose account it is.
+  `profile-unavailable` when it does not say whose account it is. A subject
+  deleted by the route below answers 410 `subject-removed` for any account not
+  imported before.
+- `DELETE /instance/users/{subject}` deletes the person the edge issuer names
+  by `subject`, as an administrator's deletion does: they are signed out and
+  disabled at once, and their mailboxes, store and sealed credentials are
+  removed after the answer, resuming after a restart. Nothing at the
+  providers changes. The subject is remembered, so it is never imported
+  again. It answers 202 `{"status":"deleting"}` once the deletion is under
+  way (again while it runs), 200 `{"status":"absent"}` when no user has the
+  subject, 400 `invalid-subject` for a subject that is not a lowercase UUID,
+  409 `not-deletable` for an administrator or the person who set Gofer up,
+  and 503 `deletion-unavailable` when it could not start; retry those.
 
 A credential remembers the client that issued it. When the client changes, the
 account asks to be linked again instead of refreshing with a token another

@@ -11,6 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/google/uuid"
 )
 
 // InstanceSecretHeader carries GOFER_ADMIN_SECRET on the instance routes.
@@ -22,12 +23,12 @@ const instanceBodyLimit = 64 << 10
 
 // RegisterInstanceRoutes serves the routes the host of a managed Gofer calls
 // over its private network (httpguard.InstancePath): PUT
-// /instance/providers/{provider} stores a provider app, and POST
+// /instance/providers/{provider} stores a provider app, POST
 // /instance/users/{subject}/imports moves in an account the host's previous
-// mail service held. They take secret, GOFER_ADMIN_SECRET, in
-// InstanceSecretHeader; with no secret they answer 404 and compare nothing.
-// They need the per-user routes, and the managed MCP routes for the issuer
-// whose users an import makes.
+// mail service held, and DELETE /instance/users/{subject} deletes the person.
+// They take secret, GOFER_ADMIN_SECRET, in InstanceSecretHeader; with no
+// secret they answer 404 and compare nothing. They need the per-user routes,
+// and the managed MCP routes for the issuer whose users they make and delete.
 func (h *Handler) RegisterInstanceRoutes(mux *http.ServeMux, secret string) error {
 	routed := h.ownedMailbox
 	if routed == nil || routed.userCredentials == nil || routed.userAccounts == nil {
@@ -36,7 +37,15 @@ func (h *Handler) RegisterInstanceRoutes(mux *http.ServeMux, secret string) erro
 	guard := instanceSecretGuard(strings.TrimSpace(secret))
 	mux.Handle("PUT "+httpguard.InstancePath+"providers/{provider}", guard(routed.handleInstanceProviderPut))
 	mux.Handle("POST "+httpguard.InstancePath+"users/{subject}/imports", guard(routed.handleInstanceImport))
+	mux.Handle("DELETE "+httpguard.InstancePath+"users/{subject}", guard(routed.handleInstanceUserDelete))
 	return nil
+}
+
+// canonicalSubject reports whether subject is a UUID in its canonical form,
+// the only form the edge's issuer names a person by.
+func canonicalSubject(subject string) bool {
+	parsed, err := uuid.Parse(subject)
+	return err == nil && parsed.String() == subject
 }
 
 // instanceSecretGuard compares digests, so neither the secret's bytes nor its

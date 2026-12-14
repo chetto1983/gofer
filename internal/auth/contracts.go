@@ -169,6 +169,9 @@ const (
 	// AuthEventReasonMethodNotAllowed: the person's policies leave the way
 	// they signed in or verified out.
 	AuthEventReasonMethodNotAllowed AuthEventReason = "method_not_allowed"
+	// AuthEventReasonInstanceAction: the host of a managed Gofer asked for
+	// it on an instance route, with the shared secret.
+	AuthEventReasonInstanceAction AuthEventReason = "instance_action"
 )
 
 type SecurityTransition string

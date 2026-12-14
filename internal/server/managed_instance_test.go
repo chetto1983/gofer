@@ -244,6 +244,9 @@ func TestInstanceRoutesOffWithoutSecret(t *testing.T) {
 		if response := f.send(http.MethodPost, "/instance/users/"+edgeAlex+"/imports", secret, gmailImport("a", "r")); response.Code != http.StatusNotFound {
 			t.Errorf("import with secret %q = %d", secret, response.Code)
 		}
+		if response := f.send(http.MethodDelete, "/instance/users/"+edgeAlex, secret, ""); response.Code != http.StatusNotFound {
+			t.Errorf("DELETE with secret %q = %d", secret, response.Code)
+		}
 	}
 	if f.app.flows.HasGoogleOAuth() {
 		t.Fatal("a route that is off stored an app")
@@ -260,11 +263,15 @@ func TestInstanceRoutesRefuseWrongSecret(t *testing.T) {
 		if response := f.send(http.MethodPost, "/instance/users/"+edgeAlex+"/imports", secret, gmailImport("a", "r")); response.Code != http.StatusUnauthorized {
 			t.Errorf("import with secret %q = %d", secret, response.Code)
 		}
+		response = f.send(http.MethodDelete, "/instance/users/"+edgeAlex, secret, "")
+		if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"unauthorized"`) {
+			t.Errorf("DELETE with secret %q = %d %q", secret, response.Code, response.Body.String())
+		}
 	}
 	if f.google.tokenCalls() != 0 || f.ledgerRows(edgeAlex) != 0 {
 		t.Fatal("a refused import reached Google or the ledger")
 	}
-	// Edge mode lets through only the two routes, by method and path: the
+	// Edge mode lets through only the three routes, by method and path: the
 	// rest of /instance/ still needs the edge's assertion.
 	for _, probe := range []struct{ method, path string }{
 		{http.MethodGet, "/instance/providers/google"},
@@ -272,6 +279,9 @@ func TestInstanceRoutesRefuseWrongSecret(t *testing.T) {
 		{http.MethodPut, "/instance/providers/google/extra"},
 		{http.MethodPost, "/instance/users/" + edgeAlex + "/imports/x"},
 		{http.MethodPost, "/instance/users/../users/" + edgeAlex + "/imports"},
+		{http.MethodDelete, "/instance/users/" + edgeAlex + "/imports"},
+		{http.MethodDelete, "/instance/users/"},
+		{http.MethodGet, "/instance/users/" + edgeAlex},
 		{http.MethodGet, "/instance/"},
 	} {
 		response := f.send(probe.method, probe.path, instanceSecret, "{}")

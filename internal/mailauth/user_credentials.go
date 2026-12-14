@@ -66,7 +66,7 @@ func NewUserCredentials(ctx context.Context, cfg *Config, routing *storage.Accou
 		return nil, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, userMailboxCredentialSchema+userMailboxCredentialGuards+instanceProviderAppSchema+instanceImportSchema)
+	_, err = tx.ExecContext(ctx, userMailboxCredentialSchema+userMailboxCredentialGuards+instanceProviderAppSchema+instanceImportSchema+instanceRemovedSubjectSchema)
 	if err != nil {
 		return nil, fmt.Errorf("initialize user mailbox credentials: %w", err)
 	}

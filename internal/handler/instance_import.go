@@ -16,7 +16,6 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
-	"github.com/google/uuid"
 )
 
 // instanceImport is one account the host's previous mail service held, with
@@ -98,11 +97,12 @@ func (in *instanceImport) valid() bool {
 // handleInstanceImport moves one account in, for the person the edge's
 // issuer knows as {subject}. The import ledger makes it idempotent: a pair
 // already imported answers 200 and does nothing, even when the account has
-// been deleted since. The ledger row is written last, so a rerun after a
-// crash finds and adopts what the first run created.
+// been deleted since. A subject the host removed answers 410 for any other
+// account. The ledger row is written last, so a rerun after a crash finds
+// and adopts what the first run created.
 func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 	subject := r.PathValue("subject")
-	if parsed, err := uuid.Parse(subject); err != nil || parsed.String() != subject {
+	if !canonicalSubject(subject) {
 		writeInstanceJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid-subject"})
 		return
 	}
@@ -117,6 +117,13 @@ func (h *Handler) handleInstanceImport(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if done {
 		h.answerInstanceImport(ctx, w, &in, http.StatusOK, map[string]string{"account_id": account, "status": "already-imported"})
+		return
+	}
+	if removed, err := h.userCredentials.SubjectRemoved(ctx, subject); err != nil {
+		h.failInstanceImport(w, in.Provider, err)
+		return
+	} else if removed {
+		writeInstanceJSON(w, http.StatusGone, map[string]string{"error": "subject-removed"})
 		return
 	}
 	if app := in.providerApp(); app != "" && !h.userCredentials.HasProviderApp(app) {
