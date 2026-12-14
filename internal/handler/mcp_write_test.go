@@ -514,6 +514,11 @@ func TestMCPSendAtKeepsTheInstantInTheUsersZone(t *testing.T) {
 	if !send.SendAfter.Equal(at) {
 		t.Fatalf("scheduled for %s, asked for %s", send.SendAfter.UTC(), at)
 	}
+	// The schedule runs on five-minute steps.
+	offStep := at.Add(3 * time.Minute).Format(time.RFC3339)
+	if _, isErr, text := call("send_message", map[string]any{"to": []string{"alex@example.net"}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": offStep}); !isErr || !strings.Contains(text, "valid schedule time") {
+		t.Fatalf("send at %s: %v %s", offStep, isErr, text)
+	}
 }
 
 // A draft waiting to be sent is not saved over: its send would go to the new
