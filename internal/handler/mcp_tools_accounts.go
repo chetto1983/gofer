@@ -374,6 +374,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 	// Adding finds server settings from the address through autodiscovery
 	// services; the same mailbox is refused a second time.
 	adds := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false), IdempotentHint: true}
+	reconfigures := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(true), IdempotentHint: true}
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discover_account_settings", Title: "Find server settings", Annotations: reads,
 		Description: "Find the IMAP and SMTP servers of an email address, as the add-account wizard does."},
@@ -501,7 +502,9 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: changes,
+	// It can make Gofer sign in with the stored mailbox password to a host the
+	// call names, and the old hosts, ports and sender name do not come back.
+	mcp.AddTool(server, &mcp.Tool{Name: "update_account", Title: "Change an account", Annotations: reconfigures,
 		Description: "Change an account's name, address, sender name, server settings or password. Only what is given changes. What can change depends on the account, as in Gofer's settings: Gmail and Outlook accounts take only the name, address and sender name; iCloud ones no server settings; JMAP ones no IMAP or SMTP settings; accounts with only contacts and calendars only their name; Local folders nothing."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateAccountIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -628,7 +631,10 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, view, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: changes,
+	// It can make Gofer sign in with the stored mailbox password to a URL the
+	// call names, and turning the calendar off unselects every calendar, so
+	// which ones were chosen does not come back.
+	mcp.AddTool(server, &mcp.Tool{Name: "set_account_services", Title: "Turn mail, contacts or calendar on or off", Annotations: reconfigures,
 		Description: "Turn an account's mail, contacts or calendar sync on or off. Turning contacts or calendars on for the first time finds them on the account's server (CardDAV, CalDAV), signing in as the account."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpServicesIn) (*mcp.CallToolResult, mcpAccount, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
@@ -719,7 +725,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "sync_accounts", Title: "Sync now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), IdempotentHint: true, DestructiveHint: boolPtr(false)},
+	mcp.AddTool(server, &mcp.Tool{Name: "sync_accounts", Title: "Sync now", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), IdempotentHint: true, DestructiveHint: boolPtr(false)},
 		Description: "Check the mail server for new mail and changes now, for one account or all; shared mailboxes are found again too. It runs in the background."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSyncIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
