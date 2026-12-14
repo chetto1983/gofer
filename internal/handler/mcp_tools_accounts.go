@@ -368,8 +368,12 @@ func (h *Handler) mcpConnectCalendars(ctx context.Context, accountID, caldavURL 
 
 func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 	reads := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(true)}
-	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}
+	// Changes reach only Gofer and the account's own servers.
+	changes := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)}
+	// Adding finds server settings from the address through autodiscovery
+	// services; the same mailbox is refused a second time.
+	adds := &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false), IdempotentHint: true}
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discover_account_settings", Title: "Find server settings", Annotations: reads,
 		Description: "Find the IMAP and SMTP servers of an email address, as the add-account wizard does."},
@@ -401,7 +405,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, h.mcpTestConnection(ctx, in.form(in.Email)), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: changes,
+	mcp.AddTool(server, &mcp.Tool{Name: "add_account", Title: "Add a mail account", Annotations: adds,
 		Description: "Add an IMAP/SMTP (or JMAP) mail account. Without server settings they are found from the address. It is tested before it is added, then syncs; contacts and calendar can be turned on with it. Shared mailboxes the login can open are found on their own."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpAddAccountIn) (*mcp.CallToolResult, mcpAddAccountOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)

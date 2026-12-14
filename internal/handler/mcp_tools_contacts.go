@@ -206,7 +206,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			return nil, mcpContactFrom(*contact), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "save_contact", Title: "Add or change a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)},
+	mcp.AddTool(server, &mcp.Tool{Name: "save_contact", Title: "Add or change a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
 		Description: "Add a contact, or change one: only the fields given change, and it stays on the accounts that hold it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSaveContactIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeContactsManage)
@@ -231,7 +231,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: out}, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_contact", Title: "Delete a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(true)},
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_contact", Title: "Delete a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)},
 		Description: "Move a contact to the contacts' Trash, which deletes it from the accounts that hold it. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteContactIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeContactsManage)
