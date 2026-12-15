@@ -229,6 +229,8 @@
 
   // Tabs with a path (data-tabs-path) follow the address: the first tab is
   // the path itself, each other one the path and its value.
+  // Gofer: the address is read through goferPath(), which drops the base
+  // path of GOFER_BASE_URL, since data-tabs-path is written without it.
   function pathOf(root, value) {
     const basePath = root.getAttribute("data-tabs-path");
     if (!basePath) return null;
