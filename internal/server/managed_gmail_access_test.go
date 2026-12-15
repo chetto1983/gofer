@@ -324,12 +324,19 @@ func TestMailAccessGrantLetsRetryDelete(t *testing.T) {
 	}
 
 	// The person allows it; two retries race, and Gmail deletes once with
-	// the new grant.
+	// the new grant. A retry that comes after the other one finished the
+	// delete finds no operation left, so 404 is one of the race's outcomes.
 	m.grant(consentWithMail)
 	var racing sync.WaitGroup
 	for range 2 {
 		racing.Add(1)
-		go func() { defer racing.Done(); m.retry(operation) }()
+		go func() {
+			defer racing.Done()
+			response := m.send(http.MethodPost, "/api/mail-operations/"+url.PathEscape("message_mutation:"+operation)+"/retry", url.Values{})
+			if code := response.Code; code != http.StatusOK && code != http.StatusConflict && code != http.StatusNotFound {
+				t.Errorf("racing retry = %d %s", code, response.Body.String())
+			}
+		}()
 	}
 	racing.Wait()
 	m.waitFor("the delete done", func() bool { _, _, _, _, done := m.deleteMutation(); return done })
