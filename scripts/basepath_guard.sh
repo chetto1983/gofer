@@ -22,9 +22,17 @@ cd "$(dirname "$0")/.."
 rev=${1:-}
 dir=${BASEPATH_GUARD_DIR:-assets/js}
 
+# The component scripts in components/ go into the shadcn-templ bundle, so
+# they are checked with assets/js, unless BASEPATH_GUARD_DIR names one folder.
 list() {
-  if [ -n "$rev" ]; then git ls-tree -r --name-only "$rev" assets/js; else ls "$dir"/*.js 2>/dev/null; fi |
-    grep -E '\.js$' | grep -v -e '\.min\.js$' -e '/htmx' -e '/floating_ui' -e '/basepath\.js$' -e '/sw\.js$' -e '/notification-avatar\.js$'
+  if [ -n "$rev" ]; then
+    git ls-tree -r --name-only "$rev" assets/js components | grep -v '^components/.*/.*/'
+  elif [ -n "${BASEPATH_GUARD_DIR:-}" ]; then
+    ls "$dir"/*.js 2>/dev/null
+  else
+    ls assets/js/*.js components/*/*.js 2>/dev/null
+  fi |
+    grep -E '\.js$' | grep -v -e '\.min\.js$' -e '/htmx' -e '/floating_ui' -e '/shadcn-templ-' -e '/basepath\.js$' -e '/sw\.js$' -e '/notification-avatar\.js$'
 }
 show() { if [ -n "$rev" ]; then git show "$rev:$1"; else cat "$1"; fi; }
 

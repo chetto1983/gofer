@@ -200,7 +200,7 @@ assert.equal(link.class, '/not-a-url')
     getElementById: () => null,
   }
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/js/admin.js'), 'utf8'), admin.window)
-  const close = () => listeners.close.forEach((callback) => callback({ target: { tagName: 'DIALOG' } }))
+  const close = () => listeners['dialog-close'].forEach((callback) => callback({}))
   close()
   assert.deepEqual(admin.calls.splice(0), [], 'the address the bar shows is not set again')
   address = '/admin/groups'
