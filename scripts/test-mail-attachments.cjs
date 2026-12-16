@@ -25,6 +25,8 @@ vm.runInNewContext(source.slice(from, to + 4), {
   emailBodyFrameFor: () => frame,
   clearEmailBodyError() {},
   showEmailBodyError() {},
+  // Mailvelope is test-email-mailvelope.cjs's; here it finds no API.
+  showEmailInMailvelope() {},
   CustomEvent: class { constructor(type, options = {}) { this.type = type; this.bubbles = options.bubbles === true } },
 })
 
