@@ -41,7 +41,12 @@ func (h *Handler) registerMCPOAuthRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		return
 	}
-	h.registerMCPResourceMetadata(mux, h.oauthBaseURL(), MCPScopes)
+	servers, scopes := []string{h.oauthBaseURL()}, MCPScopes
+	if h.mcpExternal != nil {
+		servers = append(servers, h.mcpExternal.issuer)
+		scopes = append(slices.Clip(scopes), mcpExternalScope)
+	}
+	h.registerMCPResourceMetadata(mux, servers, scopes)
 	for _, path := range []string{httpguard.OAuthServerMetadataPath, httpguard.OAuthServerMetadataPath + httpguard.MCPPath} {
 		mux.Handle("GET "+path, oauthCORS(http.HandlerFunc(h.handleOAuthServerMetadata)))
 		mux.Handle("OPTIONS "+path, oauthCORS(http.HandlerFunc(h.handleOAuthServerMetadata)))
@@ -56,12 +61,12 @@ func (h *Handler) registerMCPOAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+httpguard.OAuthAuthorizePath, h.handleOAuthAuthorize)
 }
 
-// registerMCPResourceMetadata tells a client which authorization server
-// issues tokens for the MCP server, and with which scopes (RFC 9728).
-func (h *Handler) registerMCPResourceMetadata(mux *http.ServeMux, authorizationServer string, scopes []string) {
+// registerMCPResourceMetadata tells a client which authorization servers
+// issue tokens for the MCP server, and with which scopes (RFC 9728).
+func (h *Handler) registerMCPResourceMetadata(mux *http.ServeMux, authorizationServers, scopes []string) {
 	resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               h.oauthResource(),
-		AuthorizationServers:   []string{authorizationServer},
+		AuthorizationServers:   authorizationServers,
 		ScopesSupported:        scopes,
 		BearerMethodsSupported: []string{"header"},
 		ResourceName:           "Gofer",
@@ -288,6 +293,13 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if user == nil {
 		fatal(i18n.T(ctx, "mcp.consent.not_signed_in"))
+		return
+	}
+	if allowed, err := h.mcpAllowed(ctx, user.ID); err != nil || !allowed {
+		if err != nil {
+			log.Printf("oauth: check AI access: %v", err)
+		}
+		fatal(i18n.T(ctx, "mcp.consent.not_allowed"))
 		return
 	}
 	if h.mcpNeedsVerification(r) {

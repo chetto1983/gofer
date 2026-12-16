@@ -4,10 +4,15 @@ Gofer serves a [Model Context Protocol](https://modelcontextprotocol.io) server,
 so an AI client such as Claude can read your mail, organize it, send it, and
 manage your accounts, folders and settings, as you, with only what you allow.
 
-The server is at `https://your-gofer/mcp` (Streamable HTTP). It is available in
-personal and open mode. Settings → Advanced → AI access shows the address and
-everything let in. In managed mode it is available when Gofer trusts another
-service's tokens ([below](#managed-mode-tokens-from-a-trusted-issuer)).
+The server is at `https://your-gofer/mcp` (Streamable HTTP). Settings → Advanced
+→ AI access shows the address and everything let in.
+
+In personal and open mode AI access is always available. In managed mode it is
+off until an administrator turns on **AI access** in a policy (Policies →
+Advanced), for everyone in the Default policy or for the groups and people a
+policy is assigned to. Each person's tools then read and change only their own
+mail. Turning it off again refuses the tokens and apps people already have, and
+they work again once it is allowed.
 
 ## Connecting a client
 
@@ -70,8 +75,8 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 Every tool does what the same action in Gofer does, with the same checks, and
 only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
 folder, tag, event or contact and removing an account need `confirm: true`, so
-a client asks you first. Each call is logged with the token's name. A client is shown
-only the tools its token's scopes allow.
+a client asks you first. Each call is logged with the token's name. A client is
+shown only the tools its token's scopes allow.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
@@ -104,8 +109,8 @@ The tools that write to people list, in their `_meta.recipient_fields`, the
 arguments that hold those people's addresses: `send_message` (`to`, `cc`,
 `bcc`), `forward_message` (`to`, `cc`), `reply_to_message` (`recipients`,
 `cc`), `create_event` (`guests`), and `update_event`, `delete_event` and
-`respond_to_event` (`recipients`). A client that limits who may be written to
-can check a call before making it.
+`respond_to_event` (`recipients`, and `guests` for `update_event`). A client
+that limits who may be written to can check a call before making it.
 
 `save_draft` sends nothing, and is marked as staying in your mailbox. So it
 won't save over a draft that is waiting to be sent, such as one sent with
@@ -139,13 +144,14 @@ client. Settings > AI access lists each token's and client's mailboxes.
 
 ## Managed mode: tokens from a trusted issuer
 
-In managed mode Gofer makes no MCP tokens of its own. Instead, it can trust the
-access tokens of one other service that already knows its users, such as an
-assistant that hosts Gofer for the people it serves. Set:
+In managed mode Gofer can also trust the access tokens of one other service
+that already knows its users, such as an assistant that hosts Gofer for the
+people it serves. Gofer's own tokens and apps keep working for the people the
+AI access policy allows. Set:
 
 | Variable | |
 | --- | --- |
-| `GOFER_MCP_ISSUER` | The issuer, exactly as its tokens' `iss` claim says it. Unset, managed mode serves no MCP server. |
+| `GOFER_MCP_ISSUER` | The issuer, exactly as its tokens' `iss` claim says it. Unset, Gofer takes only its own tokens. |
 | `GOFER_MCP_JWKS_URL` | Where the issuer publishes its signing keys (a JWKS). Required with `GOFER_MCP_ISSUER`. |
 | `GOFER_MCP_AUDIENCES` | The addresses the issuer's clients reach the MCP server at, separated by commas, such as `http://gofer:8090/mcp,http://127.0.0.1:8097/mcp`. A token's `aud` must name one of them; a trailing `/` does not matter. Required with `GOFER_MCP_ISSUER`. |
 
@@ -155,14 +161,13 @@ the `mcp:tools` scope. Its subject (`sub`), which must be a UUID, is the Gofer
 user: the first token for a subject creates a regular user with that ID, never
 an administrator. A token for a user an administrator has disabled or is
 deleting is refused, and no new user takes its place. The token reaches all of
-its user's mailboxes, and the issuer decides who gets a token. For now only
-`list_accounts` reads the user's own mail in managed mode; the other tools are
-listed but do not yet reach it.
+its user's mailboxes, and the issuer decides who gets a token, so the AI access
+policy does not apply to it.
 
 Gofer fetches the keys on the first token and again when a token names a key it
 has not seen, so it can start before the issuer and follows the issuer's key
-changes. `/.well-known/oauth-protected-resource/mcp` names the issuer as the
-authorization server.
+changes. `/.well-known/oauth-protected-resource/mcp` names the issuer as an
+authorization server after Gofer's own, with the `mcp:tools` scope.
 
 When `GOFER_BASE_URL` has a path (docs/setup.md), the MCP endpoint and its
 metadata stay at the root of its host name: `http://127.0.0.1:8097/MailClient`

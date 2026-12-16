@@ -111,15 +111,13 @@ func looksLikeJWT(raw string) bool { return strings.Count(raw, ".") == 2 }
 
 // verifyMCPBearer checks a bearer token for the MCP server: a JWT, when a
 // trusted issuer is set, goes to that issuer's check, and anything else to
-// Gofer's own tokens in personal and open mode. Managed mode makes no
-// tokens of its own, and one left in the central database from before the
-// switch to managed mode is refused.
+// Gofer's own tokens (verifyMCPToken), which managed mode accepts for the
+// people a policy gives AI access. The issuer's tokens are allowed by the
+// operator who set GOFER_MCP_ISSUER, so the AI access policy does not gate
+// them.
 func (h *Handler) verifyMCPBearer(ctx context.Context, raw string, r *http.Request) (*auth.TokenInfo, error) {
 	if h.mcpExternal != nil && looksLikeJWT(raw) {
 		return h.verifyExternalMCPToken(ctx, raw, r)
-	}
-	if h.userStorage != nil {
-		return nil, auth.ErrInvalidToken
 	}
 	return h.verifyMCPToken(ctx, raw, r)
 }
@@ -164,20 +162,4 @@ func (h *Handler) verifyExternalMCPToken(ctx context.Context, raw string, _ *htt
 func refuseExternalMCPToken(reason error) error {
 	log.Printf("mcp: refused a token from the trusted issuer: %v", reason)
 	return auth.ErrInvalidToken
-}
-
-// RegisterManagedMCPRoutes serves the MCP server in managed mode, on the
-// per-user routes RegisterUserStorageRoutes mounted, for the tokens of
-// issuer. With no issuer, the MCP server stays off, as before.
-func (h *Handler) RegisterManagedMCPRoutes(ctx context.Context, mux *http.ServeMux, issuer *MCPExternalIssuer) error {
-	routed := h.ownedMailbox
-	if routed == nil {
-		return errors.New("the managed MCP server needs the per-user routes")
-	}
-	if issuer != nil {
-		routed.mcpExternal = newMCPExternalVerifier(ctx, issuer)
-		routed.registerMCPResourceMetadata(mux, issuer.Issuer, []string{mcpExternalScope})
-	}
-	routed.registerMCPRoutes(mux)
-	return nil
 }

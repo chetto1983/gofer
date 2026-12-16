@@ -11,22 +11,22 @@ import (
 	"time"
 )
 
-// A new database starts at 166 with everything.
-func TestFreshDatabaseIsAtSchema166(t *testing.T) {
-	requireSchema166(t, openStorage(t, filepath.Join(t.TempDir(), "gofer.db")))
+// A new database starts at 167 with everything.
+func TestFreshDatabaseIsAtSchema167(t *testing.T) {
+	requireSchema167(t, openStorage(t, filepath.Join(t.TempDir(), "gofer.db")))
 }
 
 // A database v0.25.0-aura.4 left, marked 156 by its shared mailboxes and
 // without upstream's 156 to 161, gets the policy tables before upstream's
 // 157 moves its allowed mail lists into them, then 158 to 161, which make
 // the administrator roles and move the server exceptions and who the
-// proxies are for into the same tables, then 162 to 166. Its shared mailboxes,
+// proxies are for into the same tables, then 162 to 166 and the fork's 167. Its shared mailboxes,
 // queued changes and old settings rows stay, and opening it again, or
-// running 166 again from 165, moves nothing twice.
-func TestForkSchema156DatabaseMigratesTo166(t *testing.T) {
+// running 167 again from 166, moves nothing twice.
+func TestForkSchema156DatabaseMigratesTo167(t *testing.T) {
 	path := forkDatabase(t, "schema_fork_v156.sql")
 	db := openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	requireForkDataKept(t, db)
 	requireForkMCPDataKept(t, db, "default")
@@ -43,18 +43,18 @@ func TestForkSchema156DatabaseMigratesTo166(t *testing.T) {
 	db = openStorage(t, path)
 	requireMovedForkSettings(t, policyState(t, db.Read()))
 
-	if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 166`); err != nil {
+	if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 167`); err != nil {
 		t.Fatal(err)
 	}
 	before := schemaShape(t, db.Read())
-	if err := migrateV165ToV166(db.Write()); err != nil {
+	if err := migrateV166ToV167(db.Write()); err != nil {
 		t.Fatal(err)
 	}
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), before)
 	requireMovedForkSettings(t, policyState(t, db.Read()))
-	if n := countRows(t, db, `SELECT COUNT(*) FROM schema_version WHERE version = 166`); n != 1 {
-		t.Fatalf("version 166 rows = %d", n)
+	if n := countRows(t, db, `SELECT COUNT(*) FROM schema_version WHERE version = 167`); n != 1 {
+		t.Fatalf("version 167 rows = %d", n)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestForkSchema156DatabaseMovesEachSettingAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := openStorage(t, path)
-			requireSchema166(t, db)
+			requireSchema167(t, db)
 			var got []string
 			for _, line := range policyState(t, db.Read()) {
 				if key, ok := strings.CutPrefix(line, "Default policy|mail."); ok {
@@ -100,19 +100,19 @@ func TestForkSchema156DatabaseMovesEachSettingAlone(t *testing.T) {
 }
 
 // A database this fork's earlier builds marked 151, with shared mailboxes but
-// no action columns, gets upstream's 152 to 165 and, at 166, the action
+// no action columns, gets upstream's 152 to 166 and, at 167, the action
 // columns upstream's 151 would have added. Its shared mailboxes and queued
 // changes stay, and opening it again changes nothing.
-func TestForkSchema151DatabaseMigratesTo166(t *testing.T) {
+func TestForkSchema151DatabaseMigratesTo167(t *testing.T) {
 	path := forkDatabase(t, "schema_fork_v151.sql")
 	db := openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	requireForkDataKept(t, db)
 	requireForkMCPDataKept(t, db, "default")
 
 	before := schemaShape(t, db.Read())
-	if err := migrateV165ToV166(db.Write()); err != nil {
+	if err := migrateV166ToV167(db.Write()); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -120,14 +120,14 @@ func TestForkSchema151DatabaseMigratesTo166(t *testing.T) {
 	}
 	again := openStorage(t, path)
 	requireSameShape(t, schemaShape(t, again.Read()), before)
-	if n := countRows(t, again, `SELECT COUNT(*) FROM schema_version WHERE version = 166`); n != 1 {
-		t.Fatalf("version 166 rows = %d", n)
+	if n := countRows(t, again, `SELECT COUNT(*) FROM schema_version WHERE version = 167`); n != 1 {
+		t.Fatalf("version 167 rows = %d", n)
 	}
 }
 
 // A database at upstream's 161 gets the shared mailboxes and keeps its
 // folders, policies and administrator roles.
-func TestUpstreamSchema161DatabaseMigratesTo166(t *testing.T) {
+func TestUpstreamSchema161DatabaseMigratesTo167(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gofer.db")
 	db := openStorage(t, path)
 	for _, statement := range []string{
@@ -148,7 +148,7 @@ func TestUpstreamSchema161DatabaseMigratesTo166(t *testing.T) {
 		t.Fatal(err)
 	}
 	db = openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	var mailbox, role string
 	if err := db.Read().QueryRow(`SELECT shared_mailbox, shared_role FROM folders WHERE id = 'f1'`).Scan(&mailbox, &role); err != nil || mailbox != "" || role != "" {
@@ -176,7 +176,7 @@ func TestUpstreamSchema161DatabaseMigratesTo166(t *testing.T) {
 func TestForkSchema162DatabaseGetsTheServiceAccounts(t *testing.T) {
 	path := forkDatabase(t, "schema_fork_v162.sql")
 	db := openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	requireForkDataKept(t, db)
 	requireForkMCPDataKept(t, db, "default")
@@ -192,12 +192,12 @@ func TestForkSchema162DatabaseGetsTheServiceAccounts(t *testing.T) {
 // A database v0.25.0-aura.7 to .14 left, marked 163 with upstream's shared
 // mailboxes and the fork's own MCP tables, gets the MCP tables of upstream's
 // 164 and the flag colors of its 165. Upstream's 164 leaves the tables it
-// finds, so 166 rebuilds them. Nothing is lost, the AI access keeps working,
+// finds, so 167 rebuilds them. Nothing is lost, the AI access keeps working,
 // and opening the database again changes nothing.
-func TestForkSchema163DatabaseMigratesTo166(t *testing.T) {
+func TestForkSchema163DatabaseMigratesTo167(t *testing.T) {
 	path := forkDatabase(t, "schema_fork_v163.sql")
 	db := openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	requireForkDataKept(t, db)
 	requireForkMCPDataKept(t, db, "default")
@@ -211,14 +211,14 @@ func TestForkSchema163DatabaseMigratesTo166(t *testing.T) {
 	if again := mcpRows(t, db); !slices.Equal(again, rows) {
 		t.Fatalf("AI access after a second start:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(rows, "\n"))
 	}
-	// Back to 165, so the migration itself runs a second time.
-	if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 166`); err != nil {
+	// Back to 166, so the migration itself runs a second time.
+	if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 167`); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateV165ToV166(db.Write()); err != nil {
+	if err := migrateV166ToV167(db.Write()); err != nil {
 		t.Fatal(err)
 	}
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 	if again := mcpRows(t, db); !slices.Equal(again, rows) {
 		t.Fatalf("AI access after a second run:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(rows, "\n"))
@@ -240,6 +240,43 @@ func TestForkSchema163DatabaseMigratesTo166(t *testing.T) {
 	if n := countRows(t, db, `SELECT (SELECT COUNT(*) FROM mcp_oauth_codes) + (SELECT COUNT(*) FROM mcp_oauth_grants) + (SELECT COUNT(*) FROM mcp_oauth_spent_refresh)`); n != 0 {
 		t.Fatalf("rows left by a deleted client = %d", n)
 	}
+}
+
+// A database v0.27.0-aura.1 to .10 left, marked 166 by the fork's repair
+// without upstream's 166, gets the accounts with a stale UIDNEXT at 167 and
+// keeps its mail and AI access. Opening it again, or running 167 again from
+// 166, changes nothing.
+func TestForkSchema166DatabaseMigratesTo167(t *testing.T) {
+	path := forkDatabase(t, "schema_fork_v166.sql")
+	db := openStorage(t, path)
+	requireSchema167(t, db)
+	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
+	requireForkDataKept(t, db)
+	requireForkMCPDataKept(t, db, "default")
+	if err := db.MarkStaleUIDNext(t.Context(), "a1"); err != nil {
+		t.Fatal(err)
+	}
+	rows := mcpRows(t, db)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db = openStorage(t, path)
+	if _, err := db.Write().Exec(`DELETE FROM schema_version WHERE version = 167`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateV166ToV167(db.Write()); err != nil {
+		t.Fatal(err)
+	}
+	requireSchema167(t, db)
+	requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
+	if again := mcpRows(t, db); !slices.Equal(again, rows) {
+		t.Fatalf("AI access after a second run:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(rows, "\n"))
+	}
+	if stale, err := db.HasStaleUIDNext(t.Context(), "a1"); err != nil || !stale {
+		t.Fatalf("stale UIDNEXT after a second run = %v, %v", stale, err)
+	}
+	requireForkDataKept(t, db)
 }
 
 // mcpRows lists the rows of the MCP tables, whole.
@@ -272,9 +309,9 @@ func mcpRows(t *testing.T, db *DB) []string {
 	return all
 }
 
-// A database upstream's own migrations left at 162, 163, 164 or 165 reaches
-// 166 with its folders, its shared mailboxes and its AI access as they were,
-// opened twice. One at 165 differs in nothing but the number.
+// A database upstream's own migrations left at 162 to 166 reaches 167 with
+// its folders, its shared mailboxes and its AI access as they were, opened
+// twice. One at 166 differs in nothing but the number.
 func TestUpstreamSchemasMigrateTo166(t *testing.T) {
 	access := []string{
 		`INSERT INTO mcp_oauth_clients (id, name, redirect_uris) VALUES ('c1', 'Notes app', 'https://notes.example.com/callback')`,
@@ -290,10 +327,11 @@ func TestUpstreamSchemasMigrateTo166(t *testing.T) {
 		shared  bool
 		access  bool
 	}{
-		{162, withoutFlagColors + `; ` + withoutMCPTables + `; ` + withoutSharedMailboxes, false, false},
-		{163, withoutFlagColors + `; ` + withoutMCPTables, true, false},
-		{164, withoutFlagColors, true, true},
-		{165, ``, true, true},
+		{162, withoutStaleUIDNext + `; ` + withoutFlagColors + `; ` + withoutMCPTables + `; ` + withoutSharedMailboxes, false, false},
+		{163, withoutStaleUIDNext + `; ` + withoutFlagColors + `; ` + withoutMCPTables, true, false},
+		{164, withoutStaleUIDNext + `; ` + withoutFlagColors, true, true},
+		{165, withoutStaleUIDNext, true, true},
+		{166, ``, true, true},
 	} {
 		t.Run(fmt.Sprint(from.version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "gofer.db")
@@ -323,7 +361,7 @@ func TestUpstreamSchemasMigrateTo166(t *testing.T) {
 			}
 			for start := 1; start <= 2; start++ {
 				db := openStorage(t, path)
-				requireSchema166(t, db)
+				requireSchema167(t, db)
 				requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 				if after := mcpRows(t, db); !slices.Equal(after, before) {
 					t.Fatalf("start %d: AI access:\n%s\nwant:\n%s", start, strings.Join(after, "\n"), strings.Join(before, "\n"))
@@ -352,7 +390,8 @@ func TestUpstreamSchemasMigrateTo166(t *testing.T) {
 
 // A fork database that upstream's Gofer opened reached 165 without what the
 // fork's numbers skipped: the MCP tables without auth_version, and for one
-// marked 162 no service accounts. 166 repairs it, which 165 could not.
+// marked 162 no service accounts. The fork's 167 repairs it, after upstream's
+// 166, which could not.
 func TestForkDatabaseUpstreamMarked165IsRepaired(t *testing.T) {
 	for schemaFile, steps := range map[string][]func(*sql.DB) error{
 		"schema_fork_v162.sql": {migrateV162ToV163, migrateV163ToV164, migrateV164ToV165},
@@ -373,7 +412,7 @@ func TestForkDatabaseUpstreamMarked165IsRepaired(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := openStorage(t, path)
-			requireSchema166(t, db)
+			requireSchema167(t, db)
 			requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 			requireForkDataKept(t, db)
 			requireForkMCPDataKept(t, db, "default")
@@ -385,7 +424,7 @@ func TestForkDatabaseUpstreamMarked165IsRepaired(t *testing.T) {
 // keeps nothing: the version and the AI access stay as the step before left
 // them. The next start finishes the upgrade with every row.
 func TestFailedUpgradeOfForkSchema163KeepsTheAIAccess(t *testing.T) {
-	for _, fail := range []int{164, 165, 166} {
+	for _, fail := range []int{164, 165, 166, 167} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			path := forkDatabase(t, "schema_fork_v163.sql")
 			raw := openRaw(t, path)
@@ -419,7 +458,7 @@ func TestFailedUpgradeOfForkSchema163KeepsTheAIAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := openStorage(t, path)
-			requireSchema166(t, db)
+			requireSchema167(t, db)
 			requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 			requireForkDataKept(t, db)
 			requireForkMCPDataKept(t, db, "default")
@@ -487,7 +526,7 @@ func TestForkDatabaseStoppedPartwayFinishesOnNextStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := openStorage(t, path)
-			requireSchema166(t, db)
+			requireSchema167(t, db)
 			requireSameShape(t, schemaShape(t, db.Read()), freshSchemaShape(t))
 			requireForkDataKept(t, db)
 			requireForkMCPDataKept(t, db, "default")
@@ -511,17 +550,17 @@ func TestPartlyMigratedSchema163IsCompletedOnNextStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	db = openStorage(t, path)
-	requireSchema166(t, db)
+	requireSchema167(t, db)
 	requireSameShape(t, schemaShape(t, db.Read()), want)
 }
 
-// When 166 fails, Gofer doesn't start, and nothing of 166 is kept: the
-// database stays at 165 without the action columns. Once the cause is gone
-// the next start migrates it.
-func TestFailedMigrationTo166KeepsNothingAndStopsStart(t *testing.T) {
+// When 167 fails, Gofer doesn't start, and nothing of 167 is kept: the
+// database stays at upstream's 166 without the action columns. Once the cause
+// is gone the next start migrates it.
+func TestFailedMigrationTo167KeepsNothingAndStopsStart(t *testing.T) {
 	path := forkDatabase(t, "schema_fork_v151.sql")
 	raw := openRaw(t, path)
-	if _, err := raw.Exec(`CREATE TRIGGER interrupt_166 BEFORE INSERT ON schema_version WHEN NEW.version = 166 BEGIN SELECT RAISE(ABORT, 'interrupted'); END`); err != nil {
+	if _, err := raw.Exec(`CREATE TRIGGER interrupt_167 BEFORE INSERT ON schema_version WHEN NEW.version = 167 BEGIN SELECT RAISE(ABORT, 'interrupted'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if err := raw.Close(); err != nil {
@@ -529,26 +568,26 @@ func TestFailedMigrationTo166KeepsNothingAndStopsStart(t *testing.T) {
 	}
 	if db, err := New(path); err == nil {
 		db.Close()
-		t.Fatal("New() opened a database whose migration to 166 failed")
-	} else if !strings.Contains(err.Error(), "migrate v165 to v166") {
+		t.Fatal("New() opened a database whose migration to 167 failed")
+	} else if !strings.Contains(err.Error(), "migrate v166 to v167") {
 		t.Fatalf("New() error = %v", err)
 	}
 
 	raw = openRaw(t, path)
-	if version := rawVersion(t, raw); version != 165 {
+	if version := rawVersion(t, raw); version != 166 {
 		t.Fatalf("version after the failed migration = %d", version)
 	}
 	var actionColumns int
 	if err := raw.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('message_mutations') WHERE name LIKE 'action_%'`).Scan(&actionColumns); err != nil || actionColumns != 0 {
 		t.Fatalf("action columns kept from the failed migration = %d, %v", actionColumns, err)
 	}
-	if _, err := raw.Exec(`DROP TRIGGER interrupt_166`); err != nil {
+	if _, err := raw.Exec(`DROP TRIGGER interrupt_167`); err != nil {
 		t.Fatal(err)
 	}
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireSchema166(t, openStorage(t, path))
+	requireSchema167(t, openStorage(t, path))
 }
 
 // When one of upstream's moves fails on a fork-156 database, Gofer doesn't
@@ -603,7 +642,7 @@ func TestFailedMoveOnForkSchema156KeepsNothingAndStopsStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := openStorage(t, path)
-			requireSchema166(t, db)
+			requireSchema167(t, db)
 			requireMovedForkSettings(t, policyState(t, db.Read()))
 		})
 	}
@@ -611,7 +650,7 @@ func TestFailedMoveOnForkSchema156KeepsNothingAndStopsStart(t *testing.T) {
 
 // Managed mode upgrades its central and user databases in place, without
 // New(): a fork-156 central database moves its settings there, and a
-// fork-156 user database reaches 166 with its guards.
+// fork-156 user database reaches 167 with its guards.
 func TestUpgradeStorageDatabaseMigratesForkSchema156(t *testing.T) {
 	t.Run("central", func(t *testing.T) {
 		path := forkDatabase(t, "schema_fork_v156.sql")
@@ -620,7 +659,7 @@ func TestUpgradeStorageDatabaseMigratesForkSchema156(t *testing.T) {
 		}
 		raw := openRaw(t, path)
 		defer raw.Close()
-		if version := rawVersion(t, raw); version != 166 {
+		if version := rawVersion(t, raw); version != 167 {
 			t.Fatalf("version = %d", version)
 		}
 		requireMovedForkSettings(t, policyState(t, raw))
@@ -647,7 +686,7 @@ func TestUpgradeStorageDatabaseMigratesForkSchema156(t *testing.T) {
 		if err := upgradeStorageDatabase(t.Context(), path, "alice"); err != nil {
 			t.Fatal(err)
 		}
-		if version := rawVersion(t, raw); version != 166 {
+		if version := rawVersion(t, raw); version != 167 {
 			t.Fatalf("version = %d", version)
 		}
 		for _, table := range []string{"policies", "policy_values", "policy_assignments", "user_health", "admin_role_assignments", "admin_role_scope_groups"} {
@@ -669,10 +708,10 @@ func TestUpgradeStorageDatabaseMigratesForkSchema156(t *testing.T) {
 
 // Managed mode's central and user databases v0.25.0-aura.5 and .6 left at
 // 162, with shared mailboxes but no service accounts, and those .7 to .14
-// left at 163, reach 166 in place and keep their mail, and the central one
-// its AI access. Both end with the schema of a new layout's, and the user
+// left at 163, and those v0.27.0-aura.1 to .10 left at 166, reach 167 in
+// place and keep their mail, and the central one its AI access. Both end with the schema of a new layout's, and the user
 // database keeps its guards.
-func TestUpgradeStorageDatabaseMigratesForkSchema162And163(t *testing.T) {
+func TestUpgradeStorageDatabaseMigratesForkSchema162To166(t *testing.T) {
 	upgrade := func(t *testing.T, path, owner string) *sql.DB {
 		t.Helper()
 		for run := 1; run <= 2; run++ {
@@ -682,7 +721,7 @@ func TestUpgradeStorageDatabaseMigratesForkSchema162And163(t *testing.T) {
 		}
 		raw := openRaw(t, path)
 		t.Cleanup(func() { _ = raw.Close() })
-		if version := rawVersion(t, raw); version != 166 {
+		if version := rawVersion(t, raw); version != 167 {
 			t.Fatalf("version = %d", version)
 		}
 		for _, table := range []string{"service_accounts", "api_tokens", "shared_mailboxes", "shared_mailbox_identities", "mcp_oauth_spent_refresh"} {
@@ -723,7 +762,7 @@ func TestUpgradeStorageDatabaseMigratesForkSchema162And163(t *testing.T) {
 		}
 	}
 
-	for _, schemaFile := range []string{"schema_fork_v162.sql", "schema_fork_v163.sql"} {
+	for _, schemaFile := range []string{"schema_fork_v162.sql", "schema_fork_v163.sql", "schema_fork_v166.sql"} {
 		t.Run(schemaFile+"/central", func(t *testing.T) {
 			path := forkDatabase(t, schemaFile)
 			raw := openRaw(t, path)
@@ -792,8 +831,8 @@ func TestUpgradeStorageDatabaseMigratesForkSchema162And163(t *testing.T) {
 
 // The per-user storage migration accepts a fork database at 151, one whose
 // upgrade stopped at 153, one at 156 and one at 156 that reached any of 157
-// to 161, an upstream database at 161 to 165, a fork one at 162 without the
-// service accounts or at 163, one of them stopped at 164 or 165, and a
+// to 161, an upstream database at 161 to 166, a fork one at 162 without the
+// service accounts, at 163 or at 166, one of them stopped at 164 or 165, and a
 // current one, judging each by
 // the columns and tables it holds: it copies the shared mailboxes where
 // there are some and leaves what is absent to its defaults.
@@ -821,13 +860,15 @@ func TestUserStorageMigrationPreflightAcceptsForkSchemas(t *testing.T) {
 		{"upstream-162", 162, upstream162 + `; ` + markSchema(162), false, true, true, false},
 		{"upstream-163", 163, withoutFlagColors + `; ` + withoutMCPTables + `; ` + markSchema(163), true, true, true, false},
 		{"upstream-164", 164, withoutFlagColors + `; ` + markSchema(164), true, true, true, true},
-		{"upstream-165", 165, markSchema(165), true, true, true, true},
+		{"upstream-165", 165, withoutStaleUIDNext + `; ` + markSchema(165), true, true, true, true},
+		{"upstream-166", 166, markSchema(166), true, true, true, true},
 		{"fork-162", 162, asForkSchema162, true, true, true, false},
 		{"fork-163", 163, asForkSchema163, true, true, true, false},
 		{"fork-162-at-164", 164, asForkSchema162 + `; ` + mcpTablesSQL + `; ` + markSchema(164), true, true, true, false},
 		{"fork-163-at-164", 164, asForkSchema163 + `; ` + mcpTablesSQL + `; ` + markSchema(164), true, true, true, false},
 		{"fork-163-at-165", 165, asForkSchema163 + `; ` + mcpTablesSQL + `; ALTER TABLE message_mutations ADD COLUMN target_flag_color INTEGER NOT NULL DEFAULT 0; ALTER TABLE message_mutations ADD COLUMN target_flag_copy TEXT NOT NULL DEFAULT ''; ` + markSchema(165), true, true, true, false},
-		{"current-166", 166, ``, true, true, true, true},
+		{"fork-166", 166, asForkSchema166, true, true, true, true},
+		{"current-167", 167, ``, true, true, true, true},
 	} {
 		t.Run(fork.name, func(t *testing.T) {
 			db := sharedMigrationFixture(t)
@@ -840,7 +881,7 @@ func TestUserStorageMigrationPreflightAcceptsForkSchemas(t *testing.T) {
 				t.Fatal(err)
 			}
 			report, err := InspectUserStorageMigration(t.Context(), path)
-			if err != nil || report.SchemaVersion != fork.version || report.TargetSchemaVersion != 166 {
+			if err != nil || report.SchemaVersion != fork.version || report.TargetSchemaVersion != 167 {
 				t.Fatal("schema rejected", report, err)
 			}
 			seen := map[string]UserStorageMigrationTable{}

@@ -65,7 +65,7 @@ func copyUserStorageMigrationRows(ctx context.Context, sourcePath string, destin
 			values := columns
 			// The MCP tables this fork's earlier builds made have no
 			// auth_version. A copied row takes its user's, as
-			// migrateV165ToV166 gives it.
+			// migrateV166ToV167 gives it.
 			if forkMCPTable(table.Name) && !migrationHasColumn(table, "auth_version") {
 				columns += `,auth_version`
 				values += `,(SELECT u.auth_version FROM migration_source.users u WHERE u.id=r.user_id)`

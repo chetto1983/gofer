@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// withoutStaleUIDNext drops what upstream's 166 adds.
+const withoutStaleUIDNext = `DROP TABLE account_stale_uidnext`
+
 // withoutFlagColors drops what upstream's 165 adds.
 const withoutFlagColors = `ALTER TABLE message_mutations DROP COLUMN target_flag_color; ALTER TABLE message_mutations DROP COLUMN target_flag_copy`
 
@@ -79,6 +82,10 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id
 func markSchema(version int) string {
 	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
 }
+
+// asForkSchema166 gives a current database the shape v0.27.0-aura.1 to .10
+// left: upstream's 165, with the fork's repairs, marked 166.
+const asForkSchema166 = withoutStaleUIDNext + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (166)`
 
 // asForkSchema163 gives a current database the shape v0.25.0-aura.7 to .14
 // left: upstream's 162 with the shared mailboxes, marked 163, and the fork's
@@ -169,7 +176,12 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 		`INSERT INTO users (id, username, username_normalized, name, auth_version) VALUES ('default', 'default', 'default', 'Default', 3)`,
 	}
 	statements = append(statements, forkData("default")...)
-	statements = append(statements, forkMCPData("default")...)
+	if schemaFile == "schema_fork_v166.sql" {
+		// The fork's 166 gave the MCP rows their user's auth_version.
+		statements = append(statements, withAuthVersion(forkMCPData("default"), 3)...)
+	} else {
+		statements = append(statements, forkMCPData("default")...)
+	}
 	if schemaFile == "schema_fork_v156.sql" {
 		statements = append(statements, forkSchema156Settings...)
 	}
@@ -204,6 +216,21 @@ func forkMCPData(owner string) []string {
 		`INSERT INTO mcp_tokens (id, user_id, name, token_hash, scopes, kind, client_id, grant_id, expires_at) VALUES ('t3', '` + owner + `', 'Notes app', '` + HashMCPToken(MCPTokenPrefix+"access-secret") + `', 'mail.read', 'oauth', 'c1', 'g1', '2126-12-01 10:00:00')`,
 		`INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, expires_at) VALUES ('` + HashMCPToken("code-secret") + `', 'c1', '` + owner + `', 'https://notes.example.com/callback', 'mail.read', 'challenge', '2126-12-01 10:00:00')`,
 	}
+}
+
+// withAuthVersion gives the MCP rows statements insert the auth_version
+// column upstream's 164 added, set to version.
+func withAuthVersion(statements []string, version int) []string {
+	out := make([]string, len(statements))
+	for i, statement := range statements {
+		out[i] = statement
+		for _, table := range []string{"mcp_tokens", "mcp_oauth_codes", "mcp_oauth_grants"} {
+			if columns, values, found := strings.Cut(statement, ") VALUES ("); found && strings.HasPrefix(statement, "INSERT INTO "+table+" (") {
+				out[i] = fmt.Sprintf("%s, auth_version) VALUES (%s, %d)", columns, strings.TrimSuffix(values, ")"), version)
+			}
+		}
+	}
+	return out
 }
 
 // requireForkMCPDataKept checks that forkMCPData still works: each row kept
@@ -285,13 +312,13 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema166 checks that db has everything schema 166 holds that came
+// requireSchema167 checks that db has everything schema 167 holds that came
 // after upstream's 150: the action columns and indexes (151) and upstream's
-// 152 to 165 additions.
-func requireSchema166(t *testing.T, db *DB) {
+// 152 to 166 additions.
+func requireSchema167(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 166 {
-		t.Fatalf("schema version = %d, want 166", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 167 {
+		t.Fatalf("schema version = %d, want 167", v)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),
@@ -331,6 +358,7 @@ func requireSchema166(t *testing.T, db *DB) {
 		{"table", "service_accounts"},
 		{"table", "api_tokens"},
 		{"table", "mcp_oauth_spent_refresh"},
+		{"table", "account_stale_uidnext"},
 		{"index", "idx_mcp_tokens_grant"},
 		{"index", "idx_mcp_oauth_spent_refresh_grant"},
 	} {

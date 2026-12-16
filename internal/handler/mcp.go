@@ -17,6 +17,7 @@ import (
 	goferauth "github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
 	"github.com/cristianadrielbraun/gofer/internal/httpguard"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -25,10 +26,12 @@ const (
 	MCPScopeMailRead     = "mail.read"
 	MCPScopeMailOrganize = "mail.organize"
 	MCPScopeMailSend     = "mail.send"
-	// Calendars and contacts read and change apart from mail, so a client
-	// can see the user's day without being able to move it.
+	// Calendars read and change apart from mail, so a client can see the
+	// user's day without being able to move it.
 	MCPScopeCalendarRead   = "calendar.read"
 	MCPScopeCalendarManage = "calendar.manage"
+	// Contacts read and change apart from mail, so a client can look someone
+	// up without being able to change the address book.
 	MCPScopeContactsRead   = "contacts.read"
 	MCPScopeContactsManage = "contacts.manage"
 	MCPScopeAccounts       = "accounts.manage"
@@ -38,6 +41,17 @@ const (
 // MCPScopes are every scope, in the order Settings lists them.
 var MCPScopes = []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeCalendarRead, MCPScopeCalendarManage,
 	MCPScopeContactsRead, MCPScopeContactsManage, MCPScopeAccounts, MCPScopeSettings}
+
+// mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
+// mailboxes: accounts, settings, and contacts, which one address book
+// gathers from every account.
+func mcpScopeReachesEveryMailbox(scope string) bool {
+	switch scope {
+	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
+		return true
+	}
+	return false
+}
 
 // validMCPScopes keeps the known scopes of scopes, each once, in order.
 func validMCPScopes(scopes []string) []string {
@@ -50,11 +64,25 @@ func validMCPScopes(scopes []string) []string {
 	return out
 }
 
-// mcpEnabled reports whether this Gofer serves the MCP server: in its
-// personal and open modes, where one store holds the user's mail, and in
-// managed mode when it trusts an issuer's tokens (mcp_external.go).
+// mcpEnabled reports whether this Gofer serves the MCP server, which needs
+// its sign-in to know whose mail a token reaches. Who may use it is
+// mcpAllowed.
 func (h *Handler) mcpEnabled() bool {
-	return h.auth != nil && (h.userStorage == nil || h.mcpExternal != nil)
+	return h.auth != nil
+}
+
+// errMCPNotAllowed is a user the administrator's policies give no AI access.
+var errMCPNotAllowed = errors.New("the administrator doesn't allow AI access for this account")
+
+// mcpAllowed reports whether the user may use AI access: always in personal
+// and open mode, where one store holds the mail, and in managed mode, where
+// each user has their own, when one of their policies allows it
+// (policy.AIAccess), which is off by default.
+func (h *Handler) mcpAllowed(ctx context.Context, userID string) (bool, error) {
+	if h.userStorage == nil {
+		return true, nil
+	}
+	return policy.AIAccessForUser(ctx, h.mailAllowlistDB(), userID)
 }
 
 // registerMCPRoutes serves the MCP server at httpguard.MCPPath. A client
@@ -67,7 +95,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 	if !h.mcpEnabled() {
 		for _, method := range methods {
 			mux.HandleFunc(method+" "+httpguard.MCPPath, func(w http.ResponseWriter, r *http.Request) {
-				http.Error(w, "The MCP server is available in personal and open mode, and in managed mode with GOFER_MCP_ISSUER set.", http.StatusNotFound)
+				http.Error(w, "The MCP server needs Gofer's sign-in.", http.StatusNotFound)
 			})
 		}
 		return
@@ -113,22 +141,20 @@ func (h *Handler) verifyMCPToken(ctx context.Context, secret string, r *http.Req
 	if user == nil || !user.Status.AllowsAuthentication() {
 		return nil, auth.ErrInvalidToken
 	}
+	allowed, err := h.mcpAllowed(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		// A 401 like any refused token: the client's next sign-in shows
+		// the user why on the consent page.
+		return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, errMCPNotAllowed)
+	}
 	info := &auth.TokenInfo{Scopes: token.Scopes, UserID: token.UserID, Extra: map[string]any{"token_id": token.ID, "token_name": token.Name, "mailboxes": token.Mailboxes}}
 	if token.ExpiresAt != nil {
 		info.Expiration = *token.ExpiresAt
 	}
 	return info, nil
-}
-
-// mcpScopeReachesEveryMailbox says whether a scope's tools reach past single
-// mailboxes: accounts, settings, and contacts, which one address book
-// gathers from every account.
-func mcpScopeReachesEveryMailbox(scope string) bool {
-	switch scope {
-	case MCPScopeAccounts, MCPScopeSettings, MCPScopeContactsRead, MCPScopeContactsManage:
-		return true
-	}
-	return false
 }
 
 // errMCPScope is a tool the caller's token does not allow.
@@ -179,14 +205,21 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "gofer", Title: "Gofer", Version: buildinfo.Get().String()}, &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 	})
-	server.AddReceivingMiddleware(mcpRecoverPanics, mcpListOnlyAllowedTools)
+	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
+	server.AddReceivingMiddleware(mcpRecoverPanics)
+	h.addMCPTools(server)
+	return server
+}
+
+// addMCPTools adds every tool to server. A tool also needs its scope in
+// mcpToolScopes, or tools/list never shows it.
+func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPReadTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
 	h.addMCPContactTools(server)
 	h.addMCPAccountTools(server)
 	h.addMCPManageTools(server)
-	return server
 }
 
 // mcpLimit keeps a requested page size within 1 and most, def when unset.

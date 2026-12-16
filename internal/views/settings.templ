@@ -2135,9 +2135,6 @@ templ SettingsAccountCard(account models.Account) {
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
 							</p>
 						}
-						if account.NeedsMailAccess && !account.IsDeleting {
-							@mailAccessNote(account.Provider)
-						}
 					</div>
 				</div>
 				<div class="flex shrink-0 items-center justify-end gap-2" data-account-actions>
@@ -2151,7 +2148,11 @@ templ SettingsAccountCard(account models.Account) {
 							@AccountReconnectButton(account)
 						}
 						if account.NeedsMailAccess {
-							@MailAccessButton(account.Provider, account.ID, account.Email, "")
+							if account.Provider == "outlook" {
+								@OutlookMailAccessButton(account)
+							} else {
+								@GmailMailAccessButton(account.ID, account.Email, account.Name, "")
+							}
 						}
 						if accountHasNoMail(account) {
 							@AccountAddMailButton(account.ID, account.Name, accountReconnectButtonClass)
@@ -2171,6 +2172,13 @@ templ SettingsAccountCard(account models.Account) {
 					}
 				</div>
 			</div>
+			if account.NeedsMailAccess && !account.IsDeleting {
+				if account.Provider == "outlook" {
+					@outlookMailAccessNote()
+				} else {
+					@gmailMailAccessNote()
+				}
+			}
 			<div class="mt-4 border-t border-border/60 pt-3">
 				<div class="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
 					if accountHasNoMail(account) {
@@ -7344,7 +7352,7 @@ templ mailOperationGroupRow(group models.MailOperationGroup) {
 			</div>
 			<div class="flex shrink-0 flex-wrap items-center gap-2">
 				if group.NeedsMailAccess > 0 && group.Accounts == 1 {
-					@MailAccessButton("gmail", group.AccountID, group.AccountEmail, "/settings/operations")
+					@GmailMailAccessButton(group.AccountID, group.AccountEmail, "", "/settings/operations")
 				}
 				if group.Parked > 0 {
 					<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailActionURL(group.ActionID, "undo") } data-mail-operation-undo-text={ i18n.N(ctx, "settings.operations.undo.group", group.Parked) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
@@ -7447,7 +7455,7 @@ templ MailOperationGroupChanges(changes []models.MailOperationGroupMessage) {
 // mailOperationButtons are a change's own Undo or Retry.
 templ mailOperationButtons(operation models.MailOperationSummary) {
 	if operation.NeedsMailAccess && operation.ActionID == "" {
-		@MailAccessButton("gmail", operation.AccountID, operation.AccountEmail, "/settings/operations")
+		@GmailMailAccessButton(operation.AccountID, operation.AccountEmail, "", "/settings/operations")
 	}
 	if operation.CanUndo {
 		<button type="button" data-mail-operation-undo data-mail-operation-undo-url={ mailOperationURL(operation.ID, "undo") } data-mail-operation-undo-text={ mailOperationUndoText(ctx, operation) } class="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">

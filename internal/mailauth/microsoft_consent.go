@@ -11,15 +11,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const (
-	// microsoftSMTPScope sends mail through Microsoft's SMTP server.
-	microsoftSMTPScope = "https://outlook.office.com/SMTP.Send"
-	// microsoftGraphSMTPScope is the same permission under Graph's name, which
-	// a device sign-in asks for as it does IMAP (microsoftGraphIMAPScope):
-	// https://learn.microsoft.com/en-us/graph/permissions-reference#smtpsend
-	microsoftGraphSMTPScope = "https://graph.microsoft.com/SMTP.Send"
-	microsoftGraphPrefix    = "https://graph.microsoft.com/"
-)
+const microsoftGraphPrefix = "https://graph.microsoft.com/"
 
 // microsoftSignInScopes name the person, not a service's permission.
 var microsoftSignInScopes = []string{"openid", "email", "profile", microsoftOfflineScope}
@@ -72,18 +64,6 @@ func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id s
 	return signIn, nil
 }
 
-// MicrosoftNeedsSMTPConsentForUser reports whether the owner's Outlook
-// account has a grant that does not allow sending over SMTP yet. An account
-// with no grant has nothing to add a permission to. A grant that cannot be
-// read is an error.
-func (s *UserCredentials) MicrosoftNeedsSMTPConsentForUser(ctx context.Context, owner, id string) (bool, error) {
-	grant, found, err := s.grantSummary(ctx, owner, id)
-	if err != nil || !found {
-		return false, err
-	}
-	return grant.provider == providers.OAuthMicrosoft && !grantAllowsSMTP(grant.scopes), nil
-}
-
 func (s *UserCredentials) grantSummary(ctx context.Context, owner, id string) (grant microsoftGrantSummary, found bool, err error) {
 	err = s.operation(ctx, owner, id, false, func(ctx context.Context) error {
 		err := s.routing.System().Read().QueryRowContext(ctx, `SELECT provider,provider_app,COALESCE(NULLIF(granted_scopes,''),scopes) FROM gofer_mailbox_credentials WHERE account_id=? AND user_id=?`, id, owner).Scan(&grant.provider, &grant.app, &grant.scopes)
@@ -97,23 +77,6 @@ func (s *UserCredentials) grantSummary(ctx context.Context, owner, id string) (g
 		return nil
 	})
 	return grant, found, err
-}
-
-// ErrMicrosoftSMTPNotGranted is the answer for an Outlook account whose grant
-// does not allow sending over SMTP, such as one from before Gofer asked for
-// it. Its mail goes through Graph instead.
-var ErrMicrosoftSMTPNotGranted = errors.New("this Outlook account's sign-in does not allow sending over SMTP")
-
-// grantAllowsSMTP reports whether granted names SMTP sending under Graph's
-// name, bare or in full, or Outlook's.
-func grantAllowsSMTP(granted string) bool {
-	for _, scope := range strings.Fields(granted) {
-		switch strings.ToLower(scope) {
-		case "smtp.send", strings.ToLower(microsoftGraphSMTPScope), strings.ToLower(microsoftSMTPScope):
-			return true
-		}
-	}
-	return false
 }
 
 // microsoftConsentScopes are what the consent asks for: the grant's scopes

@@ -206,6 +206,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			return nil, mcpContactFrom(*contact), nil
 		})
 
+	// Contacts stay on the user's own accounts: Gofer and their CardDAV servers.
 	mcp.AddTool(server, &mcp.Tool{Name: "save_contact", Title: "Add or change a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
 		Description: "Add a contact, or change one: only the fields given change, and it stays on the accounts that hold it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSaveContactIn) (*mcp.CallToolResult, mcpChangeOut, error) {

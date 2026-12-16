@@ -18,7 +18,7 @@ import (
 func TestManagedMCPReplyRefusesABodyItCantRead(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
-	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
 		var path string
 		if err := db.Read().QueryRowContext(t.Context(), `SELECT body_text_path FROM messages WHERE id = ?`, mailbox.messageIDs[0]).Scan(&path); err != nil {
@@ -37,7 +37,7 @@ func TestManagedMCPReplyRefusesABodyItCantRead(t *testing.T) {
 func TestManagedMCPForwardCarriesAShortMessagesText(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
-	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Room for Tuesday")
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Room for Tuesday")
 	const text = "Confirmed for Tuesday 10:00, room B"
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
 		id, err := strconv.ParseInt(mailbox.messageIDs[1], 10, 64)
@@ -75,7 +75,7 @@ func TestManagedMCPForwardCarriesAShortMessagesText(t *testing.T) {
 func TestManagedMCPReadsPinTheUsersFiles(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
-	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
 	calls := map[string]map[string]any{
 		"read_message":     {"message_id": mailbox.messageIDs[0]},
 		"reply_to_message": {"message_id": mailbox.messageIDs[0], "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
@@ -102,7 +102,7 @@ func TestManagedMCPReadsPinTheUsersFiles(t *testing.T) {
 func TestManagedMCPReadSaysWhenTheBodyCantBeDownloaded(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
-	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report")
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report")
 	calls := map[string]map[string]any{
 		"read_message":     {"message_id": mailbox.messageIDs[1]},
 		"reply_to_message": {"message_id": mailbox.messageIDs[1], "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},

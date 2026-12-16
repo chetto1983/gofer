@@ -199,7 +199,7 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 	for i, tool := range tools {
 		t.Run(tool.Name, func(t *testing.T) {
 			prefix := "t" + strings.ReplaceAll(tool.Name, "_", "")
-			mailbox := f.seedMailbox(t, alex, managedMCPAlex, prefix, prefix+"@example.org", "Lunch on Friday?")
+			mailbox := f.seedMailbox(t, managedMCPAlex, prefix, prefix+"@example.org", "Lunch on Friday?")
 			settings := f.seedSettings(t, alex, managedMCPAlex, mailbox)
 			log.take()
 			for _, pass := range []string{"placeholders", "seeded"} {

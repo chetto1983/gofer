@@ -41,7 +41,7 @@ func TestGmailControlsOpenNewTab(t *testing.T) {
 		"Gmail reauth form":          GmailReauthForm(gmail),
 		"Gmail reconnect button":     AccountReconnectButton(gmail),
 		"GoogleCalendarManageAccess": GoogleCalendarManageAccess(models.EditAccountData{EmailAddress: gmail.Email}),
-		"mail access grant":          MailAccessButton("gmail", gmail.ID, gmail.Email, "/settings/operations"),
+		"mail access grant":          GmailMailAccessButton(gmail.ID, gmail.Email, "", "/settings/operations"),
 	} {
 		forms := renderedForms(t, component)
 		if len(forms) != 1 || !opensTab(forms[0]) {

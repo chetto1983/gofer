@@ -477,3 +477,39 @@ func TestOutlookSendWithoutSMTPCredentialsFails(t *testing.T) {
 		t.Fatalf("Graph sends %d, SMTP connections %d; want nothing sent", f.api.count("alice", "/me/sendMail"), smtp.connectionCount())
 	}
 }
+
+// unreadableSMTPGrant is credentials whose grant read fails with failure.
+type unreadableSMTPGrant struct {
+	TokenProvider
+	smtpTokenProvider
+	failure error
+}
+
+func (u unreadableSMTPGrant) MicrosoftNeedsSMTPConsentForAccount(context.Context, string) (bool, error) {
+	return false, u.failure
+}
+
+// A grant that cannot be read sends nothing, by either route, and is tried
+// again no earlier than the time its failure names, as the account's other
+// retryable failures are.
+func TestOutlookSMTPGrantReadFailureIsRetryable(t *testing.T) {
+	f := newUserOutlookFixture(t)
+	grantOutlookSMTP(t, f, "alice", "alice-access", "alice-refresh")
+	smtp := startFakeOutlookSMTP(t, outlookSMTPAccepted, "")
+	retryAt := time.Now().Add(10 * time.Minute).UTC().Truncate(time.Second)
+	failure := &providerAPIError{StatusCode: 503, RetryAt: retryAt}
+	var scope *userIMAPScope
+	result, err := sendOutlookWith(t, f, "alice", outlookSMTPRecipients, func(s *userIMAPScope) {
+		scope = s
+		s.tokens = unreadableSMTPGrant{s.tokens, s.tokens.(smtpTokenProvider), failure}
+	})
+	if err != nil || !errors.Is(result.Error, failure) || !result.Retryable || result.Outcome != models.SendFailed {
+		t.Fatalf("send = %+v, %v; want a retryable failure", result, err)
+	}
+	if !scope.retryAt.Equal(retryAt) {
+		t.Fatalf("retry at %v, want %v", scope.retryAt, retryAt)
+	}
+	if graphRequests(f.api, "alice") != 0 || f.api.count("alice", "/token") != 0 || smtp.connectionCount() != 0 {
+		t.Fatalf("Graph requests %d, token refreshes %d, SMTP connections %d; want nothing", graphRequests(f.api, "alice"), f.api.count("alice", "/token"), smtp.connectionCount())
+	}
+}

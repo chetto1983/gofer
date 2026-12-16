@@ -11,7 +11,7 @@ import (
 func TestMCPMailChangesAreRecordedAsMCP(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
-	mailbox := f.seedMailbox(t, alex, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
 	if _, result := mcpCall[mcpChangeOut](t, alex, "tag_messages", map[string]any{"message_ids": []string{mailbox.messageIDs[0]}, "tag": "Travel"}); result.IsError {
 		t.Fatal(mcpResultText(result))
 	}

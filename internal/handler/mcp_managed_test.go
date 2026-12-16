@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -130,7 +132,7 @@ func openManagedServer(t *testing.T, issuer *MCPExternalIssuer, options managedS
 	previousPolicy := davServerPolicy.Load()
 	t.Cleanup(func() { davServerPolicy.Store(previousPolicy) })
 	f.h = New(f.system, nil, syncer, imap.Blobs(), manager, "")
-	userStorage := UserStorageOptions{Accounts: f.accounts, IMAP: imap}
+	userStorage := UserStorageOptions{Accounts: f.accounts, IMAP: imap, MCPIssuer: issuer}
 	if options.instanceSecret != "" {
 		userStorage.Credentials, err = mailauth.NewUserCredentials(ctx, &mailauth.Config{}, routing, testMailboxCredentialKey)
 		if err != nil {
@@ -149,9 +151,6 @@ func openManagedServer(t *testing.T, issuer *MCPExternalIssuer, options managedS
 	})
 	mux := http.NewServeMux()
 	if err := f.h.RegisterUserStorageRoutes(ctx, mux, routing, userStorage); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.h.RegisterManagedMCPRoutes(ctx, mux, issuer); err != nil {
 		t.Fatal(err)
 	}
 	if options.instanceSecret != "" {
@@ -196,6 +195,33 @@ func (f *managedMCPFixture) postMCP(t *testing.T, bearer string) int {
 	}
 	resp.Body.Close()
 	return resp.StatusCode
+}
+
+// ensureUser makes userID a Gofer user as the issuer's first token would,
+// for a test that reaches the user's store before any MCP call.
+func (f *managedMCPFixture) ensureUser(t *testing.T, userID string) {
+	t.Helper()
+	if _, err := f.h.auth.EnsureExternalUser(t.Context(), managedMCPIssuer, userID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// token makes a Gofer token for userID with every scope.
+func (f *managedMCPFixture) token(t *testing.T, userID string) string {
+	t.Helper()
+	f.ensureUser(t, userID)
+	_, secret, err := f.system.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: userID, Name: "Assistant", Scopes: MCPScopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secret
+}
+
+// asUser runs handler as userID, signed in, and returns its answer.
+func (f *managedMCPFixture) asUser(userID string, handler http.HandlerFunc, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	handler(rec, req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: userID})))
+	return rec
 }
 
 // userCount counts the users and sign-in identities Gofer has.
@@ -249,9 +275,8 @@ func TestManagedMCPListsOnlyTheTokensUsersAccounts(t *testing.T) {
 	}
 }
 
-// Managed mode issues no Gofer tokens, so one is refused like any unknown
-// bearer, and no user is created; so is a real one left in the central
-// database from before the switch to managed mode.
+// A bearer that is neither the issuer's nor Gofer's is refused, and no user
+// is created; so is a Gofer token while no policy gives its user AI access.
 func TestManagedMCPRefusesAGoferToken(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	for _, bearer := range []string{"", "gofer_mcp_unknown", "not.a.jwt"} {
@@ -274,23 +299,46 @@ func TestManagedMCPRefusesAGoferToken(t *testing.T) {
 	}
 }
 
-// Without a trusted issuer, managed mode serves no MCP server, as before.
-func TestManagedMCPIsOffWithoutAnIssuer(t *testing.T) {
+// AI access is off in managed mode until a policy turns it on: a token is
+// refused, Settings says why and makes none, and the consent page lets no
+// app in. Turned on for everyone, the same token works.
+func TestManagedMCPIsOffUntilAPolicyAllowsIt(t *testing.T) {
 	f := newManagedMCPServer(t, nil)
-	if status := f.postMCP(t, ""); status != http.StatusNotFound {
-		t.Fatalf("status %d, want 404", status)
+	secret := f.token(t, managedMCPAlex)
+	if status := f.postMCP(t, secret); status != http.StatusUnauthorized {
+		t.Fatalf("token with AI access off: status %d, want 401", status)
 	}
-	resp, err := http.Get(f.server.URL + "/.well-known/oauth-protected-resource/mcp")
+	routed := f.h.ownedMailbox
+	panel := f.asUser(managedMCPAlex, routed.handleMCPSettingsPanel, httptest.NewRequest(http.MethodGet, "/api/settings/mcp", nil))
+	if panel.Code != http.StatusOK || !strings.Contains(panel.Body.String(), "Your administrator doesn&#39;t allow AI access.") || strings.Contains(panel.Body.String(), "mcp-endpoint") {
+		t.Fatalf("Settings with AI access off: %d %s", panel.Code, panel.Body.String())
+	}
+	create := httptest.NewRequest(http.MethodPost, mcpTokensPath, strings.NewReader("name=Assistant&scope=mail.read"))
+	create.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if rec := f.asUser(managedMCPAlex, routed.handleCreateMCPToken, create); rec.Code != http.StatusForbidden {
+		t.Fatalf("make a token with AI access off: %d %s", rec.Code, rec.Body.String())
+	}
+	client, err := f.system.RegisterOAuthClient(t.Context(), "Notes app", []string{"https://notes.example/callback"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode == http.StatusOK {
-		t.Fatal("resource metadata served without an MCP server")
+	consent := httptest.NewRequest(http.MethodGet, "/oauth/authorize?response_type=code&client_id="+client.ID+"&redirect_uri=https%3A%2F%2Fnotes.example%2Fcallback&code_challenge=abc&code_challenge_method=S256&state=s", nil)
+	if rec := f.asUser(managedMCPAlex, routed.handleOAuthAuthorize, consent); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "so no app can be connected to your mail") {
+		t.Fatalf("consent page with AI access off: %d %s", rec.Code, rec.Body.String())
+	}
+
+	setTestPolicyValue(t, f.system, policy.AIAccess, `true`)
+	if status := f.postMCP(t, secret); status != http.StatusOK {
+		t.Fatalf("token with AI access on: status %d, want 200", status)
+	}
+	panel = f.asUser(managedMCPAlex, routed.handleMCPSettingsPanel, httptest.NewRequest(http.MethodGet, "/api/settings/mcp", nil))
+	if panel.Code != http.StatusOK || !strings.Contains(panel.Body.String(), "http://aura-gofer:8090/mcp") {
+		t.Fatalf("Settings with AI access on: %d %s", panel.Code, panel.Body.String())
 	}
 }
 
-// The resource metadata a 401 points to names the trusted issuer.
+// The resource metadata a 401 points to names the trusted issuer after
+// Gofer's own sign-in, with the scope the issuer's tokens hold.
 func TestManagedMCPResourceMetadataNamesTheIssuer(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	resp, err := http.Get(f.server.URL + "/.well-known/oauth-protected-resource/mcp")
@@ -306,8 +354,8 @@ func TestManagedMCPResourceMetadataNamesTheIssuer(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&meta) != nil {
 		t.Fatalf("metadata status %d", resp.StatusCode)
 	}
-	if meta.Resource != "http://aura-gofer:8090/mcp" || len(meta.AuthorizationServers) != 1 || meta.AuthorizationServers[0] != managedMCPIssuer ||
-		len(meta.ScopesSupported) != 1 || meta.ScopesSupported[0] != mcpExternalScope {
+	if meta.Resource != "http://aura-gofer:8090/mcp" || !slices.Equal(meta.AuthorizationServers, []string{"http://aura-gofer:8090", managedMCPIssuer}) ||
+		!slices.Equal(meta.ScopesSupported, append(slices.Clip(MCPScopes), mcpExternalScope)) {
 		t.Fatalf("metadata = %+v", meta)
 	}
 }

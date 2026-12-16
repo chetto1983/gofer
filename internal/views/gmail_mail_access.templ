@@ -8,38 +8,26 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
-// MailAccessButton signs an account in again asking its provider for mail
-// access. Google refuses to be framed, so Gmail's consent runs in a tab of
-// its own, and Google keeps what was granted before
-// (include_granted_scopes): calendars and contacts stay allowed. Outlook's
-// device sign-in stays in the frame, as its reconnect does, and mail_access
-// asks in one consent for sending over SMTP, IMAP and the mailbox settings,
-// which its plain reconnect does not. returnTo is the page the frame shows
-// once it is done.
-templ MailAccessButton(provider, accountID, email, returnTo string) {
-	<form
-		method="POST"
-		action="/api/accounts/oauth2/authorize"
-		if provider == "gmail" {
-			target="_blank"
-		}
-		class="contents"
-		data-mail-access={ accountID }
-	>
+// GmailMailAccessButton signs a Gmail account in again asking Google for
+// mail access. Google refuses to be framed, so the consent runs in a tab of
+// its own, and Google keeps what was granted before (include_granted_scopes):
+// calendars and contacts stay allowed. name keeps the account's own name
+// through the sign-in, as the reconnect button does; an empty one takes the
+// name Google gives. returnTo is the page the frame shows once it is done.
+templ GmailMailAccessButton(accountID, email, name, returnTo string) {
+	<form method="POST" action="/api/accounts/oauth2/authorize" target="_blank" class="contents" data-mail-access={ accountID }>
 		<input type="hidden" name="flow_action" value="reconnect"/>
 		<input type="hidden" name="account_id" value={ accountID }/>
-		<input type="hidden" name="provider" value={ provider }/>
+		<input type="hidden" name="provider" value="gmail"/>
 		<input type="hidden" name="email_address" value={ email }/>
+		if name != "" {
+			<input type="hidden" name="display_name" value={ name }/>
+		}
 		<input type="hidden" name="return_to" value={ returnTo }/>
-		if provider == "gmail" {
-			@oauthTabField()
-		}
-		if provider == "outlook" {
-			<input type="hidden" name="mail_access" value="1"/>
-		}
+		@oauthTabField()
 		<button type="submit" class={ accountReconnectButtonClass }>
 			@icon.KeyRound(icon.Props{Class: "size-3.5"})
-			{ i18n.T(ctx, "settings.mail_access.grant") }
+			{ i18n.T(ctx, "settings.mail_access.gmail_grant") }
 		</button>
 	</form>
 }
@@ -50,14 +38,12 @@ templ oauthTabField() {
 	<input type="hidden" name="oauth_tab" value="1"/>
 }
 
-templ mailAccessNote(provider string) {
-	<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-mail-access-needed>
+// gmailMailAccessNote runs the full width of the account card, under its
+// buttons, as upstream's outlookMailAccessNote does.
+templ gmailMailAccessNote() {
+	<p class="mt-3 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-mail-access-needed>
 		@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
-		if provider == "outlook" {
-			<span>{ i18n.T(ctx, "settings.mail_access.outlook_needed") }</span>
-		} else {
-			<span>{ i18n.T(ctx, "settings.mail_access.needed") }</span>
-		}
+		<span>{ i18n.T(ctx, "settings.mail_access.needed") }</span>
 	</p>
 }
 

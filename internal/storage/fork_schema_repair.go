@@ -26,8 +26,8 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV165ToV166 brings the databases of this fork's earlier builds to
-// upstream's schema 165. It changes nothing in a database that only
+// migrateV166ToV167 brings the databases of this fork's earlier builds to
+// upstream's schema 166. It changes nothing in a database that only
 // upstream's migrations made. It repairs what those builds' numbers skipped,
 // by what is there and not by the version (CONTRIBUTING.md, "Schema versions
 // in the aura fork"):
@@ -41,7 +41,10 @@ func ensurePolicyTables(db *sql.DB) error {
 //   - The MCP tables were made at every start, outside the schema's numbers,
 //     without the columns upstream's 164 has. That one finds the tables
 //     there and leaves them as they are.
-func migrateV165ToV166(db *sql.DB) error {
+//   - This repair was 166 here until upstream's 166 made the accounts whose
+//     servers report a stale UIDNEXT (stale_uidnext.go). A database marked
+//     166 by this fork skipped that table, so it is made here where missing.
+func migrateV166ToV167(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -51,8 +54,11 @@ func migrateV165ToV166(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 166 {
+	if version >= 167 {
 		return nil
+	}
+	if _, err := tx.Exec(accountStaleUIDNextTableSQL); err != nil {
+		return fmt.Errorf("create the accounts with a stale UIDNEXT: %w", err)
 	}
 	if err := addMailActionColumnsTx(tx); err != nil {
 		return fmt.Errorf("add mail action columns: %w", err)
@@ -63,7 +69,7 @@ func migrateV165ToV166(db *sql.DB) error {
 	if err := rebuildForkMCPTablesTx(tx); err != nil {
 		return err
 	}
-	if err := markSchemaVersion(tx, 166); err != nil {
+	if err := markSchemaVersion(tx, 167); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -160,10 +160,8 @@ func newManagedApplication(parent context.Context, path string, maxOpen int) (re
 	if err := app.mailbox.RegisterUserStorageRoutes(ctx, mux, s.routing, handler.UserStorageOptions{
 		Accounts: accounts, IMAP: app.imap, Credentials: app.credentials,
 		ContactSync: &handler.UserContactSyncOptions{}, CalendarSync: &handler.UserCalendarSyncOptions{},
+		MCPIssuer: mcpIssuer,
 	}); err != nil {
-		return nil, err
-	}
-	if err := app.mailbox.RegisterManagedMCPRoutes(ctx, mux, mcpIssuer); err != nil {
 		return nil, err
 	}
 	if err := app.mailbox.RegisterInstanceRoutes(mux, os.Getenv("GOFER_ADMIN_SECRET")); err != nil {
