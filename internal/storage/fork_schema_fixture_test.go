@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// withoutCatchAllDomains drops what upstream's 167 adds.
+const withoutCatchAllDomains = `DROP TABLE account_catch_all_domains`
+
 // withoutStaleUIDNext drops what upstream's 166 adds.
 const withoutStaleUIDNext = `DROP TABLE account_stale_uidnext`
 
@@ -83,9 +86,13 @@ func markSchema(version int) string {
 	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
 }
 
+// asForkSchema167 gives a current database the shape v0.27.0-aura.11 and .12
+// left: upstream's 166, with the fork's repairs, marked 167.
+const asForkSchema167 = withoutCatchAllDomains + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (167)`
+
 // asForkSchema166 gives a current database the shape v0.27.0-aura.1 to .10
 // left: upstream's 165, with the fork's repairs, marked 166.
-const asForkSchema166 = withoutStaleUIDNext + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (166)`
+const asForkSchema166 = withoutCatchAllDomains + `; ` + withoutStaleUIDNext + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (166)`
 
 // asForkSchema163 gives a current database the shape v0.25.0-aura.7 to .14
 // left: upstream's 162 with the shared mailboxes, marked 163, and the fork's
@@ -176,8 +183,8 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 		`INSERT INTO users (id, username, username_normalized, name, auth_version) VALUES ('default', 'default', 'default', 'Default', 3)`,
 	}
 	statements = append(statements, forkData("default")...)
-	if schemaFile == "schema_fork_v166.sql" {
-		// The fork's 166 gave the MCP rows their user's auth_version.
+	if schemaFile == "schema_fork_v166.sql" || schemaFile == "schema_fork_v167.sql" {
+		// The fork's 166 and 167 gave the MCP rows their user's auth_version.
 		statements = append(statements, withAuthVersion(forkMCPData("default"), 3)...)
 	} else {
 		statements = append(statements, forkMCPData("default")...)
@@ -312,13 +319,13 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema167 checks that db has everything schema 167 holds that came
+// requireSchema168 checks that db has everything schema 168 holds that came
 // after upstream's 150: the action columns and indexes (151) and upstream's
-// 152 to 166 additions.
-func requireSchema167(t *testing.T, db *DB) {
+// 152 to 167 additions.
+func requireSchema168(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 167 {
-		t.Fatalf("schema version = %d, want 167", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 168 {
+		t.Fatalf("schema version = %d, want 168", v)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),
@@ -359,6 +366,7 @@ func requireSchema167(t *testing.T, db *DB) {
 		{"table", "api_tokens"},
 		{"table", "mcp_oauth_spent_refresh"},
 		{"table", "account_stale_uidnext"},
+		{"table", "account_catch_all_domains"},
 		{"index", "idx_mcp_tokens_grant"},
 		{"index", "idx_mcp_oauth_spent_refresh_grant"},
 	} {

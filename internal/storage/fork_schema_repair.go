@@ -26,8 +26,8 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV166ToV167 brings the databases of this fork's earlier builds to
-// upstream's schema 166. It changes nothing in a database that only
+// migrateV167ToV168 brings the databases of this fork's earlier builds to
+// upstream's schema 167. It changes nothing in a database that only
 // upstream's migrations made. It repairs what those builds' numbers skipped,
 // by what is there and not by the version (CONTRIBUTING.md, "Schema versions
 // in the aura fork"):
@@ -44,7 +44,10 @@ func ensurePolicyTables(db *sql.DB) error {
 //   - This repair was 166 here until upstream's 166 made the accounts whose
 //     servers report a stale UIDNEXT (stale_uidnext.go). A database marked
 //     166 by this fork skipped that table, so it is made here where missing.
-func migrateV166ToV167(db *sql.DB) error {
+//   - It was 167 here until upstream's 167 made the catch-all domains chosen
+//     for accounts (catch_all_domains.go). A database marked 167 by this fork
+//     skipped that table, so it is made here where missing.
+func migrateV167ToV168(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -54,8 +57,11 @@ func migrateV166ToV167(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 167 {
+	if version >= 168 {
 		return nil
+	}
+	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
+		return fmt.Errorf("create the catch-all domains: %w", err)
 	}
 	if _, err := tx.Exec(accountStaleUIDNextTableSQL); err != nil {
 		return fmt.Errorf("create the accounts with a stale UIDNEXT: %w", err)
@@ -69,7 +75,7 @@ func migrateV166ToV167(db *sql.DB) error {
 	if err := rebuildForkMCPTablesTx(tx); err != nil {
 		return err
 	}
-	if err := markSchemaVersion(tx, 167); err != nil {
+	if err := markSchemaVersion(tx, 168); err != nil {
 		return err
 	}
 	return tx.Commit()
