@@ -77,6 +77,13 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		jobs:                     h.jobs,
 		userBackfills:            make(map[string]struct{}), contactSyncRunning: make(map[string]struct{}),
 		mailRuleRuns: newMailRuleRuns()}
+	// The instance routes record removed subjects in the credentials' store;
+	// a token for one must not make its user again (EnsureExternalUser).
+	if option.Credentials != nil && h.auth != nil {
+		if err := h.auth.SetRemovedSubjects(option.Credentials); err != nil {
+			return err
+		}
+	}
 	if option.IMAP != nil {
 		if h.blobStore != nil && h.blobStore != option.IMAP.Blobs() {
 			return errors.New("routed compose must use the IMAP blob store")

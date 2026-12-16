@@ -326,3 +326,29 @@ func TestImportRefusesRemovedSubject(t *testing.T) {
 		t.Fatalf("import of the old account = %d %+v", code, answer)
 	}
 }
+
+// A token the issuer made before it removed the person, still unexpired,
+// does not make the deleted user again, nor does a later one.
+func TestRemovedSubjectsTokenMakesNoUser(t *testing.T) {
+	f := newInstanceUsersFixture(t, t.TempDir())
+	token := f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")
+	if code := f.postMCP(t, token); code != http.StatusOK {
+		t.Fatalf("MCP before the removal = %d", code)
+	}
+	if code, answer := f.deleteUser(t, managedMCPAlex); code != http.StatusAccepted {
+		t.Fatalf("DELETE = %d %+v", code, answer)
+	}
+	f.waitUserGone(t, managedMCPAlex)
+
+	for _, bearer := range []string{token, f.issuer.Token(t, managedMCPAlex, "http://aura-gofer:8090/mcp")} {
+		if code := f.postMCP(t, bearer); code != http.StatusUnauthorized {
+			t.Fatalf("MCP after the removal = %d, want 401", code)
+		}
+	}
+	if n := f.count(t, `SELECT (SELECT COUNT(*) FROM users WHERE id=?) + (SELECT COUNT(*) FROM auth_identities WHERE subject=?)`, managedMCPAlex, managedMCPAlex); n != 0 {
+		t.Fatalf("the removed person came back: %d rows", n)
+	}
+	if code := f.postMCP(t, f.issuer.Token(t, managedMCPSam, "http://aura-gofer:8090/mcp")); code != http.StatusOK {
+		t.Fatalf("another person's first token = %d", code)
+	}
+}

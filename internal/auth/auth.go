@@ -353,6 +353,7 @@ type Manager struct {
 	config                     *Config
 	db                         *storage.DB
 	userStorage                atomic.Pointer[storage.AccountRouting]
+	removedSubjects            atomic.Pointer[removedSubjectsRef]
 	clock                      Clock
 	tokens                     TokenGenerator
 	bucketHashKey              []byte

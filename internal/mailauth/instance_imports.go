@@ -47,8 +47,20 @@ func (s *UserCredentials) MarkSubjectRemoved(ctx context.Context, subject string
 
 // SubjectRemoved reports whether the host removed subject.
 func (s *UserCredentials) SubjectRemoved(ctx context.Context, subject string) (bool, error) {
+	return subjectRemoved(ctx, s.routing.System().Read(), subject)
+}
+
+// SubjectRemovedTx is SubjectRemoved inside tx, a transaction on the system
+// database (auth.RemovedSubjects).
+func (s *UserCredentials) SubjectRemovedTx(ctx context.Context, tx *sql.Tx, subject string) (bool, error) {
+	return subjectRemoved(ctx, tx, subject)
+}
+
+func subjectRemoved(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, subject string) (bool, error) {
 	var removed bool
-	if err := s.routing.System().Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM instance_removed_subjects WHERE subject=?)`, subject).Scan(&removed); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM instance_removed_subjects WHERE subject=?)`, subject).Scan(&removed); err != nil {
 		return false, fmt.Errorf("read the removed subjects: %w", err)
 	}
 	return removed, nil
