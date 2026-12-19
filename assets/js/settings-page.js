@@ -2024,16 +2024,18 @@ goferOnContent('#add-account-dialog', function() {
   _wizardFooterTimers = {};
   addAccountTest = newAddAccountTest();
 });
-// The shared mailboxes panel asks again while a search for them runs, only
-// as long as its dialog is open: closed, the panel stays in the page and
-// would otherwise keep asking.
+// The shared mailboxes panel asks again while a search for them runs, and
+// the Keep mail progress while a download runs, only as long as their
+// dialog is open: closed, the panel stays in the page and would otherwise
+// keep asking.
 function sharedMailboxesPanelShown(panel) {
   var dialog = panel.closest('[data-slot="dialog-content"]');
   return !!(dialog && window.templ.dialog.isOpen(dialog));
 }
 document.body.addEventListener('htmx:beforeRequest', function(event) {
   var panel = event.detail && event.detail.elt;
-  if (!panel || !panel.hasAttribute || !panel.hasAttribute('data-shared-mailboxes-panel')) return;
+  if (!panel || !panel.hasAttribute) return;
+  if (!panel.hasAttribute('data-shared-mailboxes-panel') && !panel.hasAttribute('data-keep-content-progress')) return;
   if (!sharedMailboxesPanelShown(panel)) event.preventDefault();
 });
 document.body.addEventListener('htmx:beforeRequest', function(event) {
@@ -2302,6 +2304,19 @@ document.addEventListener('change', function(event) {
     if (root.id === 'edit-account-dialog') setWizardFooter(root, _editWizStep, true);
   }
 });
+// toggleSenderNameChoice shows a new account's own sender name field while
+// "Use as sender name" is off. The hidden field is disabled, so the form
+// doesn't send a name it no longer uses.
+function toggleSenderNameChoice(input, same) {
+  var choice = input && input.closest('[data-sender-name-choice]');
+  var custom = choice && choice.querySelector('[data-sender-name-custom]');
+  if (!custom) return;
+  custom.classList.toggle('hidden', same);
+  var field = custom.querySelector('input[name="sender_name"]');
+  if (!field) return;
+  field.disabled = same;
+  if (!same) field.focus();
+}
 function toggleSmtpAuth(checked) {
   var fields = document.getElementById('smtp-auth-fields');
   var inputs = fields.querySelectorAll('input');
@@ -3498,6 +3513,27 @@ function editToggleSmtpAuth(checked) {
     });
   });
 })();
+
+// Keep mail dialog: "Confirm change" only works once another level is
+// chosen, and its confirm dialog says what changing to that level does.
+(function() {
+  document.addEventListener('change', function(event) {
+    var choice = event.target;
+    if (!choice || !choice.matches || !choice.matches('[data-keep-content-choice]')) return;
+    var form = choice.closest('[data-keep-content-form]');
+    if (form) updateKeepContentForm(form, choice.value, document);
+  });
+})();
+
+// The confirm dialog's texts are looked up in root: once opened, the dialog
+// lives outside the form.
+function updateKeepContentForm(form, value, root) {
+  var confirm = form.querySelector('[data-keep-content-confirm]');
+  if (confirm) confirm.disabled = value === form.getAttribute('data-saved-value');
+  root.querySelectorAll('[data-keep-content-confirm-for]').forEach(function(text) {
+    text.hidden = text.getAttribute('data-keep-content-confirm-for') !== value;
+  });
+}
 
 // The account wizards move between steps with a transform; their viewport
 // never scrolls. Focus moving into a hidden step, as Tab from a step's last

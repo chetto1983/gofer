@@ -2004,13 +2004,15 @@ func remoteImagesDetectScript(emailID string) []byte {
 	return []byte(fmt.Sprintf(`<script>(function(){var id=%q;if(document.querySelector('[data-remote-src],[data-gofer-remote]')){parent.postMessage({type:'remoteContentBlocked',emailId:id},'*')}})();</script>`, emailID))
 }
 
-// emailExternalLinksScript opens links in a new tab. A link to one of the
+// emailExternalLinksScript opens links, and image map areas, in a new tab: a
+// link opened in the message's frame would show the page it leads to there,
+// inside Gofer. A link to one of the
 // message's own files is handed to Gofer's page instead, which downloads it:
 // browsers refuse downloads started inside the sandboxed frame, and a new tab
 // would be left blank. The document is served at <base path>/email/..., and
 // its links to Gofer's files carry the same base path.
 func emailExternalLinksScript() []byte {
-	return []byte(`<script>(function(){var base=location.pathname.slice(0,Math.max(0,location.pathname.indexOf('/email/')));function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf(base+'/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
+	return []byte(`<script>(function(){var base=location.pathname.slice(0,Math.max(0,location.pathname.indexOf('/email/')));function ownFile(link){try{var u=new URL(link.href);return u.host===location.host&&u.pathname.indexOf(base+'/api/message-file/')===0}catch(e){return false}}function secureLink(link){if(!link)return;var href=(link.getAttribute('href')||'').trim();if(!href||href.charAt(0)==='#'||/^(?:javascript|data):/i.test(href))return;link.setAttribute('target','_blank');if(link.relList){link.relList.add('noopener','noreferrer')}else{link.setAttribute('rel','noopener noreferrer')}}document.querySelectorAll('a[href],area[href]').forEach(secureLink);document.addEventListener('click',function(event){var target=event.target;var link=target&&target.closest?target.closest('a[href],area[href]'):null;if(link&&ownFile(link)){event.preventDefault();parent.postMessage({type:'emailOpenFile',href:link.href},'*');return}secureLink(link)},true)})();</script>`)
 }
 
 func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
@@ -5662,8 +5664,15 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		accountSet[id] = true
 	}
 
+	// A stream whose session ends, by signing out or otherwise, stops.
+	signedIn := h.sseSessionAlive(r)
+	stopped := false
 	writeEvent := func(event mail.Event) bool {
-		if !sseEventVisible(event, userID, accountSet, isAdmin) {
+		if stopped || !sseEventVisible(event, userID, accountSet, isAdmin) {
+			return false
+		}
+		if !signedIn() {
+			stopped = true
 			return false
 		}
 		writeSSEEvent(r.Context(), w, flusher, event)
@@ -5702,6 +5711,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case <-ticker.C:
+			if !signedIn() {
+				return
+			}
 			if !isAdmin {
 				continue
 			}
@@ -5722,6 +5734,9 @@ func (h *Handler) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-events.Ready():
 			for _, event := range events.Take() {
 				writeEvent(event)
+			}
+			if stopped {
+				return
 			}
 		}
 	}
@@ -6430,12 +6445,17 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		rows = append(rows, storage.AttachmentRow{Filename: filename, ContentType: contentType, SizeBytes: size, ContentID: contentID, Inline: true, StoragePath: path})
 	}
 
+	// A stored attachment is sent again only from the message this one
+	// answers or forwards, or from its own draft: a quoted message's HTML
+	// can name any attachment id, and would get it sent back to its sender.
+	sourceID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("source_email_id")), 10, 64)
+	draftID := strings.TrimSpace(r.FormValue("draft_id"))
 	for _, existingID := range r.Form["existing_attachment_id"] {
 		attID, err := strconv.ParseInt(existingID, 10, 64)
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
@@ -6453,7 +6473,7 @@ func (h *Handler) collectComposeAttachments(r *http.Request) ([]message.Outgoing
 		if err != nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
-		info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attID, userID)
+		info, err := h.db.GetComposeAttachmentForUser(ctx, attID, userID, sourceID, draftID)
 		if err != nil || info == nil {
 			return nil, nil, fmt.Errorf("attachment not found")
 		}
@@ -8388,6 +8408,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		"provider":      provider,
 		"email_address": r.FormValue("email_address"),
 		"display_name":  r.FormValue("display_name"),
+		"sender_name":   accountSenderNameFromForm(r),
 		"flow_action":   accountOAuthFlowAction(r.FormValue("flow_action")),
 		"return_to":     accountOAuthReturnPath(r.FormValue("return_to")),
 	}
@@ -8487,6 +8508,8 @@ func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Req
 	req := providers.GmailAccountRequest(info.Email, displayName, info.Sub)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(r.Context(), userID, req)
@@ -8573,6 +8596,8 @@ func (h *Handler) finishMicrosoftAccount(ctx context.Context, flow *mailauth.Acc
 	req := providers.OutlookAccountRequest(outlookEmail, displayName, providerAccountID)
 	req.Password = "_oauth2_"
 	req.ProxyID = formData["proxy"]
+	// Only a new account takes it: updating one leaves its sender name.
+	req.SenderName = formData["sender_name"]
 
 	userID := flow.UserID
 	accountID, err := h.createOrUpdateOAuthMailAccount(ctx, userID, req)

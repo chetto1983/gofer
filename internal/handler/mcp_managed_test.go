@@ -53,6 +53,8 @@ type managedMCPFixture struct {
 	// stop shuts the server and its stores down, once; a test that opens
 	// the same directory again calls it first.
 	stop func()
+	// imap is the routes' mail service, for tests of what they decide.
+	imap *mail.UserIMAP
 }
 
 // managedServerOptions shape openManagedServer. dir holds the system
@@ -127,6 +129,7 @@ func openManagedServer(t *testing.T, issuer *MCPExternalIssuer, options managedS
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.imap = imap
 	// New installs its database's DAV server check for the whole package;
 	// put the previous one back so later tests don't use a closed database.
 	previousPolicy := davServerPolicy.Load()

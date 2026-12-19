@@ -26,8 +26,8 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV167ToV168 brings the databases of this fork's earlier builds to
-// upstream's schema 167. It changes nothing in a database that only
+// migrateV170ToV171 brings the databases of this fork's earlier builds to
+// upstream's schema 170. It changes nothing in a database that only
 // upstream's migrations made. It repairs what those builds' numbers skipped,
 // by what is there and not by the version (CONTRIBUTING.md, "Schema versions
 // in the aura fork"):
@@ -47,7 +47,13 @@ func ensurePolicyTables(db *sql.DB) error {
 //   - It was 167 here until upstream's 167 made the catch-all domains chosen
 //     for accounts (catch_all_domains.go). A database marked 167 by this fork
 //     skipped that table, so it is made here where missing.
-func migrateV167ToV168(db *sql.DB) error {
+//   - It was 168 here until upstream's 168 added how much of each account's
+//     and folder's mail is kept on disk, and the downloads that failed
+//     (kept_content.go). A database marked 168 by this fork skipped those
+//     columns and that table, so they are added here where missing.
+//     Upstream's 169 and 170 still run first; they need only the accounts
+//     and messages tables, so nothing of 168 has to come before them.
+func migrateV170ToV171(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -57,7 +63,7 @@ func migrateV167ToV168(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 168 {
+	if version >= 171 {
 		return nil
 	}
 	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
@@ -75,7 +81,10 @@ func migrateV167ToV168(db *sql.DB) error {
 	if err := rebuildForkMCPTablesTx(tx); err != nil {
 		return err
 	}
-	if err := markSchemaVersion(tx, 168); err != nil {
+	if err := addKeepContentTx(tx); err != nil {
+		return fmt.Errorf("add how much mail is kept on disk: %w", err)
+	}
+	if err := markSchemaVersion(tx, 171); err != nil {
 		return err
 	}
 	return tx.Commit()

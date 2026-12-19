@@ -118,6 +118,10 @@ type CreateAccountRequest struct {
 	// EmailSyncDisabled creates the account with mail sync off, for accounts
 	// imported without their credentials.
 	EmailSyncDisabled bool `json:"-"`
+	// SenderName is the name a new account's own address sends under, as
+	// the account wizard chose it. Empty sends under DisplayName. Only
+	// creating an account, or adding mail to one, saves it.
+	SenderName string `json:"-"`
 }
 
 type SyncSettings struct {
@@ -322,6 +326,11 @@ type FoldersData struct {
 	Account Account
 	Folders []Folder
 	Labels  []Label
+	// KeepContent is how much of the account's mail is kept on the server,
+	// and FolderKept each folder's share of it by folder id, set only when
+	// that level keeps mail ahead and the account has folders to choose.
+	KeepContent KeepContent
+	FolderKept  map[string]FolderKept
 }
 
 // FolderMoveData is the dialog that picks where one of an account's

@@ -50,8 +50,8 @@ func TestEnsureExternalUserCreatesOnceAndReturnsTheSameUser(t *testing.T) {
 	}
 }
 
-// The first user Gofer sees is still not an administrator, unlike the first
-// user CreateOrUpdateUser makes.
+// The first user Gofer sees from the issuer is not an administrator, even
+// when it is the first user of all.
 func TestEnsureExternalUserNeverMakesAnAdministrator(t *testing.T) {
 	m := newUserLifecycleManager(t)
 	user, err := m.EnsureExternalUser(t.Context(), externalTestIssuer, externalTestSubject)

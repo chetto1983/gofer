@@ -186,30 +186,30 @@ type Email struct {
 	// SearchGroupStart marks a search result whose location differs from the
 	// result before it, so the location shows once above each run.
 	SearchGroupStart bool
-	From              Contact
-	To                []Contact
-	CC                []Contact
-	BCC               []Contact
-	Subject           string
-	Preview           string
-	Body              template.HTML
-	HTMLBody          string
-	OriginalHTMLBody  string
-	TextBody          string
-	Date              string
-	DateWithTime      string
-	DateFull          string
-	ReceivedAt        time.Time // in the user's time zone; zero when unknown
-	IsRead            bool
-	IsStarred         bool
-	FlagColor         keywords.FlagColor
-	HasAttachment     bool
+	From             Contact
+	To               []Contact
+	CC               []Contact
+	BCC              []Contact
+	Subject          string
+	Preview          string
+	Body             template.HTML
+	HTMLBody         string
+	OriginalHTMLBody string
+	TextBody         string
+	Date             string
+	DateWithTime     string
+	DateFull         string
+	ReceivedAt       time.Time // in the user's time zone; zero when unknown
+	IsRead           bool
+	IsStarred        bool
+	FlagColor        keywords.FlagColor
+	HasAttachment    bool
 	// AttachmentCount counts this message's attachments, not inline images.
-	AttachmentCount   int
-	Labels            []Label
-	IsSelected        bool
-	ThreadCount       int
-	ThreadID          string
+	AttachmentCount int
+	Labels          []Label
+	IsSelected      bool
+	ThreadCount     int
+	ThreadID        string
 	// ListID is the List-Id of mailing-list mail; empty on personal mail.
 	ListID            string
 	Attachments       []Attachment
@@ -506,21 +506,21 @@ type EmailFilters struct {
 }
 
 type ThreadItem struct {
-	ID                string
-	AccountID         string
-	AccountColor      string
-	From              Contact
-	To                []Contact
-	CC                []Contact
-	BCC               []Contact
-	Subject           string
-	Preview           string
-	TextBody          string
-	Date              string
-	DateWithTime      string
-	DateFull          string
-	IsRead            bool
-	IsStarred         bool
+	ID            string
+	AccountID     string
+	AccountColor  string
+	From          Contact
+	To            []Contact
+	CC            []Contact
+	BCC           []Contact
+	Subject       string
+	Preview       string
+	TextBody      string
+	Date          string
+	DateWithTime  string
+	DateFull      string
+	IsRead        bool
+	IsStarred     bool
 	FlagColor     keywords.FlagColor
 	IsDraft       bool
 	HasAttachment bool

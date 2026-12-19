@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 168
+	return version >= 105 && version <= 171
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -464,7 +464,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 166 {
 		// Upstream adds them at 151, but this fork's earlier builds used 151
 		// for shared mailboxes, and their databases get them only at the
-		// fork's 166 (now migrateV167ToV168), so any version before 166 may
+		// fork's 166 (now migrateV170ToV171), so any version before 166 may
 		// lack them.
 		missing = mailActionColumns
 	}
@@ -488,7 +488,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	}
 	// Upstream's 164 makes the MCP tables with these, but this fork made its
 	// own at every start, without them, and its databases get them at the
-	// fork's 166 (now migrateV167ToV168).
+	// fork's 166 (now migrateV170ToV171).
 	if version < 166 {
 		switch table.Name {
 		case "mcp_tokens":
@@ -496,6 +496,11 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 		case "mcp_oauth_codes", "mcp_oauth_grants":
 			missing = append(missing, "auth_version")
 		}
+	}
+	// Upstream adds it at 168, but a database this fork marked 168 gets it
+	// only at the fork's migrateV170ToV171.
+	if version < 171 && (table.Name == "accounts" || table.Name == "folders") {
+		missing = append(missing, "keep_content")
 	}
 	for _, name := range missing {
 		if actual[name] {
@@ -560,16 +565,27 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if name == "account_idle_limits" && version < 146 {
 				continue // Added empty by migrateV145ToV146; destinations learn again.
 			}
-			if name == "account_stale_uidnext" && version < 168 {
+			if name == "account_stale_uidnext" && version < 171 {
 				// Added empty by migrateV165ToV166, or by the fork's
-				// migrateV167ToV168 where this fork marked 166; destinations
+				// migrateV170ToV171 where this fork marked 166; destinations
 				// learn again.
 				continue
 			}
-			if name == "account_catch_all_domains" && version < 168 {
+			if name == "account_catch_all_domains" && version < 171 {
 				// Added empty by migrateV166ToV167, or by the fork's
-				// migrateV167ToV168 where this fork marked 167.
+				// migrateV170ToV171 where this fork marked 167.
 				continue
+			}
+			if name == "kept_content_failures" && version < 171 {
+				// Added empty by migrateV167ToV168, or by the fork's
+				// migrateV170ToV171 where this fork marked 168.
+				continue
+			}
+			if name == "kept_ahead_messages" && version < 169 {
+				continue // Added empty by migrateV168ToV169.
+			}
+			if name == "folder_keep_content_presets" && version < 170 {
+				continue // Added empty by migrateV169ToV170.
 			}
 			if name == "calendar_invitation_messages" && version < 113 {
 				continue // Added by migrateV112ToV113; destinations rebuild it.
@@ -628,7 +644,7 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 				continue // Added by migrateV158ToV159; the copy gives administrators their role.
 			}
 			if (name == "service_accounts" || name == "api_tokens") && version < 166 {
-				continue // Added empty by migrateV161ToV162, or by the fork's 166 (now migrateV167ToV168) where it marked 162.
+				continue // Added empty by migrateV161ToV162, or by the fork's 166 (now migrateV170ToV171) where it marked 162.
 			}
 			if strings.HasPrefix(name, "mcp_") && version < 164 {
 				continue // Added empty by migrateV163ToV164.

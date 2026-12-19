@@ -8955,6 +8955,40 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Keeping an account's mail on the server runs in the background; when the
+  // runs the person asked for end, one toast says how it went, on every open
+  // page.
+  function showKeptContentDoneToast(data) {
+    if (!data) return
+    var account = data.account_name || ""
+    var toast = { id: "kept-content-done-" + (data.account_id || ""), position: "bottom-right", dismissible: true }
+    if (data.failed || data.stopped) {
+      toast.title = goferT(data.failed ? "js.kept_content.failed" : "js.kept_content.stopped")
+      toast.description = goferT(data.failed ? "js.kept_content.failed_detail" : "js.kept_content.stopped_detail", { account: account })
+      toast.variant = "error"
+      toast.icon = "error"
+    } else if (!data.keeps_ahead) {
+      toast.title = goferT("js.kept_content.removed")
+      toast.description = goferT("js.kept_content.removed_detail", { account: account })
+      toast.variant = "success"
+      toast.icon = "success"
+    } else {
+      var kept = data.kept || 0
+      var wanted = data.wanted || 0
+      toast.title = goferT("js.kept_content.done")
+      if (!wanted) {
+        toast.description = goferT("js.kept_content.done_none", { account: account })
+      } else if (kept >= wanted) {
+        toast.description = goferTn("js.kept_content.done_all", wanted, { count: goferNumber(wanted), account: account })
+      } else {
+        toast.description = goferT("js.kept_content.done_some", { kept: goferNumber(kept), wanted: goferNumber(wanted), account: account })
+      }
+      toast.variant = "success"
+      toast.icon = "success"
+    }
+    showGoferToast(toast)
+  }
+
   function setupSSE() {
     if (appEventSource) return
 
@@ -9017,6 +9051,12 @@ document.addEventListener("DOMContentLoaded", function () {
         toast.dismissible = true
       }
       showGoferToast(toast)
+    })
+
+    source.addEventListener("kept-content-done", function (e) {
+      var data
+      try { data = JSON.parse(e.data) } catch (_) { return }
+      showKeptContentDoneToast(data)
     })
 
     source.addEventListener("calendar-reminder", function (e) {
@@ -19993,7 +20033,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   if (!form) return
   cancelComposeAutosave(form)
   if (!skipCleanup) cleanupComposeStagedUploads(form)
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
@@ -25268,6 +25308,7 @@ function _composeValsFromDraft(draft) {
     from_email: oneTime ? oneTime.email || "" : "",
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
+    source_email_id: "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -26074,8 +26115,24 @@ function _composeQuotedInlineImages(html) {
   return template.innerHTML
 }
 
+// _composeDropImageRefs takes Gofer's compose attributes off the images of a
+// message's own HTML. Compose sets them only for the message's own inline
+// parts, from the list the server sends; ones the sender wrote could name
+// another stored attachment for the reply to send.
+function _composeDropImageRefs(html) {
+  var template = document.createElement("template")
+  template.innerHTML = html || ""
+  var names = ["data-compose-inline-image", "data-attachment-id", "data-existing-attachment-id", "data-content-id", "data-filename", "data-content-type", "data-size", "data-preview-url", "data-compose-inline-quoted", "data-compose-remote-src"]
+  var imgs = template.content.querySelectorAll("img")
+  for (var i = 0; i < imgs.length; i++) {
+    for (var n = 0; n < names.length; n++) imgs[i].removeAttribute(names[n])
+  }
+  return template.innerHTML
+}
+
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
+  if (raw) raw = _composeDropImageRefs(raw)
   if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
   if (html && html.trim()) return html
@@ -26170,6 +26227,8 @@ function composeValuesFromSource(source, mode) {
     from_email: "",
     send_via: "",
     draft_id: "",
+    // The server sends the source's attachments again only for it.
+    source_email_id: String(source.email_id || ""),
     to: "",
     cc: "",
     bcc: "",
@@ -26338,6 +26397,7 @@ function parseMailtoIntent(raw) {
   var bcc = joinedHeader("bcc")
   return {
     draft_id: "",
+    source_email_id: "",
     to: to,
     cc: cc,
     bcc: bcc,
@@ -28896,6 +28956,23 @@ function showEmailBodyError(failure) {
       applyEmailBodyTheme(iframe)
     })
     actions.appendChild(retry)
+  }
+  // The mail server couldn't be reached, and keeping the account's mail on
+  // this server would have shown the message.
+  if (failure.keepAccountId) {
+    var keepNote = document.createElement("p")
+    keepNote.className = "mt-2 text-xs leading-relaxed text-muted-foreground"
+    keepNote.setAttribute("data-email-body-keep-hint", "")
+    keepNote.textContent = goferT("js.mail.body.keep_hint")
+    card.appendChild(keepNote)
+    var keep = document.createElement("button")
+    keep.type = "button"
+    keep.className = buttonClass
+    keep.textContent = goferT("js.mail.body.keep_mail")
+    keep.addEventListener("click", function () {
+      if (window.htmx) htmx.ajax("GET", "/api/accounts/" + encodeURIComponent(failure.keepAccountId) + "/keep-content/manage", { target: "#edit-account-container", swap: "innerHTML" })
+    })
+    actions.appendChild(keep)
   }
   if (actions.childNodes.length) card.appendChild(actions)
   iframe.parentNode.insertBefore(card, iframe)
