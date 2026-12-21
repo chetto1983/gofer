@@ -6,21 +6,21 @@
   var KEY = "aura.theme"
   var root = document.documentElement
 
-  // Only exactly "light" or "dark" count; anything else, or storage being
-  // unreadable, leaves Gofer's own mode in place.
+  // The cockpit reads the key the same way (web/src/theme/applyTheme.ts in
+  // Aura): exactly "light" or "dark", and anything else, an absent key or
+  // unreadable storage, means its default, dark.
   function cockpitMode() {
     try {
       var value = localStorage.getItem(KEY)
-      return value === "light" || value === "dark" ? value : ""
+      return value === "light" ? "light" : "dark"
     } catch (_) {
-      return ""
+      return "dark"
     }
   }
 
   function apply() {
     if (root.getAttribute("data-theme") !== "aura") return
-    var mode = cockpitMode()
-    if (mode) root.classList.toggle("dark", mode === "dark")
+    root.classList.toggle("dark", cockpitMode() === "dark")
   }
 
   // ui-settings.js asks for it whenever it applies Gofer's own mode, so the

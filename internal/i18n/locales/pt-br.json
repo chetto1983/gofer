@@ -1267,7 +1267,7 @@
   "admin.policy.setting.theme.help": "Claro ou escuro, até as pessoas escolherem por conta própria.",
   "admin.policy.setting.theme_style": "Estilo visual",
   "admin.policy.setting.theme_style.detail": "Bloqueado, as pessoas também não podem usar um tema personalizado próprio.",
-  "admin.policy.setting.theme_style.help": "Clássico, Minimalista ou Express, até as pessoas escolherem por conta própria.",
+  "admin.policy.setting.theme_style.help": "Clássico, Minimalista, Express ou Aura, até as pessoas escolherem por conta própria.",
   "admin.policy.setting.time_format.help": "Com qual relógio os horários são mostrados, até as pessoas escolherem por conta própria.",
   "admin.policy.setting.translation_providers": "Serviços de tradução",
   "admin.policy.setting.translation_providers.detail": "Traduzir envia o texto da mensagem ao serviço. Se nenhum for permitido, as pessoas não veem Traduzir.",

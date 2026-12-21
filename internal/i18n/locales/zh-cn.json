@@ -1267,7 +1267,7 @@
   "admin.policy.setting.theme.help": "浅色或深色，直到人员自行选择。",
   "admin.policy.setting.theme_style": "视觉风格",
   "admin.policy.setting.theme_style.detail": "锁定后，人员也无法使用自己的自定义主题。",
-  "admin.policy.setting.theme_style.help": "经典、简约或 Express，直到人员自行选择。",
+  "admin.policy.setting.theme_style.help": "经典、简约、Express 或 Aura，直到人员自行选择。",
   "admin.policy.setting.time_format.help": "时间显示所用的时钟，直到人员自行选择。",
   "admin.policy.setting.translation_providers": "翻译服务",
   "admin.policy.setting.translation_providers.detail": "翻译会把邮件文本发送给该服务。如果一个都不允许，人们将看不到“翻译”。",

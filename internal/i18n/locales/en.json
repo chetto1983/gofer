@@ -1267,7 +1267,7 @@
   "admin.policy.setting.theme.help": "Light or dark, until people choose for themselves.",
   "admin.policy.setting.theme_style": "Visual style",
   "admin.policy.setting.theme_style.detail": "Locked, people can't use a Custom theme of their own either.",
-  "admin.policy.setting.theme_style.help": "Classic, Minimal or Express, until people choose for themselves.",
+  "admin.policy.setting.theme_style.help": "Classic, Minimal, Express or Aura, until people choose for themselves.",
   "admin.policy.setting.time_format.help": "Which clock times are shown with, until people choose for themselves.",
   "admin.policy.setting.translation_providers": "Translation services",
   "admin.policy.setting.translation_providers.detail": "Translating sends the message's text to the service. With none allowed, people don't see Translate.",

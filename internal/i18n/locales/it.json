@@ -1267,7 +1267,7 @@
   "admin.policy.setting.theme.help": "Chiara o scura, finché le persone non scelgono da sé.",
   "admin.policy.setting.theme_style": "Stile visivo",
   "admin.policy.setting.theme_style.detail": "Se è bloccato, le persone non possono usare nemmeno un proprio tema Personalizzato.",
-  "admin.policy.setting.theme_style.help": "Classico, Minimale o Express, finché le persone non scelgono da sé.",
+  "admin.policy.setting.theme_style.help": "Classico, Minimale, Express o Aura, finché le persone non scelgono da sé.",
   "admin.policy.setting.time_format.help": "Con quale formato dell'ora vengono mostrati gli orari, finché le persone non scelgono da sé.",
   "admin.policy.setting.translation_providers": "Servizi di traduzione",
   "admin.policy.setting.translation_providers.detail": "Tradurre invia il testo del messaggio al servizio. Se nessuno è consentito, le persone non vedono Traduci.",
