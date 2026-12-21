@@ -3,12 +3,14 @@ package server
 import (
 	"bytes"
 	"log"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth/microsofttest"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 // lockedBuffer takes the log of every worker at once.
@@ -30,48 +32,33 @@ func (b *lockedBuffer) String() string {
 }
 
 // Neither the log nor an answer carries a token, an address or the words of
-// a refused token request: not from the imports, nor from the workers that
-// then find the grant refused. What the imports log of Graph has none of its
-// words either; the sync workers do quote Graph's errors, for every account.
-func TestMicrosoftImportKeepsSecretsOutOfLogsAndAnswers(t *testing.T) {
+// a refused token request when the workers find a moved-in grant refused.
+// The sync workers do quote Graph's errors, for every account.
+func TestMicrosoftWorkerKeepsSecretsOutOfLogs(t *testing.T) {
 	logged := &lockedBuffer{}
 	previous := log.Writer()
 	log.SetOutput(logged)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	f, microsoft := newMicrosoftFixture(t)
-	microsoft.Issue("no-address", microsofttest.Grant{Client: "ms-client", Scopes: pimMicrosoftScopes(), Claims: map[string]any{"sub": "ms-subject"}})
-	microsoft.answerCalendarList(http.StatusInternalServerError)
-	var answers strings.Builder
-	push := func(refresh string) {
-		answers.WriteString(f.send(http.MethodPost, "/instance/users/"+edgeAlex+"/imports", instanceSecret, microsoftImport("outlook.com", "ms-1", refresh)).Body.String())
+	owner := f.owner(edgeAlex)
+	account, err := f.accounts().CreateAccount(t.Context(), owner, providers.OutlookAccountRequest("alex@outlook.test", "Alex", "ms-subject"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	push("unknown-refresh")
-	push("no-address")
-	push("pim-refresh")
-	f.waitFor("the failed calendar list", func() bool { return strings.Contains(logged.String(), "calendar discovery after connect") })
-	microsoft.answerCalendarList(0)
-	push("pim-refresh")
-	ids := f.accountIDs(f.owner(edgeAlex))
-	if len(ids) != 1 {
-		t.Fatalf("accounts %v", ids)
+	expires := time.Now().Add(time.Hour)
+	scopes := strings.Join(pimMicrosoftScopes(), " ")
+	if err := f.app.credentials.UpsertForUserFromApp(t.Context(), mailauth.ProviderAppOutlookCom, owner, account.ID, providers.OAuthMicrosoft, "ms-subject", "ms-access-1", "pim-refresh", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
 	}
-	f.waitForPrimaryCalendar(f.owner(edgeAlex), ids[0])
 	microsoft.Revoke()
 	asked := len(microsoft.Requests())
-	f.expireCredential(ids[0])
+	f.expireCredential(account.ID)
 	f.restart()
 	f.waitFor("a worker to find the grant refused", func() bool { return len(microsoft.Requests()) > asked })
 	settle()
-	for where, text := range map[string]string{"log": logged.String(), "answers": answers.String()} {
-		for _, secret := range []string{"pim-refresh", "unknown-refresh", "no-address", "ms-access-", "ms-refresh-", "alex@outlook.test", microsofttest.RefusalDetail, "AADSTS"} {
-			if at := strings.Index(text, secret); at >= 0 {
-				t.Errorf("%s has %q: %.200q", where, secret, text[max(0, at-80):])
-			}
-		}
-	}
-	for line := range strings.Lines(logged.String()) {
-		if strings.Contains(line, graphRefusal) && (strings.Contains(line, "instance import") || strings.Contains(line, "calendar discovery")) {
-			t.Errorf("the import logged Graph's answer: %s", line)
+	for _, secret := range []string{"pim-refresh", "ms-access-", "ms-refresh-", "alex@outlook.test", microsofttest.RefusalDetail, "AADSTS"} {
+		if at := strings.Index(logged.String(), secret); at >= 0 {
+			t.Errorf("log has %q: %.200q", secret, logged.String()[max(0, at-80):])
 		}
 	}
 	if !strings.Contains(logged.String(), "invalid_grant") {

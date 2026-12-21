@@ -17,18 +17,17 @@ import (
 // InstanceSecretHeader carries GOFER_ADMIN_SECRET on the instance routes.
 const InstanceSecretHeader = "X-Gofer-Admin-Secret"
 
-// instanceBodyLimit bounds an instance request's body: an app or one
-// account's credentials fit in a few kilobytes.
+// instanceBodyLimit bounds an instance request's body: a provider app fits
+// in a few kilobytes.
 const instanceBodyLimit = 64 << 10
 
 // RegisterInstanceRoutes serves the routes the host of a managed Gofer calls
 // over its private network (httpguard.InstancePath): PUT
-// /instance/providers/{provider} stores a provider app, POST
-// /instance/users/{subject}/imports moves in an account the host's previous
-// mail service held, and DELETE /instance/users/{subject} deletes the person.
-// They take secret, GOFER_ADMIN_SECRET, in InstanceSecretHeader; with no
-// secret they answer 404 and compare nothing. They need the per-user routes,
-// and the managed MCP routes for the issuer whose users they make and delete.
+// /instance/providers/{provider} stores a provider app, and DELETE
+// /instance/users/{subject} deletes the person. They take secret,
+// GOFER_ADMIN_SECRET, in InstanceSecretHeader; with no secret they answer
+// 404 and compare nothing. They need the per-user routes, and the managed
+// MCP routes for the issuer whose users they delete.
 func (h *Handler) RegisterInstanceRoutes(mux *http.ServeMux, secret string) error {
 	routed := h.ownedMailbox
 	if routed == nil || routed.userCredentials == nil || routed.userAccounts == nil {
@@ -36,7 +35,6 @@ func (h *Handler) RegisterInstanceRoutes(mux *http.ServeMux, secret string) erro
 	}
 	guard := instanceSecretGuard(strings.TrimSpace(secret))
 	mux.Handle("PUT "+httpguard.InstancePath+"providers/{provider}", guard(routed.handleInstanceProviderPut))
-	mux.Handle("POST "+httpguard.InstancePath+"users/{subject}/imports", guard(routed.handleInstanceImport))
 	mux.Handle("DELETE "+httpguard.InstancePath+"users/{subject}", guard(routed.handleInstanceUserDelete))
 	return nil
 }

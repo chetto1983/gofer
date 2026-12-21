@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/handler/mcptest"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
 // A managed Gofer's host removes a person it no longer serves: the instance
@@ -67,20 +67,29 @@ func (f *managedMCPFixture) deleteUser(t *testing.T, subject string) (int, insta
 	return f.instance(t, http.MethodDelete, "/instance/users/"+subject, instanceUsersSecret, "")
 }
 
-func (f *managedMCPFixture) importIMAP(t *testing.T, subject, source string) (int, instanceAnswer) {
+// makePerson makes the person the edge issuer knows as subject, with one
+// IMAP account, the way their first sign-in and account setup would.
+func (f *managedMCPFixture) makePerson(t *testing.T, subject string) string {
 	t.Helper()
-	body := fmt.Sprintf(`{"source_id":%q,"provider":"imap","email":"sam@example.net","display_name":"Sam","imap":{"imap_host":"127.0.0.1","imap_port":1,"imap_tls":"tls","smtp_host":"127.0.0.1","smtp_port":1,"smtp_tls":"tls","username":"sam@example.net","password":"imap-password-sentinel"}}`, source)
-	return f.instance(t, http.MethodPost, "/instance/users/"+subject+"/imports", instanceUsersSecret, body)
-}
-
-// importedAccount imports one IMAP account for subject and returns its id.
-func (f *managedMCPFixture) importedAccount(t *testing.T, subject, source string) string {
-	t.Helper()
-	code, answer := f.importIMAP(t, subject, source)
-	if code != http.StatusCreated || answer.AccountID == "" {
-		t.Fatalf("import for %s = %d %+v", subject, code, answer)
+	if _, err := f.h.auth.EnsureExternalUser(t.Context(), managedMCPIssuer, subject); err != nil {
+		t.Fatal(err)
 	}
-	return answer.AccountID
+	routed := f.h.ownedMailbox
+	account, err := routed.userAccounts.CreateAccount(t.Context(), subject, &models.CreateAccountRequest{
+		Provider: "imap", EmailAddress: "sam@example.net", DisplayName: "Sam", AuthMethod: "plain",
+		IMAPHost: "127.0.0.1", IMAPPort: 1, IMAPTLSMode: "tls",
+		SMTPHost: "127.0.0.1", SMTPPort: 1, SMTPTLSMode: "tls",
+		Username: "sam@example.net", Password: "imap-password-sentinel",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := routed.userStorage.WithAccountActivityForUser(t.Context(), subject, account.ID, func() error {
+		return routed.userAccountHooks.Created(t.Context(), account.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return account.ID
 }
 
 func (f *managedMCPFixture) count(t *testing.T, query string, args ...any) int {
@@ -131,7 +140,7 @@ func fileExists(t *testing.T, path string) bool {
 func TestInstanceDeleteUserRemovesEverything(t *testing.T) {
 	dir := t.TempDir()
 	f := newInstanceUsersFixture(t, dir)
-	account := f.importedAccount(t, managedMCPAlex, "pim-alex-1")
+	account := f.makePerson(t, managedMCPAlex)
 	// An IMAP account has no grant; a sealed one stands in for an OAuth account's.
 	if _, err := f.system.Write().Exec(`INSERT INTO gofer_mailbox_credentials(id,account_id,user_id,provider,provider_account_id,access_token_ciphertext,key_version) VALUES('seeded',?,?,'google','seeded-subject',x'01',2)`,
 		account, managedMCPAlex); err != nil {
@@ -159,15 +168,12 @@ func TestInstanceDeleteUserRemovesEverything(t *testing.T) {
 	if fileExists(t, userStoreFile(dir, managedMCPAlex)) {
 		t.Fatal("the person's store file is still there")
 	}
-	if n := f.count(t, `SELECT COUNT(*) FROM instance_imports WHERE subject=?`, managedMCPAlex); n != 1 {
-		t.Fatalf("%d import ledger rows, want the one kept", n)
-	}
 }
 
 func TestInstanceDeleteUserSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	f := newInstanceUsersFixture(t, dir)
-	f.importedAccount(t, managedMCPAlex, "pim-alex-1")
+	f.makePerson(t, managedMCPAlex)
 	// The process stops after the route made its intent durable and before
 	// the removal worker took the job.
 	f.h.WaitUserDeletions()
@@ -198,7 +204,7 @@ func TestInstanceDeleteUserIsIdempotent(t *testing.T) {
 	if code, answer := f.deleteUser(t, managedMCPSam); code != http.StatusOK || answer.Status != "absent" {
 		t.Fatalf("DELETE of an unknown subject = %d %+v", code, answer)
 	}
-	account := f.importedAccount(t, managedMCPAlex, "pim-alex-1")
+	account := f.makePerson(t, managedMCPAlex)
 
 	// Work on the account holds the removal at its drain, so both requests
 	// land while the person is pending.
@@ -239,10 +245,10 @@ func TestInstanceDeleteUserIsIdempotent(t *testing.T) {
 
 func TestInstanceDeleteUserGuards(t *testing.T) {
 	f := newInstanceUsersFixture(t, t.TempDir())
-	f.importedAccount(t, managedMCPAlex, "pim-alex-1")
+	f.makePerson(t, managedMCPAlex)
 	// The schema keeps administrators from being an issuer's subject, so
 	// the protected person a subject can reach is the one who set Gofer up.
-	f.importedAccount(t, managedMCPSam, "pim-sam-1")
+	f.makePerson(t, managedMCPSam)
 	if _, err := f.system.Write().Exec(`INSERT INTO auth_system_state (id, initialized, owner_user_id, initialized_at) VALUES (1, 1, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET owner_user_id=excluded.owner_user_id`, managedMCPSam); err != nil {
 		t.Fatal(err)
@@ -286,8 +292,8 @@ func TestInstanceDeleteUserGuards(t *testing.T) {
 func TestInstanceDeleteUserLeavesOthers(t *testing.T) {
 	dir := t.TempDir()
 	f := newInstanceUsersFixture(t, dir)
-	f.importedAccount(t, managedMCPAlex, "pim-alex-1")
-	samAccount := f.importedAccount(t, managedMCPSam, "pim-sam-1")
+	f.makePerson(t, managedMCPAlex)
+	samAccount := f.makePerson(t, managedMCPSam)
 
 	if code, answer := f.deleteUser(t, managedMCPAlex); code != http.StatusAccepted {
 		t.Fatalf("DELETE = %d %+v", code, answer)
@@ -302,28 +308,6 @@ func TestInstanceDeleteUserLeavesOthers(t *testing.T) {
 	}
 	if state := f.storeState(t, managedMCPSam); state != "present" || !fileExists(t, userStoreFile(dir, managedMCPSam)) {
 		t.Fatalf("the other person's store is %q", state)
-	}
-	if code, answer := f.importIMAP(t, managedMCPSam, "pim-sam-2"); code != http.StatusCreated || answer.AccountID != samAccount {
-		t.Fatalf("the other person's next import = %d %+v", code, answer)
-	}
-}
-
-func TestImportRefusesRemovedSubject(t *testing.T) {
-	f := newInstanceUsersFixture(t, t.TempDir())
-	f.importedAccount(t, managedMCPAlex, "pim-alex-1")
-	if code, answer := f.deleteUser(t, managedMCPAlex); code != http.StatusAccepted {
-		t.Fatalf("DELETE = %d %+v", code, answer)
-	}
-	f.waitUserGone(t, managedMCPAlex)
-
-	if code, answer := f.importIMAP(t, managedMCPAlex, "pim-alex-2"); code != http.StatusGone || answer.Error != "subject-removed" {
-		t.Fatalf("import of a new account = %d %+v", code, answer)
-	}
-	if n := f.count(t, `SELECT COUNT(*) FROM users WHERE id=?`, managedMCPAlex); n != 0 {
-		t.Fatal("the refused import made a user")
-	}
-	if code, answer := f.importIMAP(t, managedMCPAlex, "pim-alex-1"); code != http.StatusOK || answer.Status != "already-imported" {
-		t.Fatalf("import of the old account = %d %+v", code, answer)
 	}
 }
 

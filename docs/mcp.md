@@ -235,7 +235,7 @@ own. Every request without the header is refused, except:
 - requests to this machine's own names (`localhost`, `127.0.0.1`, `[::1]`) on
   any port, which keep Gofer's own sign-in, for the administrator reaching the
   published port through an SSH tunnel;
-- the three instance routes below, which take the host's shared secret.
+- the two instance routes below, which take the host's shared secret.
 
 The proxy may be reached at several addresses, such as an IP address and a
 tunnel's host name. Gofer takes its public address from the request: the
@@ -246,34 +246,24 @@ header is accepted on any well-formed host; one without it on a host outside
 `GOFER_TRUSTED_HOSTS` and this machine's names is refused, so a page that
 points another name at Gofer gets nothing, because the proxy gives it no token.
 
-### Provider apps and accounts from the host
+### Provider apps and people from the host
 
-The service that fronts Gofer can hand it the OAuth clients it already has and
-the accounts a mail service it replaces holds, so nobody links them again. Set
+The service that fronts Gofer can hand it the OAuth clients it already has, so
+nobody links them again, and delete a person it no longer serves. Set
 `GOFER_ADMIN_SECRET` to a long random value the service also knows; without it
 the routes answer 404. Each request carries it in `X-Gofer-Admin-Secret`, and
 the proxy in front of the browser must answer 404 for `/MailClient/instance/`.
 
 - `PUT /instance/providers/{google|microsoft365|outlook.com}` with
   `{"client_id","client_secret","tenant"}` stores the client sealed; the next
-  sign-in and refresh use it. The Microsoft clients are used for imported
-  accounts only: an Outlook account connected in Gofer uses Gofer's own.
-- `POST /instance/users/{subject}/imports` makes the person the edge issuer
-  names by `subject` (a UUID) and imports one account: `{"source_id",
-  "provider","email","display_name"}` with either `"oauth":{"refresh_token"}`
-  (`gmail`, `microsoft365`, `outlook.com`) or `"imap":{...}` with the servers,
-  TLS modes, username and password (`imap`). It answers 201 `imported`, or 200
-  `already-imported` for a `source_id` seen before, even after the person
-  deleted that account; 409 when the provider's client was not handed over yet;
-  502 with the provider's own error code when it refuses the token, or
-  `profile-unavailable` when it does not say whose account it is. A subject
-  deleted by the route below answers 410 `subject-removed` for any account not
-  imported before.
+  sign-in and refresh use it. The Microsoft clients refresh the accounts
+  moved in with them earlier: an Outlook account connected in Gofer uses
+  Gofer's own.
 - `DELETE /instance/users/{subject}` deletes the person the edge issuer names
   by `subject`, as an administrator's deletion does: they are signed out and
   disabled at once, and their mailboxes, store and sealed credentials are
   removed after the answer, resuming after a restart. Nothing at the
-  providers changes. The subject is remembered, so it is never imported
+  providers changes. The subject is remembered, so it is never made
   again. It answers 202 `{"status":"deleting"}` once the deletion is under
   way (again while it runs), 200 `{"status":"absent"}` when no user has the
   subject, 400 `invalid-subject` for a subject that is not a lowercase UUID,

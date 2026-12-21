@@ -145,8 +145,9 @@ func TestUserStorageMigrationInventoryCoversActualRuntimeTablesColumnsAndForeign
 		}
 	}
 	// Upstream has 141 tables and 176 links. The host's instance routes add 3
-	// tables and no link (mailauth/instance_provider_apps.go,
-	// instance_imports.go: the import ledger and the removed subjects).
+	// tables and no link (mailauth/instance_provider_apps.go and
+	// instance_removed_subjects.go: the removed subjects, and the retired
+	// import ledger, left in place unread).
 	if len(actualTables) != 141+3 || len(actualLinks) != 176 {
 		t.Fatal("runtime inventory changed", len(actualTables), len(actualLinks))
 	}
