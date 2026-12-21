@@ -106,6 +106,15 @@ func (h *Handler) preferencePolicy(ctx context.Context, userID string) storage.P
 	if err != nil {
 		log.Printf("work out someone's preference defaults: %v", err)
 	}
+	// Behind Aura's edge the page sits inside the cockpit, so Posta wears its
+	// colors until a policy sets or locks another style or the person picks one.
+	if auth.InstanceMode(ctx) == auth.ModeManaged {
+		_, defaulted := set.Defaults["theme_style"]
+		_, locked := set.Locked["theme_style"]
+		if !defaulted && !locked {
+			set.Defaults["theme_style"] = policy.ThemeStyleAura
+		}
+	}
 	return set
 }
 

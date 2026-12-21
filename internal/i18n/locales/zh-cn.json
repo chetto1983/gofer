@@ -7377,6 +7377,8 @@
   "settings.shared_mailboxes.load_failed": "无法加载共享邮箱。",
   "settings.shared_mailboxes.change_failed": "无法保存更改。",
   "identities.shared.mailbox_off": "所属共享邮箱已关闭",
+  "settings.appearance.aura": "Aura",
+  "settings.appearance.aura_description": "Aura 驾驶舱的配色，浅色或深色",
   "settings.appearance.classic": "经典",
   "settings.appearance.classic_description": "暖色调，柔和圆角",
   "settings.appearance.custom": "自定义",

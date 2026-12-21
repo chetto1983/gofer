@@ -7332,6 +7332,8 @@
   "settings.advanced.prefetch_description": "Beginne mit dem Laden des E-Mail-Inhalts, wenn du in der Nachrichtenliste auf eine Nachricht zeigst oder sie fokussierst. Dadurch öffnet sie sich oft schneller. Dies kann die Netzwerknutzung deutlich erhöhen. Deaktiviere diese Funktion, um Inhalte erst beim Anklicken einer E-Mail abzurufen.",
   "settings.advanced.prefetch_title": "Beim Überfahren vorladen",
   "settings.advanced.title": "Erweitert",
+  "settings.appearance.aura": "Aura",
+  "settings.appearance.aura_description": "Die Farben des Aura-Cockpits, hell oder dunkel",
   "settings.appearance.classic": "Klassisch",
   "settings.appearance.classic_description": "Warme Farben, weich abgerundet",
   "settings.appearance.custom": "Benutzerdefiniert",

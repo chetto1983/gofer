@@ -71,6 +71,7 @@ var adminPolicyChoices = map[string][]adminChoice{
 		{`"classic"`, "settings.appearance.classic", "settings.appearance.classic_description"},
 		{`"minimal"`, "settings.appearance.minimal", "settings.appearance.minimal_description"},
 		{`"express"`, "settings.appearance.express", "settings.appearance.express_description"},
+		{`"aura"`, "settings.appearance.aura", "settings.appearance.aura_description"},
 	},
 	policy.Language.Key:        adminRegionalChoices(policy.Language),
 	policy.DateFormat.Key:      adminRegionalChoices(policy.DateFormat),

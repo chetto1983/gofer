@@ -1,0 +1,81 @@
+/* === AURA THEME ===
+   The cockpit's own palette (web/src/styles/theme.css in Aura), so Posta looks
+   like the page around it. Mapped by name through the cockpit's shadcn bridge
+   (--color-card = --color-surface, --color-muted = --color-surface-2, ...);
+   the choices the bridge does not decide are named in their comments. */
+
+[data-theme="aura"] {
+  --radius: 0.875rem; /* cockpit --radius-md, 14px */
+  --foreground: #172026; /* --color-text */
+  --card: #ffffff; /* --color-surface */
+  --card-foreground: #172026;
+  --popover: #ffffff;
+  --popover-foreground: #172026;
+  /* The cockpit's --color-accent is a pale chip, unreadable as the text color
+     Gofer gives --primary (links, active labels), so primary takes the
+     cockpit's link and focus blue, --color-ring. */
+  --primary: #0b57d0;
+  --primary-foreground: #ffffff; /* --color-surface: the cockpit has no "on ring" color */
+  --secondary: #f3f6f8; /* --color-surface-2 */
+  --secondary-foreground: #172026;
+  --muted: #f3f6f8; /* --color-surface-2 */
+  --muted-foreground: #3f4b55; /* --color-text-muted */
+  --accent: #d7e7ff; /* --color-accent */
+  --accent-foreground: #07346f; /* --color-on-accent */
+  --destructive: #b3261e; /* --color-danger */
+  --success: #137333;
+  --border: #dee3e8;
+  --input: #dee3e8; /* --color-border */
+  --ring: #0b57d0;
+  /* The cockpit has no sidebar color of its own: the sidebar sits one step
+     above the page, on --color-surface-2 in light and --color-surface in dark. */
+  --sidebar: #f3f6f8;
+  --sidebar-foreground: #3f4b55; /* --color-text-muted */
+  --sidebar-primary: #0b57d0; /* --color-ring */
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #d7e7ff; /* --color-accent */
+  --sidebar-accent-foreground: #07346f;
+  --sidebar-border: #dee3e8;
+  --sidebar-ring: #0b57d0;
+  --gofer-logo: #0b57d0; /* --color-ring: the logo wears the cockpit's blue */
+  --paper: #ffffff; /* --color-surface: behind message bodies */
+  --paper-foreground: #172026;
+  --copper: #0b57d0; /* --color-ring: message links */
+  --brass: #64717d; /* --color-text-faint: small details */
+  --ink: #172026; /* --color-text */
+}
+
+[data-theme="aura"].dark {
+  --foreground: #eef2f6;
+  --card: #191c20;
+  --card-foreground: #eef2f6;
+  --popover: #191c20;
+  --popover-foreground: #eef2f6;
+  --primary: #8ab4f8; /* --color-ring, see the light block */
+  --primary-foreground: #101214; /* --color-bg */
+  --secondary: #252a31;
+  --secondary-foreground: #eef2f6;
+  --muted: #252a31;
+  --muted-foreground: #c8d0d8;
+  --accent: #1f3760;
+  --accent-foreground: #d3e3fd;
+  --destructive: #f28b82;
+  --success: #81c995;
+  --border: #343c46;
+  --input: #343c46;
+  --ring: #8ab4f8;
+  --sidebar: #191c20; /* --color-surface */
+  --sidebar-foreground: #c8d0d8;
+  --sidebar-primary: #8ab4f8;
+  --sidebar-primary-foreground: #101214;
+  --sidebar-accent: #1f3760;
+  --sidebar-accent-foreground: #d3e3fd;
+  --sidebar-border: #343c46;
+  --sidebar-ring: #8ab4f8;
+  --gofer-logo: #8ab4f8;
+  --paper: #191c20;
+  --paper-foreground: #eef2f6;
+  --copper: #8ab4f8;
+  --brass: #9ba8b5;
+  --ink: #eef2f6;
+}

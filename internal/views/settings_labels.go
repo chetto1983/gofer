@@ -221,6 +221,8 @@ func themeStyleName(ctx context.Context, style string) string {
 		return i18n.T(ctx, "settings.appearance.minimal")
 	case "express":
 		return i18n.T(ctx, "settings.appearance.express")
+	case "aura":
+		return i18n.T(ctx, "settings.appearance.aura")
 	case themebuilder.StyleName:
 		return i18n.T(ctx, "settings.appearance.custom")
 	default:

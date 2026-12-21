@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
@@ -19,6 +20,8 @@ func TestAppLaunchTheme(t *testing.T) {
 		{"minimal", "dark", "", "", "#0a0a0a", true},
 		{"custom", "dark", `{"mode":"light","seed":"#16a34a","sidebar":"darker","depth":"flat","corners":"medium"}`, "", "#ecf7ed", false},
 		{"express", "dark", "", "", "#d4d0c8", false},
+		{"aura", "dark", "", "", "#101214", true},
+		{"aura", "light", "", "", "#f8fafb", false},
 		{"classic", "dark", "", `{"dark":{"background":"#123456"}}`, "#123456", true},
 		{"custom", "light", `{"mode":"dark","seed":"#16a34a","sidebar":"dark","depth":"raised","corners":"medium"}`, `{"dark":{"background":"#234567"}}`, "#234567", true},
 	} {
@@ -53,6 +56,31 @@ func TestAppLaunchTheme(t *testing.T) {
 		}
 		if !strings.Contains(head, `<script defer src="/assets/js/app-theme.js`) {
 			t.Error("theme-color updates should not block the first paint")
+		}
+	}
+}
+
+// Inside the cockpit, the page loads the script that takes the cockpit's
+// light or dark, before the first paint and from a file, as pages allow no
+// inline scripts. Standalone pages don't load it.
+func TestCockpitModeScriptLoadsOnlyInManagedMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode auth.Mode
+		want bool
+	}{{auth.ModeManaged, true}, {auth.ModeOpen, false}, {auth.ModePersonal, false}, {"", false}} {
+		var out bytes.Buffer
+		ctx := auth.ContextWithMode(t.Context(), tc.mode)
+		settings := map[string]string{"theme_style": "aura", "theme": "dark"}
+		if err := Layout(nil, "inbox", nil, nil, -1, -1, 0, settings, nil, "", 0, models.EmailFilters{}).Render(ctx, &out); err != nil {
+			t.Fatal(err)
+		}
+		head, _, _ := strings.Cut(out.String(), "</head>")
+		script := `<script src="/assets/js/aura-mode.js`
+		if strings.Contains(head, script) != tc.want {
+			t.Errorf("mode %q: script loaded = %v, want %v", tc.mode, !tc.want, tc.want)
+		}
+		if tc.want && strings.Index(head, script) > strings.Index(head, `rel="stylesheet"`) {
+			t.Error("the mode script should run before the stylesheet paints")
 		}
 	}
 }

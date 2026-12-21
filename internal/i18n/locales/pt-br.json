@@ -7377,6 +7377,8 @@
   "settings.shared_mailboxes.load_failed": "Não foi possível carregar as caixas compartilhadas.",
   "settings.shared_mailboxes.change_failed": "Não foi possível salvar a alteração.",
   "identities.shared.mailbox_off": "A caixa compartilhada está desativada",
+  "settings.appearance.aura": "Aura",
+  "settings.appearance.aura_description": "As cores do cockpit da Aura, claras ou escuras",
   "settings.appearance.classic": "Clássico",
   "settings.appearance.classic_description": "Tons quentes, cantos suaves e arredondados",
   "settings.appearance.custom": "Personalizado",

@@ -8,6 +8,14 @@
   --background: #141210;
 }
 
+[data-theme="aura"] {
+  --background: #f8fafb;
+}
+
+[data-theme="aura"].dark {
+  --background: #101214;
+}
+
 [data-theme="minimal"] {
   --background: #ffffff;
 }

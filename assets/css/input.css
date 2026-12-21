@@ -2,6 +2,7 @@
 @import "./shadcn-templ.css";
 @import "./themes/backgrounds.css";
 @import "./themes/classic.css";
+@import "./themes/aura.css";
 @import "./themes/minimal.css";
 @import "./themes/express.css";
 @import "./wolf.css";

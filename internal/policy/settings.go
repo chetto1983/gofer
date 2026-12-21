@@ -210,6 +210,10 @@ var ThemeMode = Enum(Spec{
 	Preference: "theme",
 }, "dark", "light", "dark")
 
+// ThemeStyleAura is the style that wears the cockpit's colors. In managed
+// mode, behind Aura's edge, it is the default until a policy sets another.
+const ThemeStyleAura = "aura"
+
 // ThemeStyle is the default visual style, or, locked, the only one. People's
 // own Custom themes aren't among the choices, and a locked style keeps them
 // from using one.
@@ -217,7 +221,7 @@ var ThemeStyle = Enum(Spec{
 	Key: "prefs.theme_style", Category: CategoryAppearance, Kind: KindPreference,
 	Label: "admin.policy.setting.theme_style", Help: "admin.policy.setting.theme_style.help",
 	Preference: "theme_style",
-}, "classic", "classic", "minimal", "express")
+}, "classic", "classic", "minimal", "express", ThemeStyleAura)
 
 // GroupConversations is the default for showing mail grouped into
 // conversations, or, locked, the only way it's shown.

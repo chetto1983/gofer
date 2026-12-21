@@ -7377,6 +7377,8 @@
   "settings.shared_mailboxes.load_failed": "No se pudieron cargar los buzones compartidos.",
   "settings.shared_mailboxes.change_failed": "No se pudo guardar el cambio.",
   "identities.shared.mailbox_off": "Su buzón compartido está desactivado",
+  "settings.appearance.aura": "Aura",
+  "settings.appearance.aura_description": "Los colores del cockpit de Aura, claros u oscuros",
   "settings.appearance.classic": "Clásico",
   "settings.appearance.classic_description": "Tonos cálidos, bordes suaves",
   "settings.appearance.custom": "Personalizado",

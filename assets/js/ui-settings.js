@@ -73,6 +73,12 @@ var GoferSettings;
   // built for.
   function effectiveTheme(theme, style) {
     if (style === "express") return "light";
+    // Inside the cockpit (aura-mode.js loads in managed mode only) the Aura
+    // style takes the cockpit's light or dark when it has one.
+    if (style === "aura" && window.GoferCockpitMode) {
+      var cockpit = window.GoferCockpitMode();
+      if (cockpit) return cockpit;
+    }
     if (style === "custom") {
       var custom = customTheme();
       if (custom) return custom.mode === "dark" ? "dark" : "light";

@@ -7332,6 +7332,8 @@
   "settings.advanced.prefetch_description": "Începe să încarce corpul mesajului când treci cu cursorul peste el sau îi dai focalizarea în listă. Astfel, mesajul se poate deschide mai repede. Această opțiune poate mări semnificativ traficul de rețea. Dezactiveaz-o pentru a încărca mesajele doar la clic.",
   "settings.advanced.prefetch_title": "Încarcă anticipat la trecerea cu cursorul",
   "settings.advanced.title": "Avansat",
+  "settings.appearance.aura": "Aura",
+  "settings.appearance.aura_description": "Culorile cockpitului Aura, deschise sau închise",
   "settings.appearance.classic": "Clasic",
   "settings.appearance.classic_description": "Tonuri calde, colțuri rotunjite",
   "settings.appearance.custom": "Personalizat",

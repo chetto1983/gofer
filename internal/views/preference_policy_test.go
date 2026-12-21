@@ -75,7 +75,7 @@ func TestAppearanceShowsLockedModeAndStyle(t *testing.T) {
 	// Each drawn radio with its hidden input: the label is on the one, the
 	// disabled state on the other.
 	radios := tags(html, `<span[^>]*data-slot="radio-group-item"[^>]*>(?:[^<]|<[^i])*?<input[^>]*name="theme_style"[^>]*>`)
-	if !strings.Contains(html, `data-preference-locked="theme_style"`) || len(radios) != 3 {
+	if !strings.Contains(html, `data-preference-locked="theme_style"`) || len(radios) != 4 {
 		t.Fatalf("style locked, no note or %d styles", len(radios))
 	}
 	for _, radio := range radios {
