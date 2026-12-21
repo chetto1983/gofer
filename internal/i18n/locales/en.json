@@ -7378,7 +7378,7 @@
   "settings.shared_mailboxes.change_failed": "The change could not be saved.",
   "identities.shared.mailbox_off": "Its shared mailbox is turned off",
   "settings.appearance.aura": "Aura",
-  "settings.appearance.aura_description": "The cockpit's colors, light or dark",
+  "settings.appearance.aura_description": "Aura's cockpit colors, light or dark",
   "settings.appearance.classic": "Classic",
   "settings.appearance.classic_description": "Warm tones, soft rounded",
   "settings.appearance.custom": "Custom",
