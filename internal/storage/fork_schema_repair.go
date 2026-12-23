@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -162,16 +161,6 @@ func forkRepairNeeded(db interface {
 	}
 	// The activity that takes a daily check (addMailRuleAgeChecksTx).
 	return missing(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mail_rule_runs' AND instr(sql, '''schedule''') > 0)`)
-}
-
-// forkRepairNeededAt is forkRepairNeeded for a closed database.
-func forkRepairNeededAt(path string) (needed bool, err error) {
-	db, err := openReadOnlyDB(path)
-	if err != nil {
-		return false, err
-	}
-	defer func() { err = errors.Join(err, db.Close()) }()
-	return forkRepairNeeded(db)
 }
 
 // withForkRepairTables is present with the tables only repairForkSchema adds,

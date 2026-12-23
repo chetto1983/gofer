@@ -123,7 +123,7 @@ func upgradeStorageDatabase(ctx context.Context, path, owner string) (err error)
 	case version < 1:
 		return fmt.Errorf("schema version %d cannot be upgraded", version)
 	case version == CurrentSchemaVersion && layout == len(steps):
-		if needed, err := forkRepairNeededAt(path); err != nil || !needed {
+		if finished, err := storageUpgradeFinished(path, owner); err != nil || finished {
 			return err
 		}
 	}
@@ -185,4 +185,26 @@ func storedSchemaVersions(path, owner string) (version, layout int, err error) {
 		return 0, 0, fmt.Errorf("read layout schema version: %w", err)
 	}
 	return version, layout, nil
+}
+
+// storageUpgradeFinished reports whether a database at the current versions
+// has nothing left to do. The versions are marked before the last part of an
+// upgrade: a user database whose upgrade rebuilt a table and stopped before
+// ensureUserStoreGuards lacks that table's owner guards.
+func storageUpgradeFinished(path, owner string) (finished bool, err error) {
+	db, err := openReadOnlyDB(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if needed, err := forkRepairNeeded(db); err != nil || needed {
+		return false, err
+	}
+	if owner == "" {
+		return true, nil
+	}
+	err = db.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema t WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%'
+		AND EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE name = 'user_id')
+		AND (SELECT COUNT(*) FROM sqlite_schema g WHERE g.type = 'trigger' AND g.name IN ('gofer_store_owner_' || t.name || '_insert', 'gofer_store_owner_' || t.name || '_update')) < 2)`).Scan(&finished)
+	return finished, err
 }
