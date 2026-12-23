@@ -803,7 +803,10 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		form.Set("schedule_at", at.UTC().Format(time.RFC3339))
 		path = "/compose/schedule"
 	}
+	mcpMayHaveSent(ctx, !draft)
 	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: path, Form: form})
+	// The compose handlers answer 4xx only before the message is queued.
+	mcpMayHaveSent(ctx, !draft && err == nil && resp.Status >= 500)
 	if err != nil {
 		return out, err
 	}

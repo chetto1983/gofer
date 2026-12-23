@@ -116,7 +116,8 @@ func TestMCPToolScopesMatchTheTools(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
-		if text := mcpResultText(result); !result.IsError || !strings.Contains(text, `"`+scope+`"`) {
+		// A send's refusal is JSON, with the scope's quotes escaped.
+		if text := strings.ReplaceAll(mcpResultText(result), `\"`, `"`); !result.IsError || !strings.Contains(text, `"`+scope+`"`) {
 			t.Errorf("%s without %s: %s", tool.Name, scope, text)
 		}
 	}

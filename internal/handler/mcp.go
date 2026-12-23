@@ -207,6 +207,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 	})
 	server.AddReceivingMiddleware(mcpListOnlyAllowedTools)
 	server.AddReceivingMiddleware(mcpRecoverPanics)
+	server.AddReceivingMiddleware(mcpSayNothingWentOut)
 	h.addMCPTools(server)
 	return server
 }
