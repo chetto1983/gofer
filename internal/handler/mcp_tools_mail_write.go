@@ -81,7 +81,7 @@ type mcpComposeIn struct {
 	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the message as HTML, instead of body"`
 	Attachments []mcpAttachmentIn `json:"attachments,omitempty"`
 	// Set by the tools that answer or pass on a message.
-	DraftID string `json:"draft_id,omitempty" jsonschema:"a draft's ID from save_draft, to send or update that draft"`
+	DraftID string `json:"draft_id,omitempty" jsonschema:"a draft's ID from save_draft: the message given here is sent or saved in its place"`
 }
 
 type mcpSendIn struct {
@@ -367,12 +367,17 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err := mcpCheckOneBody(in.Body, in.HTMLBody); err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			// The draft's own text is not sent, and whoever approves this call
+			// couldn't see it either.
+			if in.DraftID != "" && strings.TrimSpace(in.Subject+in.Body+in.HTMLBody) == "" {
+				return nil, mcpSendOut{}, errors.New("this would send an empty message: the draft's own subject and text are not used, so give the subject and the text to send")
+			}
 			out, err := h.mcpCompose(ctx, userID, in.mcpComposeIn, nil, in.SendAt, false)
 			return nil, out, err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "save_draft", Title: "Save a draft", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
-		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later with send_message and its draft_id. With draft_id, update that draft."},
+		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later: send_message then takes its draft_id and the whole message again, as it sends what the call says and not what the draft holds. With draft_id, replace that draft."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpComposeIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {

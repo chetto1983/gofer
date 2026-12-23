@@ -162,7 +162,7 @@ func mcpSeededArgs(t *testing.T, args map[string]any, tool *mcp.Tool, m managedM
 		t.Fatalf("%s input schema: %v", tool.Name, err)
 	}
 	seeded := map[string]any{"account_id": m.accountID, "folder_id": m.inboxID, "message_id": m.messageIDs[0], "message_ids": []string{m.messageIDs[0]},
-		"event_id": m.eventID, "contact_id": m.contactID, "draft_id": m.draftID, "calendar_id": calendarID, "confirm": true,
+		"event_id": m.eventID, "contact_id": m.contactID, "draft_id": m.draftID, "subject": "Lunch on Friday?", "calendar_id": calendarID, "confirm": true,
 		"time_zone": "Europe/Rome", "start": "2026-12-10T10:00", "end": "2026-12-10T11:00", "response": "accepted"}
 	for name, value := range settings {
 		seeded[name] = value
