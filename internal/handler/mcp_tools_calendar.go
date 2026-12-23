@@ -416,7 +416,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			return nil, mcpEventDetails(ctx, event, source, location), nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "create_event", Title: "Create an event", Annotations: writes, Meta: mcpRecipientFields("guests"),
+	mcp.AddTool(server, &mcp.Tool{Name: "create_event", Title: "Create an event", Annotations: writes, Meta: mcpMessageMeta([]string{"guests"}, []string{"summary", "description"}),
 		Description: "Add an event to a calendar, once or repeating. Guests get an invitation by email."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpCreateEventIn) (*mcp.CallToolResult, mcpCreateEventOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
@@ -479,7 +479,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: out}, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "respond_to_event", Title: "Answer an invitation", Annotations: writes, Meta: mcpRecipientFields("recipients"),
+	mcp.AddTool(server, &mcp.Tool{Name: "respond_to_event", Title: "Answer an invitation", Annotations: writes, Meta: mcpMessageMeta([]string{"recipients"}, []string{}),
 		Description: "Accept, tentatively accept or decline an invitation on the user's calendar; the organizer is told."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpRespondEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)

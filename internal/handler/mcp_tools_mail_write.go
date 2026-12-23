@@ -78,7 +78,7 @@ type mcpComposeIn struct {
 	BCC         []string          `json:"bcc,omitempty"`
 	Subject     string            `json:"subject,omitempty"`
 	Body        string            `json:"body,omitempty" jsonschema:"the message as plain text"`
-	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the message as HTML, instead of or besides body"`
+	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the message as HTML, instead of body"`
 	Attachments []mcpAttachmentIn `json:"attachments,omitempty"`
 	// Set by the tools that answer or pass on a message.
 	DraftID string `json:"draft_id,omitempty" jsonschema:"a draft's ID from save_draft, to send or update that draft"`
@@ -94,7 +94,7 @@ type mcpReplyIn struct {
 	ReplyAll    bool              `json:"reply_all,omitempty" jsonschema:"answer every recipient, not only the sender"`
 	Recipients  []string          `json:"recipients" jsonschema:"the addresses this reply goes to, as read_message shows them, besides those added in cc; the reply is refused if they differ from the ones Gofer works out"`
 	Body        string            `json:"body,omitempty" jsonschema:"the reply as plain text; the original is quoted below it"`
-	HTMLBody    string            `json:"html_body,omitempty"`
+	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the reply as HTML, instead of body"`
 	From        string            `json:"from,omitempty" jsonschema:"by default the address the message was sent to, or the shared mailbox it is in"`
 	CC          []string          `json:"cc,omitempty" jsonschema:"more recipients in Cc"`
 	Attachments []mcpAttachmentIn `json:"attachments,omitempty"`
@@ -357,11 +357,14 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpRecipientFields("to", "cc", "bcc"),
+	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpMessageMeta([]string{"to", "cc", "bcc"}, []string{"subject", "body", "html_body"}),
 		Description: "Write and send a new message, now or at send_at, from an account or one of its identities (shared mailboxes' included). Its copy goes to the Sent folder of the mailbox it is sent from."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSendIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
+				return nil, mcpSendOut{}, err
+			}
+			if err := mcpCheckOneBody(in.Body, in.HTMLBody); err != nil {
 				return nil, mcpSendOut{}, err
 			}
 			out, err := h.mcpCompose(ctx, userID, in.mcpComposeIn, nil, in.SendAt, false)
@@ -373,6 +376,9 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpComposeIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
+				return nil, mcpSendOut{}, err
+			}
+			if err := mcpCheckOneBody(in.Body, in.HTMLBody); err != nil {
 				return nil, mcpSendOut{}, err
 			}
 			out, err := h.mcpCompose(ctx, userID, in, nil, "", true)
@@ -399,11 +405,14 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: map[string]any{"discarded": in.DraftID}}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpRecipientFields("recipients", "cc"),
+	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpMessageMeta([]string{"recipients", "cc"}, []string{"body", "html_body"}, "draft_only"),
 		Description: "Answer a message, or everyone on it with reply_all, in its conversation. By default it is sent from the address the message came to, so a message in a shared mailbox is answered as that mailbox."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpReplyIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
+				return nil, mcpSendOut{}, err
+			}
+			if err := mcpCheckOneBody(in.Body, in.HTMLBody); err != nil {
 				return nil, mcpSendOut{}, err
 			}
 			original, account, from, err := h.mcpOriginal(ctx, userID, in.MessageID)
@@ -437,7 +446,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpRecipientFields("to", "cc"),
+	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpMessageMeta([]string{"to", "cc"}, []string{"body"}, "draft_only"),
 		Description: "Pass a message on to others, with its attachments unless left out, and a note above it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpForwardIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)

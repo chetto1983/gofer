@@ -125,6 +125,18 @@ arguments that hold those people's addresses: `send_message` (`to`, `cc`,
 `respond_to_event` (`recipients`, and `guests` for `update_event`). A client
 that limits who may be written to can check a call before making it.
 
+The tools that send a message also list, in `_meta.message_fields`, the
+arguments that are its text, in the order to show them, so a client that asks
+you first can let you change them: `send_message` (`subject`, `body`,
+`html_body`), `reply_to_message` (`body`, `html_body`), `forward_message`
+(`body`), and `create_event` and `update_event` (`summary`, `description`).
+`respond_to_event` lists none: its message has no text of its own.
+`_meta.message_unless` lists the arguments that, when true, send nothing:
+`draft_only` for `reply_to_message` and `forward_message`.
+
+`send_message`, `save_draft` and `reply_to_message` take the text once, as
+`body` or as `html_body`, and refuse a call with both.
+
 `save_draft` sends nothing, and is marked as staying in your mailbox. So it
 won't save over a draft that is waiting to be sent, such as one sent with
 `send_at`: cancel the send with `get_send_status` first, or send the draft
