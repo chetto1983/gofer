@@ -26,8 +26,8 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV171ToV172 brings the databases of this fork's earlier builds to
-// upstream's schema 171. It changes nothing in a database that only
+// migrateV172ToV173 brings the databases of this fork's earlier builds to
+// upstream's schema 172. It changes nothing in a database that only
 // upstream's migrations made. It repairs what those builds' numbers skipped,
 // by what is there and not by the version (CONTRIBUTING.md, "Schema versions
 // in the aura fork"):
@@ -57,8 +57,13 @@ func ensurePolicyTables(db *sql.DB) error {
 //     on disk and when it was last opened (kept_content.go). A database
 //     marked 171 by this fork skipped them, so they are added here where the
 //     dates are missing, and only then is the mail on disk dated: a database
-//     upstream's 171 ran on keeps the dates it has.
-func migrateV171ToV172(db *sql.DB) error {
+//     upstream's 171 ran on keeps the dates it has. Upstream's 172 still
+//     runs first; it needs only the accounts and the rules' activity.
+//   - It was 172 here until upstream's 172 added the daily check of old mail
+//     (mail_rule_ages.go). A database marked 172 by this fork skipped when
+//     each account was last checked and an activity that takes a check, so
+//     they are added here where missing.
+func migrateV172ToV173(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -68,7 +73,7 @@ func migrateV171ToV172(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 172 {
+	if version >= 173 {
 		return nil
 	}
 	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
@@ -98,7 +103,10 @@ func migrateV171ToV172(db *sql.DB) error {
 			return fmt.Errorf("add how long opened mail stays on disk: %w", err)
 		}
 	}
-	if err := markSchemaVersion(tx, 172); err != nil {
+	if err := addMailRuleAgeChecksTx(tx); err != nil {
+		return fmt.Errorf("add the daily check of old mail: %w", err)
+	}
+	if err := markSchemaVersion(tx, 173); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -12,15 +12,23 @@ import (
 	"time"
 )
 
-// withoutOpenedDates drops what upstream's 171 adds.
-const withoutOpenedDates = `DROP TABLE opened_messages; ALTER TABLE accounts DROP COLUMN keep_opened`
+// withoutAgeChecks drops when each account's old mail was last checked, which
+// upstream's 172 adds. The rules' activity keeps the shape 172 gives it.
+const withoutAgeChecks = `DROP TABLE mail_rule_age_checks`
 
-// withoutKeptContent drops what upstream's 168 to 171 add: how much mail is
+// withoutKeepOpened drops what upstream's 171 adds and leaves its 172, as a
+// database the fork marked 171 has it once that one ran.
+const withoutKeepOpened = `DROP TABLE opened_messages; ALTER TABLE accounts DROP COLUMN keep_opened`
+
+// withoutOpenedDates drops what upstream's 171 and 172 add.
+const withoutOpenedDates = withoutAgeChecks + `; ` + withoutKeepOpened
+
+// withoutKeptContent drops what upstream's 168 to 172 add: how much mail is
 // kept on disk, the downloads that failed, the mail downloaded ahead and the
 // folder choices waiting for their folders.
 const withoutKeptContent = withoutOpenedDates + `; DROP TABLE folder_keep_content_presets; DROP TABLE kept_ahead_messages; DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
 
-// withoutKeepContent168 drops what upstream's 168 and 171 add and leaves its
+// withoutKeepContent168 drops what upstream's 168, 171 and 172 add and leaves its
 // 169 and 170, as a database the fork marked 168 has them once those two ran.
 const withoutKeepContent168 = withoutOpenedDates + `; DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
 
@@ -97,6 +105,10 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id
 func markSchema(version int) string {
 	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
 }
+
+// asForkSchema172 gives a current database the shape v0.28.0-aura.6 left:
+// upstream's 171, with the fork's repairs, marked 172.
+const asForkSchema172 = withoutAgeChecks + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (172)`
 
 // asForkSchema171 gives a current database the shape v0.28.0-aura.1 to .5
 // left: upstream's 170, with the fork's repairs, marked 171.
@@ -203,8 +215,8 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 		`INSERT INTO users (id, username, username_normalized, name, auth_version) VALUES ('default', 'default', 'default', 'Default', 3)`,
 	}
 	statements = append(statements, forkData("default")...)
-	if schemaFile == "schema_fork_v166.sql" || schemaFile == "schema_fork_v167.sql" || schemaFile == "schema_fork_v168.sql" || schemaFile == "schema_fork_v171.sql" {
-		// The fork's 166 to 168 gave the MCP rows their user's auth_version.
+	if schemaFile == "schema_fork_v166.sql" || schemaFile == "schema_fork_v167.sql" || schemaFile == "schema_fork_v168.sql" || schemaFile == "schema_fork_v171.sql" || schemaFile == "schema_fork_v172.sql" {
+		// The fork's 166 to 172 gave the MCP rows their user's auth_version.
 		statements = append(statements, withAuthVersion(forkMCPData("default"), 3)...)
 	} else {
 		statements = append(statements, forkMCPData("default")...)
@@ -339,13 +351,13 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema172 checks that db has everything schema 172 holds that came
+// requireSchema173 checks that db has everything schema 173 holds that came
 // after upstream's 150: the action columns and indexes (151) and upstream's
-// 152 to 171 additions.
-func requireSchema172(t *testing.T, db *DB) {
+// 152 to 172 additions.
+func requireSchema173(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 172 {
-		t.Fatalf("schema version = %d, want 172", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 173 {
+		t.Fatalf("schema version = %d, want 173", v)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),
@@ -392,6 +404,7 @@ func requireSchema172(t *testing.T, db *DB) {
 		{"table", "kept_ahead_messages"},
 		{"table", "folder_keep_content_presets"},
 		{"table", "opened_messages"},
+		{"table", "mail_rule_age_checks"},
 		{"index", "idx_opened_messages_account"},
 		{"index", "idx_kept_content_failures_account"},
 		{"index", "idx_kept_ahead_messages_account"},

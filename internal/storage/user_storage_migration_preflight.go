@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 172
+	return version >= 105 && version <= 173
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -464,7 +464,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	} else if (table.Name == "message_mutations" || table.Name == "label_mutation_queue") && version < 166 {
 		// Upstream adds them at 151, but this fork's earlier builds used 151
 		// for shared mailboxes, and their databases get them only at the
-		// fork's 166 (now migrateV171ToV172), so any version before 166 may
+		// fork's 166 (now migrateV172ToV173), so any version before 166 may
 		// lack them.
 		missing = mailActionColumns
 	}
@@ -488,7 +488,7 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	}
 	// Upstream's 164 makes the MCP tables with these, but this fork made its
 	// own at every start, without them, and its databases get them at the
-	// fork's 166 (now migrateV171ToV172).
+	// fork's 166 (now migrateV172ToV173).
 	if version < 166 {
 		switch table.Name {
 		case "mcp_tokens":
@@ -498,13 +498,13 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 		}
 	}
 	// Upstream adds it at 168, but a database this fork marked 168 gets it
-	// only at the fork's migrateV171ToV172.
+	// only at the fork's migrateV172ToV173.
 	if version < 171 && (table.Name == "accounts" || table.Name == "folders") {
 		missing = append(missing, "keep_content")
 	}
 	// Upstream adds it at 171, but a database this fork marked 171 gets it
-	// only at the fork's migrateV171ToV172.
-	if version < 172 && table.Name == "accounts" {
+	// only at the fork's migrateV172ToV173.
+	if version < 173 && table.Name == "accounts" {
 		missing = append(missing, "keep_opened")
 	}
 	for _, name := range missing {
@@ -572,18 +572,18 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if name == "account_stale_uidnext" && version < 171 {
 				// Added empty by migrateV165ToV166, or by the fork's
-				// migrateV171ToV172 where this fork marked 166; destinations
+				// migrateV172ToV173 where this fork marked 166; destinations
 				// learn again.
 				continue
 			}
 			if name == "account_catch_all_domains" && version < 171 {
 				// Added empty by migrateV166ToV167, or by the fork's
-				// migrateV171ToV172 where this fork marked 167.
+				// migrateV172ToV173 where this fork marked 167.
 				continue
 			}
 			if name == "kept_content_failures" && version < 171 {
 				// Added empty by migrateV167ToV168, or by the fork's
-				// migrateV171ToV172 where this fork marked 168.
+				// migrateV172ToV173 where this fork marked 168.
 				continue
 			}
 			if name == "kept_ahead_messages" && version < 169 {
@@ -592,9 +592,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if name == "folder_keep_content_presets" && version < 170 {
 				continue // Added empty by migrateV169ToV170.
 			}
-			if name == "opened_messages" && version < 172 {
+			if name == "opened_messages" && version < 173 {
 				// Added by migrateV170ToV171, or by the fork's
-				// migrateV171ToV172 where this fork marked 171; the copied mail
+				// migrateV172ToV173 where this fork marked 171; the copied mail
 				// is dated when its account first removes opened mail.
 				continue
 			}
@@ -618,6 +618,11 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "mail_rule_accounts" || name == "mail_rule_transfers") && version < 135 {
 				continue // Added by migrateV134ToV135.
+			}
+			if name == "mail_rule_age_checks" && version < 173 {
+				// Added empty by migrateV171ToV172, or by the fork's
+				// migrateV172ToV173 where this fork marked 172.
+				continue
 			}
 			if name == "mail_rule_tags" && version < 153 {
 				continue // Added empty by migrateV152ToV153.
@@ -655,7 +660,7 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 				continue // Added by migrateV158ToV159; the copy gives administrators their role.
 			}
 			if (name == "service_accounts" || name == "api_tokens") && version < 166 {
-				continue // Added empty by migrateV161ToV162, or by the fork's 166 (now migrateV171ToV172) where it marked 162.
+				continue // Added empty by migrateV161ToV162, or by the fork's 166 (now migrateV172ToV173) where it marked 162.
 			}
 			if strings.HasPrefix(name, "mcp_") && version < 164 {
 				continue // Added empty by migrateV163ToV164.
