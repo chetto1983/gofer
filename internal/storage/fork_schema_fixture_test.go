@@ -12,14 +12,17 @@ import (
 	"time"
 )
 
-// withoutKeptContent drops what upstream's 168 to 170 add: how much mail is
+// withoutOpenedDates drops what upstream's 171 adds.
+const withoutOpenedDates = `DROP TABLE opened_messages; ALTER TABLE accounts DROP COLUMN keep_opened`
+
+// withoutKeptContent drops what upstream's 168 to 171 add: how much mail is
 // kept on disk, the downloads that failed, the mail downloaded ahead and the
 // folder choices waiting for their folders.
-const withoutKeptContent = `DROP TABLE folder_keep_content_presets; DROP TABLE kept_ahead_messages; DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
+const withoutKeptContent = withoutOpenedDates + `; DROP TABLE folder_keep_content_presets; DROP TABLE kept_ahead_messages; DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
 
-// withoutKeepContent168 drops what upstream's 168 adds and leaves its 169 and
-// 170, as a database the fork marked 168 has them once those two ran.
-const withoutKeepContent168 = `DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
+// withoutKeepContent168 drops what upstream's 168 and 171 add and leaves its
+// 169 and 170, as a database the fork marked 168 has them once those two ran.
+const withoutKeepContent168 = withoutOpenedDates + `; DROP TABLE kept_content_failures; ALTER TABLE accounts DROP COLUMN keep_content; ALTER TABLE folders DROP COLUMN keep_content`
 
 // withoutCatchAllDomains drops what upstream's 167 adds.
 const withoutCatchAllDomains = `DROP TABLE account_catch_all_domains`
@@ -94,6 +97,10 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants(user_id
 func markSchema(version int) string {
 	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
 }
+
+// asForkSchema171 gives a current database the shape v0.28.0-aura.1 to .5
+// left: upstream's 170, with the fork's repairs, marked 171.
+const asForkSchema171 = withoutOpenedDates + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (171)`
 
 // asForkSchema168 gives a current database the shape v0.27.0-aura.13 left:
 // upstream's 167, with the fork's repairs, marked 168.
@@ -196,7 +203,7 @@ func forkDatabase(t *testing.T, schemaFile string) string {
 		`INSERT INTO users (id, username, username_normalized, name, auth_version) VALUES ('default', 'default', 'default', 'Default', 3)`,
 	}
 	statements = append(statements, forkData("default")...)
-	if schemaFile == "schema_fork_v166.sql" || schemaFile == "schema_fork_v167.sql" || schemaFile == "schema_fork_v168.sql" {
+	if schemaFile == "schema_fork_v166.sql" || schemaFile == "schema_fork_v167.sql" || schemaFile == "schema_fork_v168.sql" || schemaFile == "schema_fork_v171.sql" {
 		// The fork's 166 to 168 gave the MCP rows their user's auth_version.
 		statements = append(statements, withAuthVersion(forkMCPData("default"), 3)...)
 	} else {
@@ -332,19 +339,19 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema171 checks that db has everything schema 171 holds that came
+// requireSchema172 checks that db has everything schema 172 holds that came
 // after upstream's 150: the action columns and indexes (151) and upstream's
-// 152 to 170 additions.
-func requireSchema171(t *testing.T, db *DB) {
+// 152 to 171 additions.
+func requireSchema172(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 171 {
-		t.Fatalf("schema version = %d, want 171", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 172 {
+		t.Fatalf("schema version = %d, want 172", v)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),
 		"label_mutation_queue": mailActionColumns,
 		"folders":              {"shared_mailbox", "shared_role", "mailbox_attributes", "flags_metadata_synced", "keep_content"},
-		"accounts":             {"keep_content"},
+		"accounts":             {"keep_content", "keep_opened"},
 		"message_folder_state": {"remote_keywords"},
 		"calendar_sources":     {"chosen_color"},
 		"mcp_tokens":           {"hint", "auth_version"},
@@ -384,6 +391,8 @@ func requireSchema171(t *testing.T, db *DB) {
 		{"table", "kept_content_failures"},
 		{"table", "kept_ahead_messages"},
 		{"table", "folder_keep_content_presets"},
+		{"table", "opened_messages"},
+		{"index", "idx_opened_messages_account"},
 		{"index", "idx_kept_content_failures_account"},
 		{"index", "idx_kept_ahead_messages_account"},
 		{"index", "idx_mcp_tokens_grant"},

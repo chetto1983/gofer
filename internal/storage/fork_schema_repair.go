@@ -26,8 +26,8 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV170ToV171 brings the databases of this fork's earlier builds to
-// upstream's schema 170. It changes nothing in a database that only
+// migrateV171ToV172 brings the databases of this fork's earlier builds to
+// upstream's schema 171. It changes nothing in a database that only
 // upstream's migrations made. It repairs what those builds' numbers skipped,
 // by what is there and not by the version (CONTRIBUTING.md, "Schema versions
 // in the aura fork"):
@@ -53,7 +53,12 @@ func ensurePolicyTables(db *sql.DB) error {
 //     columns and that table, so they are added here where missing.
 //     Upstream's 169 and 170 still run first; they need only the accounts
 //     and messages tables, so nothing of 168 has to come before them.
-func migrateV170ToV171(db *sql.DB) error {
+//   - It was 171 here until upstream's 171 added how long opened mail stays
+//     on disk and when it was last opened (kept_content.go). A database
+//     marked 171 by this fork skipped them, so they are added here where the
+//     dates are missing, and only then is the mail on disk dated: a database
+//     upstream's 171 ran on keeps the dates it has.
+func migrateV171ToV172(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -63,7 +68,7 @@ func migrateV170ToV171(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 171 {
+	if version >= 172 {
 		return nil
 	}
 	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
@@ -84,7 +89,16 @@ func migrateV170ToV171(db *sql.DB) error {
 	if err := addKeepContentTx(tx); err != nil {
 		return fmt.Errorf("add how much mail is kept on disk: %w", err)
 	}
-	if err := markSchemaVersion(tx, 171); err != nil {
+	opened, err := tableExistsTx(tx, "opened_messages")
+	if err != nil {
+		return err
+	}
+	if !opened {
+		if err := addKeepOpenedTx(tx); err != nil {
+			return fmt.Errorf("add how long opened mail stays on disk: %w", err)
+		}
+	}
+	if err := markSchemaVersion(tx, 172); err != nil {
 		return err
 	}
 	return tx.Commit()
