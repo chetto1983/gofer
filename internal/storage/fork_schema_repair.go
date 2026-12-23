@@ -2,7 +2,9 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 )
@@ -26,11 +28,34 @@ func ensurePolicyTables(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// migrateV172ToV173 brings the databases of this fork's earlier builds to
-// upstream's schema 172. It changes nothing in a database that only
-// upstream's migrations made. It repairs what those builds' numbers skipped,
-// by what is there and not by the version (CONTRIBUTING.md, "Schema versions
-// in the aura fork"):
+// forkRepairVersion is upstream's last schema version whose number this fork
+// had used for a change of its own. The fork takes no numbers any more
+// (CONTRIBUTING.md, "Schema versions in the aura fork"), so upstream's next
+// one can't meet a database that already says it.
+const forkRepairVersion = 172
+
+// forkRepairTables and forkRepairColumns are what upstream's migrations add
+// that a database of this fork may lack at forkRepairVersion, as an earlier
+// build had marked their number. repairForkSchema adds them.
+var forkRepairTables = []string{
+	"account_catch_all_domains", "account_stale_uidnext", "service_accounts", "api_tokens",
+	"kept_content_failures", "opened_messages", "mail_rule_age_checks",
+}
+
+var forkRepairColumns = map[string][]string{
+	"message_mutations":    mailActionColumns,
+	"label_mutation_queue": mailActionColumns,
+	"mcp_tokens":           {"hint", "auth_version"},
+	"mcp_oauth_codes":      {"auth_version"},
+	"mcp_oauth_grants":     {"auth_version"},
+	"accounts":             {"keep_content", "keep_opened"},
+	"folders":              {"keep_content"},
+}
+
+// repairForkSchema brings a database of this fork's earlier builds to
+// upstream's forkRepairVersion. It marks no version and changes nothing in a
+// database that lacks nothing, or that is at any other version. It repairs
+// what those builds' numbers skipped:
 //
 //   - Shared mailboxes were 151 here, then 156, 162 and 163. Upstream's 163
 //     makes the same tables, but a database marked 151 skipped the action
@@ -41,41 +66,35 @@ func ensurePolicyTables(db *sql.DB) error {
 //   - The MCP tables were made at every start, outside the schema's numbers,
 //     without the columns upstream's 164 has. That one finds the tables
 //     there and leaves them as they are.
-//   - This repair was 166 here until upstream's 166 made the accounts whose
-//     servers report a stale UIDNEXT (stale_uidnext.go). A database marked
-//     166 by this fork skipped that table, so it is made here where missing.
-//   - It was 167 here until upstream's 167 made the catch-all domains chosen
-//     for accounts (catch_all_domains.go). A database marked 167 by this fork
-//     skipped that table, so it is made here where missing.
-//   - It was 168 here until upstream's 168 added how much of each account's
-//     and folder's mail is kept on disk, and the downloads that failed
-//     (kept_content.go). A database marked 168 by this fork skipped those
-//     columns and that table, so they are added here where missing.
-//     Upstream's 169 and 170 still run first; they need only the accounts
-//     and messages tables, so nothing of 168 has to come before them.
-//   - It was 171 here until upstream's 171 added how long opened mail stays
-//     on disk and when it was last opened (kept_content.go). A database
-//     marked 171 by this fork skipped them, so they are added here where the
-//     dates are missing, and only then is the mail on disk dated: a database
-//     upstream's 171 ran on keeps the dates it has. Upstream's 172 still
-//     runs first; it needs only the accounts and the rules' activity.
-//   - It was 172 here until upstream's 172 added the daily check of old mail
-//     (mail_rule_ages.go). A database marked 172 by this fork skipped when
-//     each account was last checked and an activity that takes a check, so
-//     they are added here where missing.
-func migrateV172ToV173(db *sql.DB) error {
+//   - This repair was 166 here, then 167, 168, 171 and 172. A database marked
+//     with one of them skipped upstream's: the accounts whose servers report
+//     a stale UIDNEXT (166, stale_uidnext.go), the catch-all domains chosen
+//     for accounts (167, catch_all_domains.go), how much mail is kept on disk
+//     and the downloads that failed (168, kept_content.go), how long opened
+//     mail stays there and when it was opened (171, kept_content.go), and the
+//     daily check of old mail (172, mail_rule_ages.go).
+//
+// Upstream's later migrations up to forkRepairVersion run first; none of them
+// needs what is missing. The mail on disk is dated as opened now only where
+// the dates are missing: a database upstream's 171 ran on keeps its own.
+func repairForkSchema(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
+	needed, err := forkRepairNeeded(tx)
+	if err != nil || !needed {
 		return err
 	}
-	if version >= 173 {
-		return nil
+	log.Printf("storage: adding what an earlier build of this fork left out of schema %d", forkRepairVersion)
+	if err := repairForkSchemaTx(tx); err != nil {
+		return fmt.Errorf("repair the fork's schema: %w", err)
 	}
+	return tx.Commit()
+}
+
+func repairForkSchemaTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(accountCatchAllDomainsTableSQL); err != nil {
 		return fmt.Errorf("create the catch-all domains: %w", err)
 	}
@@ -106,10 +125,52 @@ func migrateV172ToV173(db *sql.DB) error {
 	if err := addMailRuleAgeChecksTx(tx); err != nil {
 		return fmt.Errorf("add the daily check of old mail: %w", err)
 	}
-	if err := markSchemaVersion(tx, 173); err != nil {
-		return err
+	return nil
+}
+
+// forkRepairNeeded reports whether a database at forkRepairVersion lacks
+// something repairForkSchema adds. It only reads.
+func forkRepairNeeded(db interface {
+	QueryRow(string, ...any) *sql.Row
+}) (bool, error) {
+	var version int
+	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
+		return false, fmt.Errorf("read schema version: %w", err)
 	}
-	return tx.Commit()
+	if version != forkRepairVersion {
+		return false, nil
+	}
+	missing := func(query string, args ...any) (bool, error) {
+		var found bool
+		if err := db.QueryRow(query, args...).Scan(&found); err != nil {
+			return false, fmt.Errorf("check the fork's schema: %w", err)
+		}
+		return !found, nil
+	}
+	for _, table := range forkRepairTables {
+		if needed, err := missing(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?)`, table); err != nil || needed {
+			return needed, err
+		}
+	}
+	for table, columns := range forkRepairColumns {
+		for _, column := range columns {
+			if needed, err := missing(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`, table, column); err != nil || needed {
+				return needed, err
+			}
+		}
+	}
+	// The activity that takes a daily check (addMailRuleAgeChecksTx).
+	return missing(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mail_rule_runs' AND instr(sql, '''schedule''') > 0)`)
+}
+
+// forkRepairNeededAt is forkRepairNeeded for a closed database.
+func forkRepairNeededAt(path string) (needed bool, err error) {
+	db, err := openReadOnlyDB(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	return forkRepairNeeded(db)
 }
 
 // forkMCPTables are the MCP tables this fork's earlier builds made without

@@ -105,7 +105,7 @@ func migrateV167ToV168(db *sql.DB) error {
 
 // addKeepContentTx adds the keep_content columns to the accounts and folders
 // that lack them, and the failed downloads' table where messages and
-// accounts exist. The aura fork's schema 173 runs it again for databases
+// accounts exist. The aura fork's repair runs it again for databases
 // whose version 168 was a different migration (fork_schema_repair.go).
 func addKeepContentTx(tx *sql.Tx) error {
 	for _, table := range []string{"accounts", "folders"} {
@@ -242,7 +242,7 @@ func migrateV170ToV171(db *sql.DB) error {
 
 // addKeepOpenedTx adds the keep_opened column where the accounts lack it,
 // and the dates mail was last opened, dating the mail already on disk. The
-// aura fork's schema 173 runs it again for databases whose version 171 was a
+// aura fork's repair runs it again for databases whose version 171 was a
 // different migration (fork_schema_repair.go).
 func addKeepOpenedTx(tx *sql.Tx) error {
 	accounts, err := tableExistsTx(tx, "accounts")

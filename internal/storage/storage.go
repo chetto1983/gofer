@@ -66,7 +66,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 173
+const CurrentSchemaVersion = 172
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
@@ -350,7 +350,10 @@ func (db *DB) migrate() error {
 
 	if currentVersion >= targetSchemaVersion {
 		log.Printf("schema at version %d, no migration needed", currentVersion)
-		return nil
+		if err := tx.Rollback(); err != nil {
+			return fmt.Errorf("end migration tx: %w", err)
+		}
+		return repairForkSchema(db.write)
 	}
 
 	if currentVersion == 0 {
@@ -1384,10 +1387,10 @@ func (db *DB) migrate() error {
 			return fmt.Errorf("migrate v171 to v172: %w", err)
 		}
 	}
-	if currentVersion <= 172 {
-		if err := migrateV172ToV173(db.write); err != nil {
-			return fmt.Errorf("migrate v172 to v173: %w", err)
-		}
+	// Stays here, right after 172 and before any later migration: from 173 on
+	// it does nothing (forkRepairVersion).
+	if err := repairForkSchema(db.write); err != nil {
+		return err
 	}
 
 	if _, err := db.write.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {

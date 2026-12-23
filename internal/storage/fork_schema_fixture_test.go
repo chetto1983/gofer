@@ -106,6 +106,26 @@ func markSchema(version int) string {
 	return fmt.Sprintf(`DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (%d)`, version)
 }
 
+// repairAgain runs the repair on a database that needs none, where every step
+// must find its work done.
+func repairAgain(t *testing.T, db *DB) {
+	t.Helper()
+	tx, err := db.Write().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if needed, err := forkRepairNeeded(tx); err != nil || needed {
+		t.Fatalf("the repair is still needed: %v, %v", needed, err)
+	}
+	if err := repairForkSchemaTx(tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // asForkSchema172 gives a current database the shape v0.28.0-aura.6 left:
 // upstream's 171, with the fork's repairs, marked 172.
 const asForkSchema172 = withoutAgeChecks + `; DELETE FROM schema_version; INSERT INTO schema_version (version) VALUES (172)`
@@ -351,13 +371,13 @@ func rawVersion(t *testing.T, raw *sql.DB) int {
 	return version
 }
 
-// requireSchema173 checks that db has everything schema 173 holds that came
-// after upstream's 150: the action columns and indexes (151) and upstream's
-// 152 to 172 additions.
-func requireSchema173(t *testing.T, db *DB) {
+// requireWholeSchema checks that db is at the current version and has
+// everything that came after upstream's 150 and that a database of this fork
+// could have skipped, or been given late.
+func requireWholeSchema(t *testing.T, db *DB) {
 	t.Helper()
-	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != 173 {
-		t.Fatalf("schema version = %d, want 173", v)
+	if v := countRows(t, db, `SELECT MAX(version) FROM schema_version`); v != CurrentSchemaVersion {
+		t.Fatalf("schema version = %d, want %d", v, CurrentSchemaVersion)
 	}
 	for table, columns := range map[string][]string{
 		"message_mutations":    append([]string{"target_flag_color", "target_flag_copy"}, mailActionColumns...),

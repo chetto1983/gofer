@@ -285,9 +285,6 @@ func TestUserStorageMigrationPreflightAcceptsMainSchemaAndKeepsHistoricalClaimsU
 	for _, mode := range []string{"main-105", "main-105-no-push-table", "partial-105-claim", "shared-106", "shared-107", "shared-108", "shared-109", "shared-110", "shared-111", "shared-112", "shared-113", "shared-114", "shared-115", "shared-116", "shared-117", "shared-118", "shared-119", "shared-120", "shared-121", "shared-122", "shared-123", "shared-124", "shared-125", "shared-126", "shared-127", "shared-128", "shared-129", "shared-130", "shared-131", "shared-132", "shared-133", "shared-134", "shared-135", "shared-136", "shared-137", "shared-138", "shared-139", "shared-140", "shared-141", "shared-142", "shared-143", "shared-144", "shared-145", "shared-146", "shared-147", "shared-148", "shared-149", "shared-150", "shared-151", "shared-152", "shared-153", "shared-154", "shared-155", "shared-156", "shared-157", "shared-158", "shared-159", "shared-160", "shared-161", "shared-162", "shared-163", "shared-164", "shared-165", "shared-166", "shared-167", "shared-168", "shared-169", "shared-170", "shared-171", "shared-172"} {
 		t.Run(mode, func(t *testing.T) {
 			db := sharedMigrationFixture(t)
-			// This fork's 173 repairs only what its own builds left
-			// (fork_schema_repair_test.go); upstream's 172 has the same shape.
-			migrationFixtureSQL(t, db, `DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(172)`)
 			version := 172
 			if mode != "shared-172" {
 				// Before rules could be on the age of mail.
@@ -703,12 +700,9 @@ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(107)`)
 func TestUserStorageMigrationPreflightRejectsUnknownVersionsAndFalseUpgradeMarkers(t *testing.T) {
 	for _, query := range []string{
 		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(104)`,
-		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(174)`,
+		`DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(173)`,
 		`DROP TABLE folder_thread_dirty`,
 		`DROP TABLE folder_conversation_dirty`,
-		`DROP TABLE mail_rule_age_checks`,
-		`DROP TABLE opened_messages`,
-		`ALTER TABLE accounts DROP COLUMN keep_opened`,
 		`ALTER TABLE calendar_response_requests DROP COLUMN claim_id`,
 		`ALTER TABLE message_mutations DROP COLUMN target_flag_color`,
 		`ALTER TABLE message_mutations DROP COLUMN target_flag_copy`,

@@ -59,7 +59,7 @@ func migrateV171ToV172(db *sql.DB) error {
 
 // addMailRuleAgeChecksTx adds when each account was last checked where that
 // is missing, and moves the rules' activity to a table that takes the daily
-// check where it doesn't yet. The aura fork's schema 173 runs it again for
+// check where it doesn't yet. The aura fork's repair runs it again for
 // databases whose version 172 was a different migration
 // (fork_schema_repair.go).
 func addMailRuleAgeChecksTx(tx *sql.Tx) error {

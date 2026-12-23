@@ -123,7 +123,9 @@ func upgradeStorageDatabase(ctx context.Context, path, owner string) (err error)
 	case version < 1:
 		return fmt.Errorf("schema version %d cannot be upgraded", version)
 	case version == CurrentSchemaVersion && layout == len(steps):
-		return nil
+		if needed, err := forkRepairNeededAt(path); err != nil || !needed {
+			return err
+		}
 	}
 	log.Printf("storage: upgrading %s from schema version %d/%d to %d/%d", path, version, layout, CurrentSchemaVersion, len(steps))
 	started := time.Now()
