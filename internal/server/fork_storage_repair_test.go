@@ -14,7 +14,7 @@ import (
 
 // A managed layout v0.28.0-aura.6 left, whose upgrade stops after its central
 // database and one user's: the next start finishes the other user's, and
-// every database ends whole, at the version aura.6 knows, with its rules'
+// every database ends whole, at the current version, with its rules'
 // activity and its owner guards.
 func TestManagedStorageFinishesAStoppedForkRepair(t *testing.T) {
 	options, _, key := migrationCommandFixture(t)
@@ -59,7 +59,7 @@ func TestManagedStorageFinishesAStoppedForkRepair(t *testing.T) {
  (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='mail_rule_runs' AND name LIKE 'gofer_store_owner_%')`).Scan(&version, &checks, &schedule, &runs, &guards); err != nil {
 			t.Fatal(name, err)
 		}
-		want := fmt.Sprint(172, 1, 1)
+		want := fmt.Sprint(storage.CurrentSchemaVersion, 1, 1)
 		if !whole {
 			want = fmt.Sprint(172, 0, 0)
 		}
@@ -77,7 +77,9 @@ func TestManagedStorageFinishesAStoppedForkRepair(t *testing.T) {
 		exec(name, `DROP TABLE mail_rule_age_checks`,
 			`PRAGMA writable_schema=ON`,
 			`UPDATE sqlite_schema SET sql=replace(sql, ', ''schedule''', '') WHERE name='mail_rule_runs'`,
-			`PRAGMA writable_schema=OFF`)
+			`PRAGMA writable_schema=OFF`,
+			`DELETE FROM schema_version`,
+			`INSERT INTO schema_version (version) VALUES (172)`)
 		if name == "central" {
 			continue
 		}

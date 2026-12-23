@@ -1134,7 +1134,7 @@ func TestUserStorageMigrationPreflightAcceptsForkSchemas(t *testing.T) {
 		{"fork-171", 171, asForkSchema171, true, true, true, true},
 		{"fork-171-at-172", 172, withoutKeepOpened + `; ` + markSchema(172), true, true, true, true},
 		{"fork-172", 172, asForkSchema172, true, true, true, true},
-		{"current-172", 172, ``, true, true, true, true},
+		{"current", CurrentSchemaVersion, ``, true, true, true, true},
 	} {
 		t.Run(fork.name, func(t *testing.T) {
 			db := sharedMigrationFixture(t)
