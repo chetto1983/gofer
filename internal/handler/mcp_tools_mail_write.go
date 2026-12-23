@@ -368,9 +368,9 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				return nil, mcpSendOut{}, err
 			}
 			// The draft's own text is not sent, and whoever approves this call
-			// couldn't see it either.
-			if in.DraftID != "" && strings.TrimSpace(in.Subject+in.Body+in.HTMLBody) == "" {
-				return nil, mcpSendOut{}, errors.New("this would send an empty message: the draft's own subject and text are not used, so give the subject and the text to send")
+			// couldn't see it either. A picture may have no text of its own.
+			if in.DraftID != "" && strings.TrimSpace(in.Body+message.TextFromHTML([]byte(in.HTMLBody))) == "" && !strings.Contains(strings.ToLower(in.HTMLBody), "<img") {
+				return nil, mcpSendOut{}, errors.New("this would send an empty message: the draft's own subject and text are not used, so give the text to send")
 			}
 			out, err := h.mcpCompose(ctx, userID, in.mcpComposeIn, nil, in.SendAt, false)
 			return nil, out, err
