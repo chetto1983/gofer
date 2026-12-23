@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -171,6 +172,32 @@ func forkRepairNeededAt(path string) (needed bool, err error) {
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	return forkRepairNeeded(db)
+}
+
+// withForkRepairTables is present with the tables only repairForkSchema adds,
+// so the per-user storage migration takes a shared database that still lacks
+// them, at any version. The databases it makes have them.
+func withForkRepairTables(present map[string]bool) map[string]bool {
+	all := maps.Clone(present)
+	for _, table := range forkRepairTables {
+		all[table] = true
+	}
+	return all
+}
+
+// leaveOutForkGaps takes the columns only repairForkSchema adds out of what
+// is copied from a source table that lacks them.
+func leaveOutForkGaps(tx *sql.Tx, table *UserStorageMigrationTable) error {
+	for _, column := range forkRepairColumns[table.Name] {
+		present, err := columnExistsTx(tx, table.Name, column)
+		if err != nil {
+			return err
+		}
+		if !present {
+			table.Columns = slices.DeleteFunc(table.Columns, func(name string) bool { return name == column })
+		}
+	}
+	return nil
 }
 
 // forkMCPTables are the MCP tables this fork's earlier builds made without

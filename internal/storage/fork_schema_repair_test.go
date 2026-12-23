@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -359,38 +360,37 @@ func TestForkSchema168DatabaseIsRepaired(t *testing.T) {
 // what only the repair adds, and with its AI access. Once the cause is gone
 // the next start repairs it.
 func TestFailedForkRepairKeepsNothingAndStopsStart(t *testing.T) {
-	// block puts something in the way of a table the repair makes.
 	for _, fork := range []struct {
-		schemaFile, block, unblock string
+		marked int
 		// absent counts what only the repair adds to such a database.
 		absent []string
 	}{
-		{"schema_fork_v151.sql", `CREATE TABLE mcp_oauth_grants_before_166 (x)`, `DROP TABLE mcp_oauth_grants_before_166`, []string{
+		{151, []string{
 			`SELECT COUNT(*) FROM pragma_table_info('message_mutations') WHERE name LIKE 'action_%'`,
 			`SELECT COUNT(*) FROM pragma_table_info('mcp_tokens') WHERE name = 'auth_version'`,
 		}},
-		{"schema_fork_v166.sql", `CREATE INDEX account_stale_uidnext ON accounts(provider)`, `DROP INDEX account_stale_uidnext`, []string{
+		{166, []string{
 			`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'account_stale_uidnext'`,
 		}},
-		{"schema_fork_v167.sql", `CREATE INDEX account_catch_all_domains ON accounts(provider)`, `DROP INDEX account_catch_all_domains`, []string{
+		{167, []string{
 			`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'account_catch_all_domains'`,
 		}},
-		{"schema_fork_v168.sql", `CREATE INDEX kept_content_failures ON accounts(provider)`, `DROP INDEX kept_content_failures`, []string{
+		{168, []string{
 			`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = 'keep_content'`,
 			`SELECT COUNT(*) FROM pragma_table_info('folders') WHERE name = 'keep_content'`,
 		}},
-		{"schema_fork_v171.sql", `CREATE INDEX opened_messages ON accounts(provider)`, `DROP INDEX opened_messages`, []string{
+		{171, []string{
 			`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = 'keep_opened'`,
 		}},
-		{"schema_fork_v172.sql", `CREATE TABLE mail_rule_runs_v171 (x)`, `DROP TABLE mail_rule_runs_v171`, []string{
+		{172, []string{
 			`SELECT COUNT(*) FROM sqlite_schema WHERE name = 'mail_rule_age_checks'`,
 			`SELECT COUNT(*) FROM sqlite_schema WHERE name = 'mail_rule_runs' AND instr(sql, 'schedule') > 0`,
 		}},
 	} {
-		t.Run(fork.schemaFile, func(t *testing.T) {
-			path := forkDatabase(t, fork.schemaFile)
+		t.Run(fmt.Sprint(fork.marked), func(t *testing.T) {
+			path := forkDatabase(t, fmt.Sprintf("schema_fork_v%d.sql", fork.marked))
 			raw := openRaw(t, path)
-			execFixture(t, raw, []string{fork.block})
+			execFixture(t, raw, []string{forkRepairBlocks[fork.marked][0]})
 			if err := raw.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +417,7 @@ func TestFailedForkRepairKeepsNothingAndStopsStart(t *testing.T) {
 			if err := raw.QueryRow(`SELECT COUNT(*) FROM mcp_tokens`).Scan(&tokens); err != nil || tokens != 3 {
 				t.Fatalf("tokens after the failed repair = %d, %v", tokens, err)
 			}
-			execFixture(t, raw, []string{fork.unblock})
+			execFixture(t, raw, []string{forkRepairBlocks[fork.marked][1]})
 			if err := raw.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -1189,4 +1189,112 @@ func TestUserStorageMigrationPreflightAcceptsForkSchemas(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The per-user storage migration also accepts every fork database whose
+// upgrade stopped at any step before the repair, and copies it whole: what
+// it lacks comes at its defaults, and its AI access with its users'
+// auth_version. A database that lacks anything else is still refused.
+func TestUserStorageMigrationTakesForkSchemasStoppedAnywhere(t *testing.T) {
+	for _, marked := range []int{151, 156, 162, 163, 166, 167, 168, 171, 172} {
+		for stop := marked; stop <= forkRepairVersion; stop++ {
+			t.Run(fmt.Sprintf("%d-at-%d", marked, stop), func(t *testing.T) {
+				path := forkDatabase(t, fmt.Sprintf("schema_fork_v%d.sql", marked))
+				if stop > marked {
+					stopForkDatabaseAt(t, path, marked, stop)
+				}
+				report, err := InspectUserStorageMigration(t.Context(), path)
+				if err != nil || report.SchemaVersion != stop {
+					t.Fatalf("source at %d refused: %v", report.SchemaVersion, err)
+				}
+				central := migrationCopyDestination(t, "")
+				if err := copyUserStorageMigrationRows(t.Context(), path, central, report, ""); err != nil {
+					t.Fatal(err)
+				}
+				requireForkMCPDataKept(t, central, "default")
+				owned := migrationCopyDestination(t, "default")
+				if err := copyUserStorageMigrationRows(t.Context(), path, owned, report, "default"); err != nil {
+					t.Fatal(err)
+				}
+				requireForkDataKept(t, owned)
+			})
+		}
+	}
+	raw := openRaw(t, forkDatabase(t, "schema_fork_v172.sql"))
+	defer raw.Close()
+	if _, err := raw.Exec(`DROP TABLE kept_ahead_messages`); err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	if err := raw.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectUserStorageMigration(t.Context(), path); !errors.Is(err, ErrUserStorageMigrationSource) {
+		t.Fatalf("a source without a table no fork build skipped: %v", err)
+	}
+}
+
+// Only a source may lack what the repair adds: a finished layout must hold
+// every table.
+func TestUserStorageLayoutNeedsTheForkRepairTables(t *testing.T) {
+	db := openStorage(t, filepath.Join(t.TempDir(), "gofer.db"))
+	rows, err := db.Read().Query(`SELECT name FROM sqlite_schema WHERE type = 'table'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	present := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		present[name] = true
+	}
+	if err := requireSharedMigrationTables(t.Context(), present, CurrentSchemaVersion); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range forkRepairTables {
+		present[table] = false
+		if err := requireSharedMigrationTables(t.Context(), present, CurrentSchemaVersion); err == nil {
+			t.Errorf("a layout without %s is accepted", table)
+		}
+		present[table] = true
+	}
+}
+
+// forkRepairBlocks puts something in the way of the repair of a database the
+// fork marked with each number, after its first change, and takes it away.
+var forkRepairBlocks = map[int][2]string{
+	151: {`CREATE TABLE mcp_oauth_grants_before_166 (x)`, `DROP TABLE mcp_oauth_grants_before_166`},
+	156: {`CREATE TABLE mcp_oauth_grants_before_166 (x)`, `DROP TABLE mcp_oauth_grants_before_166`},
+	162: {`CREATE TABLE mcp_oauth_grants_before_166 (x)`, `DROP TABLE mcp_oauth_grants_before_166`},
+	163: {`CREATE TABLE mcp_oauth_grants_before_166 (x)`, `DROP TABLE mcp_oauth_grants_before_166`},
+	166: {`CREATE INDEX account_stale_uidnext ON accounts(provider)`, `DROP INDEX account_stale_uidnext`},
+	167: {`CREATE INDEX account_catch_all_domains ON accounts(provider)`, `DROP INDEX account_catch_all_domains`},
+	168: {`CREATE INDEX kept_content_failures ON accounts(provider)`, `DROP INDEX kept_content_failures`},
+	171: {`CREATE INDEX opened_messages ON accounts(provider)`, `DROP INDEX opened_messages`},
+	172: {`CREATE TABLE mail_rule_runs_v171 (x)`, `DROP TABLE mail_rule_runs_v171`},
+}
+
+// stopForkDatabaseAt upgrades the database at path, which the fork had
+// marked, until it is at version and the next step fails: the repair at the
+// last version.
+func stopForkDatabaseAt(t *testing.T, path string, marked, version int) {
+	t.Helper()
+	raw := openRaw(t, path)
+	defer raw.Close()
+	block, unblock := forkRepairBlocks[marked][0], forkRepairBlocks[marked][1]
+	if version < forkRepairVersion {
+		block, unblock = fmt.Sprintf(`CREATE TRIGGER interrupt BEFORE INSERT ON schema_version WHEN NEW.version > %d BEGIN SELECT RAISE(ABORT, 'interrupted'); END`, version), `DROP TRIGGER interrupt`
+	}
+	execFixture(t, raw, []string{block})
+	if db, err := New(path); err == nil {
+		db.Close()
+		t.Fatalf("the upgrade did not stop at %d", version)
+	}
+	if got := rawVersion(t, raw); got != version {
+		t.Fatalf("stopped at %d, want %d", got, version)
+	}
+	execFixture(t, raw, []string{unblock})
 }
