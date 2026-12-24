@@ -196,7 +196,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if r.IsError || len(accounts.Accounts) != 1 {
 		t.Fatalf("list_accounts with OAuth = %+v %s", accounts, mcpResultText(r))
 	}
-	if _, r := mcpCall[map[string]any](t, session, "send_message", map[string]any{"to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !r.IsError {
+	if _, r := mcpCall[map[string]any](t, session, "send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !r.IsError {
 		t.Fatal("sent without the scope the user left out")
 	}
 

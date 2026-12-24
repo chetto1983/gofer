@@ -108,9 +108,9 @@ func TestMCPOneBody(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
 	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
 	tools := map[string]map[string]any{
-		"send_message":     {"to": []string{"alex@example.net"}, "subject": "Lunch"},
+		"send_message":     {"from": "owner@example.com", "to": []string{"alex@example.net"}, "subject": "Lunch"},
 		"save_draft":       {"to": []string{"alex@example.net"}, "subject": "Lunch"},
-		"reply_to_message": {"message_id": id, "recipients": []string{"alex@example.net"}},
+		"reply_to_message": {"message_id": id, "from": "owner@example.com", "recipients": []string{"alex@example.net"}},
 	}
 	with := func(args map[string]any, body, html string) map[string]any {
 		out := map[string]any{"body": body, "html_body": html}

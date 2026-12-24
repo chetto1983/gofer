@@ -125,9 +125,30 @@ administrator can limit how much is kept: `get_keep_mail_locally` gives the
 most allowed (`max_level`) and whether `download_keep_mail_over_limit` is
 allowed, and the tools refuse more than that.
 
-Replies go out as the shared mailbox the message is in, and mail sent or saved
-from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in
-Gofer.
+`send_message`, `reply_to_message` and `forward_message` need `from`, the
+address the mail leaves from, so a client that shows you a call before making it
+shows that too. It is an account's own address or one of its identities, as
+`list_accounts` lists them. Letter case and spaces around it do not count. Any
+other is refused, before anything is sent, with the addresses that can send. An
+address several accounts have sends from the first of them in your order.
+
+`send_message` can also send as an address of no account or identity, if the
+mail server allows it: `through` then names the account that sends it, by its
+address. It is refused when no account that sends mail has that address, when
+two do, and when `from` belongs to another account. When several accounts have
+the `from` address, `through` says which one sends.
+
+A reply or a forward leaves from the address Gofer would choose: the one the
+message came to, the one you sent it from, or the shared mailbox it is in. When
+`from` names that one, it goes out exactly as from the web app, also from an
+address at a catch-all domain, which `list_accounts` does not show. Another
+address of the message's own account can be named instead. Any other is refused,
+and the answer says which address Gofer would use. `draft_only` changes nothing
+here. `forward_message` also needs `original_subject`, the subject of the
+message it passes on, compared as `delete_messages_for_good` compares its own.
+
+Mail sent or saved from a shared mailbox's address goes to that mailbox's Sent
+or Drafts, as in Gofer.
 
 `reply_to_message` needs `recipients`: the addresses the reply goes to, as
 `read_message` shows them, besides those the call adds in `cc`. Gofer works
@@ -189,8 +210,8 @@ limited this way:
 - sees only those mailboxes' folders, messages, unread counts, tags,
   identities and (with the account's own mailbox) calendars;
 - can move mail only between folders of those mailboxes;
-- sends, replies and saves drafts only as those mailboxes' addresses: without
-  a `from`, it sends as the first allowed account's own address, and a token
+- sends, replies and saves drafts only as those mailboxes' addresses. A draft
+  without a `from` is from the first allowed account's own address, and a token
   limited to shared mailboxes must name one;
 - cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
   `settings.manage` tools, which reach every mailbox, even if it holds those

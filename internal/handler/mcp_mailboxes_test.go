@@ -45,13 +45,13 @@ func TestMCPTokenLimitedToASharedMailbox(t *testing.T) {
 	}
 
 	// It sends only as the shared mailbox.
-	if _, isErr, _ := call("send_message", map[string]any{"to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
-		t.Fatal("sent as the person's own address by default")
+	if _, isErr, text := call("save_draft", map[string]any{"to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr || !strings.Contains(text, "say which address to send from") {
+		t.Fatalf("a draft as the person's own address by default: %v %s", isErr, text)
 	}
-	if _, isErr, _ := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
-		t.Fatal("sent as an address outside the token's mailboxes")
+	if _, isErr, text := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr || !strings.Contains(text, "may not send as owner@example.com") {
+		t.Fatalf("send as an address outside the token's mailboxes: %v %s", isErr, text)
 	}
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": "support@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."})
 	if isErr || out["from"] != "support@example.com" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
@@ -67,10 +67,10 @@ func TestMCPTokenLimitedToTheOwnMailbox(t *testing.T) {
 	if _, isErr, _ := call("read_message", map[string]any{"message_id": ticket}); !isErr {
 		t.Fatal("read a shared mailbox's message")
 	}
-	if _, isErr, _ := call("send_message", map[string]any{"from": "support@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
-		t.Fatal("sent as a shared mailbox the token may not reach")
+	if _, isErr, text := call("send_message", map[string]any{"from": "support@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr || !strings.Contains(text, "may not send as support@example.com") {
+		t.Fatalf("send as a shared mailbox the token may not reach: %v %s", isErr, text)
 	}
-	if out, isErr, text := call("send_message", map[string]any{"to": []string{"a@example.net"}, "subject": "x", "body": "y"}); isErr || out["from"] != "owner@example.com" {
+	if out, isErr, text := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); isErr || out["from"] != "owner@example.com" {
 		t.Fatalf("send as own address: %+v %s", out, text)
 	}
 }
@@ -138,8 +138,8 @@ func TestMCPLimitedTokenDoesNotDownloadOtherMailboxes(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": fmt.Sprint(hello)}},
-		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "recipients": []string{"customer@example.net"}, "body": "On it."}},
-		{"forward_message", map[string]any{"message_id": fmt.Sprint(hello), "to": []string{"sam@example.net"}, "body": "See below."}},
+		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "from": "owner@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."}},
+		{"forward_message", map[string]any{"message_id": fmt.Sprint(hello), "from": "owner@example.com", "original_subject": "Hello there", "to": []string{"sam@example.net"}, "body": "See below."}},
 	} {
 		if _, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "mailbox") {
 			t.Fatalf("%s of a message outside the token's mailboxes: %s", try.tool, text)
@@ -159,7 +159,7 @@ func TestMCPLimitedTokenCannotUseOtherMailboxesDrafts(t *testing.T) {
 	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-drafts", InternetMessageID: "<plan@example.com>", FromEmail: "owner@example.com", Subject: "Team plan", Snippet: "Draft of the plan", ToRecipients: []storage.Recipient{{Email: "sam@example.net"}}}); err != nil {
 		t.Fatal(err)
 	}
-	message := map[string]any{"account_id": "victim-account", "from": "support@example.com", "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours", "draft_id": "<plan@example.com>"}
+	message := map[string]any{"from": "support@example.com", "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours", "draft_id": "<plan@example.com>"}
 	for _, tool := range []string{"save_draft", "send_message"} {
 		if _, isErr, text := call(tool, message); !isErr || !strings.Contains(text, "mailbox") {
 			t.Fatalf("%s over a draft outside the token's mailboxes: %s", tool, text)

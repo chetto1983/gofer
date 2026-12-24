@@ -113,8 +113,9 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 
 // mcpSeededOverrides are the seeded arguments that differ by tool: a
 // shared mailbox's tools take its address, and its From address; the send
-// tools take recipients (a reply, the ones it answers); mark_messages takes
-// a change, and delete_messages_for_good the message's subject; add_account
+// tools take the address they send from, recipients (a reply, the ones it
+// answers) and, to forward, the message's subject; mark_messages takes a
+// change, and delete_messages_for_good the message's subject; add_account
 // takes a login it does not test.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
@@ -122,10 +123,12 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 		return map[string]any{"email": "support@example.com"}
 	case "set_shared_identity_enabled":
 		return map[string]any{"identity_id": settings["shared_identity_id"]}
-	case "send_message", "forward_message":
-		return map[string]any{"to": []string{"sam@example.com"}}
+	case "send_message":
+		return map[string]any{"from": settings["address"], "through": settings["address"], "to": []string{"sam@example.com"}}
+	case "forward_message":
+		return map[string]any{"from": settings["address"], "original_subject": "Lunch on Friday?", "to": []string{"sam@example.com"}}
 	case "reply_to_message":
-		return map[string]any{"recipients": []string{"alex@example.com"}}
+		return map[string]any{"from": settings["address"], "recipients": []string{"alex@example.com"}}
 	case "mark_messages":
 		return map[string]any{"read": true}
 	case "delete_messages_for_good":
@@ -204,6 +207,7 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 			prefix := "t" + strings.ReplaceAll(tool.Name, "_", "")
 			mailbox := f.seedMailbox(t, managedMCPAlex, prefix, prefix+"@example.org", "Lunch on Friday?")
 			settings := f.seedSettings(t, alex, managedMCPAlex, mailbox)
+			settings["address"] = prefix + "@example.org"
 			log.take()
 			for _, pass := range []string{"placeholders", "seeded"} {
 				args := mcpPlaceholderArgs(t, tool)

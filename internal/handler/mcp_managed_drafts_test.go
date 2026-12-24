@@ -141,9 +141,10 @@ func TestManagedMCPSaveDraftRacesAQueuedSend(t *testing.T) {
 	}
 }
 
-// In a user's own store too, a message that names no account goes out from
-// the first account that can send, past Local folders and a calendar account.
-// Named, either is refused before anything is queued, and the error says so.
+// In a user's own store too, a draft that names no address is from the first
+// account that can send, past Local folders and a calendar account. That
+// account's address sends nothing, as from or as through, and the error says
+// so.
 func TestManagedMCPSendsFromAnAccountThatCanSend(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
@@ -151,7 +152,7 @@ func TestManagedMCPSendsFromAnAccountThatCanSend(t *testing.T) {
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
 		for _, insert := range []string{
 			`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('alex-local', ?, 'local', '', 'Local folders', '', -2)`,
-			`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('alex-family', ?, 'dav', '', 'Family calendar', 'alex', -1)`,
+			`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('alex-family', ?, 'dav', 'family@example.org', 'Family calendar', 'alex', -1)`,
 		} {
 			if _, err := db.Write().ExecContext(t.Context(), insert, managedMCPAlex); err != nil {
 				return err
@@ -164,18 +165,20 @@ func TestManagedMCPSendsFromAnAccountThatCanSend(t *testing.T) {
 		return err
 	})
 	message := map[string]any{"to": []string{"blake@example.com"}, "subject": "Lunch on Friday?", "body": "Are you free?"}
-	out, result := mcpCall[mcpSendOut](t, alex, "send_message", message)
-	if result.IsError || out.From != "me@example.org" || out.SendID == "" {
-		t.Fatalf("send without an account: %+v %s", out, mcpResultText(result))
+	if out, result := mcpCall[mcpSendOut](t, alex, "save_draft", message); result.IsError || out.From != "me@example.org" {
+		t.Fatalf("draft without an account: %+v %s", out, mcpResultText(result))
 	}
-	for _, id := range []string{"alex-local", "alex-family"} {
-		message["account_id"] = id
-		_, result := mcpCall[mcpSendOut](t, alex, "send_message", message)
+	out, result := mcpCall[mcpSendOut](t, alex, "send_message", mcpWith(message, "from", "me@example.org"))
+	if result.IsError || out.From != "me@example.org" || out.SendID == "" {
+		t.Fatalf("send: %+v %s", out, mcpResultText(result))
+	}
+	for from, through := range map[string]string{"family@example.org": "", "blake@example.com": "family@example.org"} {
+		_, result := mcpCall[mcpSendOut](t, alex, "send_message", mcpWith(mcpWith(message, "from", from), "through", through))
 		if !result.IsError {
-			t.Fatalf("sent from %s", id)
+			t.Fatalf("sent from %s through %q", from, through)
 		}
-		if effect, reason := mcpNotSentEffect(t, "send_message", mcpResultText(result)); effect != "none" || !strings.Contains(reason, "no address to send from") {
-			t.Errorf("send from %s: effect %q, %s", id, effect, reason)
+		if effect, reason := mcpNotSentEffect(t, "send_message", mcpResultText(result)); effect != "none" || !strings.Contains(reason, `"me@example.org"`) || strings.Contains(reason, "family") {
+			t.Errorf("send from %s through %q: effect %q, %s", from, through, effect, reason)
 		}
 	}
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {

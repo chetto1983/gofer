@@ -43,13 +43,13 @@ func TestMCPSendSaysWhenNothingWentOut(t *testing.T) {
 		tool, why string
 		args      map[string]any
 	}{
-		{"send_message", "before the call is read", map[string]any{"to": to, "body": "Noon?", "html_body": "<p>One?</p>"}},
-		{"send_message", "by the tool", map[string]any{"account_id": "nobody", "to": to, "body": "Noon?"}},
-		{"send_message", "by the compose form", map[string]any{"to": []string{"not an address"}, "body": "Noon?"}},
-		{"send_message", "by the schedule form", map[string]any{"to": to, "body": "Noon?", "send_at": "2020-12-01T10:00:00Z"}},
+		{"send_message", "before the call is read", map[string]any{"from": "owner@example.com", "to": to, "body": "Noon?", "html_body": "<p>One?</p>"}},
+		{"send_message", "by the tool", map[string]any{"from": "nobody@example.org", "to": to, "body": "Noon?"}},
+		{"send_message", "by the compose form", map[string]any{"from": "owner@example.com", "to": []string{"not an address"}, "body": "Noon?"}},
+		{"send_message", "by the schedule form", map[string]any{"from": "owner@example.com", "to": to, "body": "Noon?", "send_at": "2020-12-01T10:00:00Z"}},
 		{"reply_to_message", "for a missing argument", map[string]any{"message_id": "1", "body": "Yes"}},
-		{"reply_to_message", "by the tool", map[string]any{"message_id": "999999", "recipients": to, "body": "Yes"}},
-		{"forward_message", "by the tool", map[string]any{"message_id": "999999", "to": to}},
+		{"reply_to_message", "by the tool", map[string]any{"message_id": "999999", "from": "owner@example.com", "recipients": to, "body": "Yes"}},
+		{"forward_message", "by the tool", map[string]any{"message_id": "999999", "from": "owner@example.com", "original_subject": "Lunch", "to": to}},
 	} {
 		if got, message := effect(c.tool, c.args); got != "none" || message == "" {
 			t.Errorf("%s refused %s: effect %q, message %q", c.tool, c.why, got, message)
@@ -59,7 +59,7 @@ func TestMCPSendSaysWhenNothingWentOut(t *testing.T) {
 	if _, err := db.Write().Exec(`CREATE TRIGGER full BEFORE INSERT ON outgoing_sends BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if got, message := effect("send_message", map[string]any{"to": to, "body": "Noon?"}); got != "" {
+	if got, message := effect("send_message", map[string]any{"from": "owner@example.com", "to": to, "body": "Noon?"}); got != "" {
 		t.Errorf("a failure while the message is queued has effect %q: %s", got, message)
 	}
 }
