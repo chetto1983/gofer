@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -18,6 +19,10 @@ const (
 	MessageMutationMove    = "move"
 	MessageMutationDelete  = "delete"
 )
+
+// ErrMessageElsewhere is a change to a message that is not where the change
+// takes it from: it was moved or deleted since it was looked up.
+var ErrMessageElsewhere = errors.New("message is not in the folder any more")
 
 const (
 	MessageMutationProviderGmail   = "gmail"
@@ -83,13 +88,20 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 	if folderID == "" {
 		return fmt.Errorf("delete source folder is required")
 	}
-	tx, err := db.Write().BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	refreshFolders := map[string]struct{}{}
-	var localDeleted []int64
+	return db.permanentlyDeleteAndQueue(ctx, func(tx *sql.Tx, deleted *permanentDeletes) error {
+		return permanentlyDeleteMessagesTx(ctx, tx, messageIDs, folderID, userID, deleted)
+	})
+}
+
+// permanentDeletes is what the deletes of one transaction leave to do: the
+// folders to count again, and the messages of Local folders, which go for good
+// with their last folder.
+type permanentDeletes struct {
+	refreshFolders map[string]struct{}
+	localDeleted   []int64
+}
+
+func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []int64, folderID, userID string, deleted *permanentDeletes) error {
 	for _, messageID := range messageIDs {
 		var accountID, provider string
 		var sourceUIDValidity int64
@@ -115,8 +127,8 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 			if _, err := tx.ExecContext(ctx, `DELETE FROM message_folder_state WHERE message_id = ? AND folder_id = ?`, messageID, folderID); err != nil {
 				return fmt.Errorf("delete local message %d: %w", messageID, err)
 			}
-			refreshFolders[folderID] = struct{}{}
-			localDeleted = append(localDeleted, messageID)
+			deleted.refreshFolders[folderID] = struct{}{}
+			deleted.localDeleted = append(deleted.localDeleted, messageID)
 			continue
 		}
 		// Each copy has its own delete; deleting the other copy of mail sent
@@ -159,7 +171,7 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 			if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state SET is_deleted = 1, synced_at = CURRENT_TIMESTAMP WHERE message_id = ? AND folder_id = ?`, messageID, folderID); err != nil {
 				return err
 			}
-			refreshFolders[folderID] = struct{}{}
+			deleted.refreshFolders[folderID] = struct{}{}
 		} else {
 			// Deleting a copy leaves the message's other copies. Copies
 			// recorded in the same folder go with it.
@@ -175,7 +187,7 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 					rows.Close()
 					return err
 				}
-				refreshFolders[affectedFolderID] = struct{}{}
+				deleted.refreshFolders[affectedFolderID] = struct{}{}
 			}
 			if err := rows.Close(); err != nil {
 				return err
@@ -185,13 +197,28 @@ func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs 
 			}
 		}
 	}
-	if err := db.deleteFolderlessMessagesTx(ctx, tx, localDeleted); err != nil {
+	return nil
+}
+
+// permanentlyDeleteAndQueue runs the deletes in one transaction: all of them
+// are made, or none.
+func (db *DB) permanentlyDeleteAndQueue(ctx context.Context, run func(*sql.Tx, *permanentDeletes) error) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	deleted := &permanentDeletes{refreshFolders: map[string]struct{}{}}
+	if err := run(tx, deleted); err != nil {
+		return err
+	}
+	if err := db.deleteFolderlessMessagesTx(ctx, tx, deleted.localDeleted); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	for affectedFolderID := range refreshFolders {
+	for affectedFolderID := range deleted.refreshFolders {
 		_, _ = db.RefreshFolderUnreadCount(ctx, affectedFolderID)
 		_ = db.RefreshFolderThreadState(ctx, affectedFolderID)
 	}
@@ -225,7 +252,7 @@ type MessageMove struct {
 }
 
 // MoveMessageGroupsAndQueueForUser makes every move or none. A message no
-// longer in its source folder is sql.ErrNoRows.
+// longer in its source folder is ErrMessageElsewhere.
 func (db *DB) MoveMessageGroupsAndQueueForUser(ctx context.Context, moves []MessageMove, userID string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -315,6 +342,9 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		}
 		if err := tx.QueryRowContext(ctx, messageQuery, messageArgs...).
 			Scan(&accountID, &provider, &isRead, &isStarred); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				err = fmt.Errorf("%w: %w", ErrMessageElsewhere, err)
+			}
 			return nil, fmt.Errorf("load message %d in source folder: %w", messageID, err)
 		}
 		if accountID != destinationAccountID {

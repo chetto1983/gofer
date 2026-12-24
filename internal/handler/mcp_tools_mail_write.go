@@ -148,6 +148,10 @@ func (h *Handler) mcpChange(ctx context.Context, path string, payload messageBul
 	if err != nil {
 		return mcpChangeOut{}, err
 	}
+	var refused deleteRefused
+	if resp.Status == http.StatusConflict && resp.Decode(&refused) == nil {
+		return mcpChangeOut{}, refused.err()
+	}
 	if err := resp.Err(); err != nil {
 		return mcpChangeOut{}, err
 	}

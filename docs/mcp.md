@@ -78,14 +78,18 @@ contact and removing an account need `confirm: true`, so a client asks you
 first. Each call is logged with the token's name. A client is shown only the
 tools its token's scopes allow.
 
-`delete_messages` only moves mail to Trash. When a message is already in Trash,
-or its mailbox has no Trash, it refuses the whole call and moves nothing.
+`delete_messages` only moves mail to Trash. When a message, or one copy of it,
+is already in Trash, or its mailbox has no Trash, it refuses the whole call and
+moves nothing.
+
 `delete_messages_for_good` cannot be undone, so it takes the subject of each
 message beside its ID, up to 20 messages at a time: a client that shows you a
-call before making it shows which mail goes. Gofer refuses the whole call,
-deletes nothing and answers with the real subjects when one differs. Spacing
+call before making it shows which mail goes. When a subject differs, Gofer
+refuses the whole call, deletes nothing and answers with the real one. Spacing
 does not count, letter case does, and a message without a subject is named
-`(no subject)`.
+`(no subject)`. Every copy of a message goes, such as the ones in Sent and the
+Inbox of mail you sent yourself, so a token limited to some mailboxes is refused
+when a copy is in another.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and

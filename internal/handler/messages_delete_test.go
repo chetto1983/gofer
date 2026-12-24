@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -36,8 +37,8 @@ func TestDeleteTrashOnlyNeverDeletes(t *testing.T) {
 			t.Fatalf("%q: status %d %s, the message is in %v", options, rec.Code, rec.Body, mcpInFolders(t, db, id))
 		}
 		rec := trashOnly(h, options, id)
-		var refused messagesNotTrashed
-		if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || rec.Code != http.StatusConflict || !slices.Equal(refused.InTrash, []string{id}) {
+		var refused deleteRefused
+		if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || rec.Code != http.StatusConflict || fmt.Sprint(refused.InTrash) != "["+id+"]" {
 			t.Fatalf("%q again: status %d %s", options, rec.Code, rec.Body)
 		}
 		if mcpInFolders(t, db, id)[0] != "own-trash" || mcpQueued(t, db, storage.MessageMutationDelete) != 0 {
@@ -46,27 +47,31 @@ func TestDeleteTrashOnlyNeverDeletes(t *testing.T) {
 	}
 }
 
-// A message that reaches Trash after it was judged stays there, and the
-// others of the call stay where they were.
+// A message that moves after it was looked up stays where it went, in Trash or
+// elsewhere, and the others of the call stay where they were.
 func TestTrashOnlyMessageThatMovesMeanwhile(t *testing.T) {
 	h, db, ticket, call := mcpWriteSession(t, MCPScopeMailOrganize)
-	lunch, report := mcpSaveSubject(t, db, "own-inbox", "Lunch on Friday?"), mcpSaveSubject(t, db, "own-inbox", "The report")
-	req := ownerRequest(httptest.NewRequest(http.MethodPost, "/api/messages/delete", nil))
-	judged, err := h.resolveOwnedMessageTargets(req.Context(), []messageBulkTarget{{ID: ticket}, {ID: lunch}, {ID: report}}, "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, isErr, text := call("move_messages", map[string]any{"message_ids": []string{report}, "folder_id": "own-trash"}); isErr {
-		t.Fatal(text)
-	}
-	rec := httptest.NewRecorder()
-	h.moveMessagesToTrash(req.Context(), rec, req, judged)
-	var refused messagesNotTrashed
-	if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || rec.Code != http.StatusConflict || !refused.Changed {
-		t.Fatalf("status %d %s", rec.Code, rec.Body)
-	}
-	if got := mcpInFolders(t, db, ticket, lunch, report); !slices.Equal(got, []string{"support-inbox", "own-inbox", "own-trash"}) || mcpQueued(t, db, storage.MessageMutationDelete) != 0 {
-		t.Fatalf("the messages are in %v", got)
+	for _, destination := range []string{"own-trash", "own-sent"} {
+		t.Run(destination, func(t *testing.T) {
+			lunch, report := mcpSaveSubject(t, db, "own-inbox", "Lunch on Friday?"), mcpSaveSubject(t, db, "own-inbox", "The report")
+			req := ownerRequest(httptest.NewRequest(http.MethodPost, "/api/messages/delete", nil))
+			judged, err := h.resolveOwnedMessageTargets(req.Context(), []messageBulkTarget{{ID: ticket}, {ID: lunch}, {ID: report}}, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, isErr, text := call("move_messages", map[string]any{"message_ids": []string{report}, "folder_id": destination}); isErr {
+				t.Fatal(text)
+			}
+			rec := httptest.NewRecorder()
+			h.moveMessagesToTrash(req.Context(), rec, req, judged)
+			var refused deleteRefused
+			if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || rec.Code != http.StatusConflict || refused.Changed != (destination == "own-sent") {
+				t.Fatalf("status %d %s", rec.Code, rec.Body)
+			}
+			if got := mcpInFolders(t, db, ticket, lunch, report); !slices.Equal(got, []string{"support-inbox", "own-inbox", destination}) || mcpQueued(t, db, storage.MessageMutationDelete) != 0 {
+				t.Fatalf("the messages are in %v", got)
+			}
+		})
 	}
 }
 

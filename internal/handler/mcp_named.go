@@ -37,17 +37,18 @@ func mcpShownSubject(stored string) string {
 	return i18n.NoSubject
 }
 
-// mcpNamesList writes names for a refusal as a JSON array, to be copied into
-// the next call. Characters that show as nothing are escaped, or the client
-// could not tell why its value was refused.
-func mcpNamesList(names []string) string {
-	var list bytes.Buffer
-	enc := json.NewEncoder(&list)
+// mcpQuotedName writes a name for a refusal as a JSON string, to be copied into
+// the next call. Characters that show as nothing, or only change how the one
+// before them looks, are escaped, or the client could not tell why its value
+// was refused.
+func mcpQuotedName(name string) string {
+	var quoted bytes.Buffer
+	enc := json.NewEncoder(&quoted)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(names) // strings always encode
+	_ = enc.Encode(name) // a string always encodes
 	var b strings.Builder
-	for _, r := range strings.TrimSpace(list.String()) {
-		if !unicode.Is(unicode.Cf, r) {
+	for _, r := range strings.TrimSpace(quoted.String()) {
+		if !unicode.In(r, unicode.Cf, unicode.Variation_Selector) {
 			b.WriteRune(r)
 			continue
 		}

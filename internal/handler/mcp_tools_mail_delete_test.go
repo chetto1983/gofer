@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -38,14 +37,14 @@ func mcpSaveSubject(t *testing.T, db *storage.DB, folderID, subject string) stri
 	return strconv.FormatInt(id, 10)
 }
 
-// mcpInFolders is the folder that shows each message, "" for one that none
-// shows.
+// mcpInFolders is the folder that shows each message, or several with commas,
+// "" for one that none shows.
 func mcpInFolders(t *testing.T, db *storage.DB, ids ...string) []string {
 	t.Helper()
 	var out []string
 	for _, id := range ids {
 		var folder string
-		if err := db.Read().QueryRowContext(t.Context(), `SELECT COALESCE(GROUP_CONCAT(folder_id), '') FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, id).Scan(&folder); err != nil {
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT COALESCE(GROUP_CONCAT(folder_id), '') FROM (SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0 ORDER BY folder_id)`, id).Scan(&folder); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, folder)
@@ -112,8 +111,8 @@ func TestMCPDeleteMessagesOnlyMovesToTrash(t *testing.T) {
 			t.Fatalf("%s: mail went from %v to %v, %d deletions queued", name, before, after, deletions)
 		}
 	}
-	refused("in Trash", []string{lunch}, "delete_messages_for_good", lunch, "in Trash")
-	refused("in a shared mailbox's Trash", []string{ticket}, "delete_messages_for_good", ticket, "in Trash")
+	refused("in Trash", []string{lunch}, "delete_messages_for_good", lunch, "In Trash")
+	refused("in a shared mailbox's Trash", []string{ticket}, "delete_messages_for_good", ticket, "In Trash")
 	refused("the first in Trash", []string{lunch, report}, "delete_messages_for_good", lunch)
 	refused("the last in Trash", []string{report, lunch}, "delete_messages_for_good", lunch)
 	refused("one that is not there", []string{report, "987654"})
@@ -208,8 +207,8 @@ func TestMCPDeleteForGoodTakesTwenty(t *testing.T) {
 }
 
 // Anything but the real subjects, in order, refuses the whole call and
-// deletes nothing. When the ids are good, the answer holds the real subjects
-// in their order, so that the next call can be right.
+// deletes nothing. When the ids are good, the answer holds the real subject of
+// each message that was misnamed, so that the next call can be right.
 func TestMCPDeleteForGoodRefusesOtherSubjects(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailOrganize)
 	offer, report := mcpSaveSubject(t, db, "own-inbox", "Offer, revised"), mcpSaveSubject(t, db, "own-trash", "The \"report\"\nfor May")
@@ -219,10 +218,10 @@ func TestMCPDeleteForGoodRefusesOtherSubjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strconv.FormatInt(secretID, 10)
+	one, other := `message `+offer+`: "Offer, revised"`, `message `+report+`: "The \"report\" for May"`
+	both := one + "; " + other
 	const (
 		subject   = "Offer, revised"
-		one       = `["Offer, revised"]`
-		both      = `["Offer, revised","The \"report\" for May"]`
 		notThere  = "no message with that ID"
 		notTwice  = "twice"
 		notNumber = "not a message ID"
@@ -236,12 +235,12 @@ func TestMCPDeleteForGoodRefusesOtherSubjects(t *testing.T) {
 		{"another subject", []string{offer}, []string{"Lunch on Friday?"}, one},
 		{"a part of it", []string{offer}, []string{"Offer"}, one},
 		{"swapped", []string{offer, report}, []string{`The "report" for May`, subject}, both},
-		{"one right, one wrong", []string{offer, report}, []string{subject, "Report"}, both},
+		{"one right, one wrong", []string{offer, report}, []string{subject, "Report"}, other},
 		{"one missing", []string{offer, report}, []string{subject}, both},
 		{"one too many", []string{offer}, []string{subject, subject}, one},
 		{"no subjects", []string{offer}, []string{}, one},
-		{"an empty name for no subject", []string{blank}, []string{""}, `["(no subject)"]`},
-		{"without the invisible character", []string{hidden}, []string{"Invoice <1>"}, `["In\u200bvoice <1>"]`},
+		{"an empty name for no subject", []string{blank}, []string{""}, `"(no subject)"`},
+		{"without the invisible character", []string{hidden}, []string{"Invoice <1>"}, `"In\u200bvoice <1>"`},
 		{"with an invisible character", []string{offer}, []string{"Offer,\u200b revised"}, one},
 		{"a blank id", []string{offer, " "}, []string{subject, subject}, notNumber},
 		{"a repeated id", []string{offer, offer}, []string{subject, subject}, notTwice},
@@ -260,6 +259,9 @@ func TestMCPDeleteForGoodRefusesOtherSubjects(t *testing.T) {
 			if !isErr || !strings.Contains(text, tc.want) {
 				t.Errorf("want a refusal with %s, got %v %s", tc.want, isErr, text)
 			}
+			if tc.name == "one right, one wrong" && strings.Contains(text, one) {
+				t.Errorf("the answer names the message that was right: %s", text)
+			}
 			if strings.Contains(text, "Not yours") {
 				t.Errorf("the answer names another person's mail: %s", text)
 			}
@@ -275,20 +277,27 @@ func TestMCPDeleteForGoodRefusesOtherSubjects(t *testing.T) {
 	}
 }
 
-// Every real subject comes back whole, however long: a refusal cut short
-// could not be answered.
-func TestMCPDeleteForGoodNamesLongSubjectsWhole(t *testing.T) {
+// The answer names only the messages whose subject differs, so that one wrong
+// subject among 20 long ones is not lost in a client that cuts long errors.
+func TestMCPDeleteForGoodNamesOnlyTheWrongOnes(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailOrganize)
 	var ids, subjects []string
 	for i := range 20 {
 		subject := strconv.Itoa(i) + mcpLongSubject
 		ids, subjects = append(ids, mcpSaveSubject(t, db, "own-inbox", subject)), append(subjects, subject)
 	}
-	wrong := append(slices.Clone(subjects[:19]), strings.ToLower(subjects[19]))
+	wrong := slices.Clone(subjects)
+	wrong[19] = strings.ToLower(wrong[19])
 	_, isErr, text := call("delete_messages_for_good", map[string]any{"message_ids": ids, "subjects": wrong})
-	want, _ := json.Marshal(subjects)
-	if !isErr || !strings.Contains(text, string(want)) {
-		t.Fatalf("the refusal of 20 long subjects is %d bytes, want them all: %.200s", len(text), text)
+	if !isErr || len(text) > 1500 || !strings.Contains(text, `message `+ids[19]+`: "`+subjects[19]+`"`) {
+		t.Fatalf("one wrong subject of 20: %d bytes: %.300s", len(text), text)
+	}
+	// Without a subject for each, which one is wrong is not known.
+	_, isErr, text = call("delete_messages_for_good", map[string]any{"message_ids": ids, "subjects": subjects[1:]})
+	for i, id := range ids {
+		if !isErr || !strings.Contains(text, `message `+id+`: "`+subjects[i]+`"`) {
+			t.Fatalf("19 subjects for 20 messages: the answer lacks message %s", id)
+		}
 	}
 	if got := mcpInFolders(t, db, ids...); slices.Contains(got, "") {
 		t.Fatalf("a refused call deleted mail: %v", got)
