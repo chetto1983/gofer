@@ -8,7 +8,6 @@ import (
 	"testing"
 	"unicode"
 
-	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -16,7 +15,6 @@ import (
 
 func TestMCPManageAccounts(t *testing.T) {
 	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts, MCPScopeMailRead}})
 	if err != nil {
 		t.Fatal(err)
@@ -131,8 +129,7 @@ func TestMCPAccountToolsNameEveryConnectionSecurity(t *testing.T) {
 // so it follows the same rules: an account type the person may not add is
 // not tested at all, and the answer says why.
 func TestMCPConnectionTestFollowsTheWizardsRules(t *testing.T) {
-	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
+	_, db, srv := mcpTestServer(t)
 	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts}})
 	if err != nil {
 		t.Fatal(err)
