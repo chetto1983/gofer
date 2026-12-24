@@ -15,11 +15,12 @@ import (
 
 // deleteRefused is why moveMessagesToTrash or deleteMailboxCopies changed
 // nothing: the messages that have a copy in Trash already or no Trash to go to,
-// or, with Changed, that one was moved or deleted while the request ran, or the
+// or are Waiting to be sent, or, with Changed, that one was moved or deleted while the request ran, or the
 // one that is still Syncing.
 type deleteRefused struct {
 	InTrash []int64 `json:"in_trash,omitempty"`
 	NoTrash []int64 `json:"no_trash,omitempty"`
+	Waiting []int64 `json:"waiting,omitempty"`
 	Changed bool    `json:"changed,omitempty"`
 	Syncing int64   `json:"syncing,omitempty"`
 }
@@ -39,6 +40,9 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 	groups := map[route][]int64{}
 	// Two messages of one conversation, both named, bring each other along.
 	taken := map[int64]bool{}
+	if h.refuseWaitingSends(ctx, w, r, targets) {
+		return
+	}
 	for _, target := range targets {
 		named, err := strconv.ParseInt(target.Target.ID, 10, 64)
 		var copies []storage.MessageCopy
@@ -114,6 +118,9 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 // target without a mailbox is a bad request, and one that is gone from its
 // mailbox meanwhile or still being synced is refused with 409 and deleteRefused.
 func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget, mailboxes map[string]string) {
+	if h.refuseWaitingSends(ctx, w, r, targets) {
+		return
+	}
 	messages := make([]storage.MailboxMessage, 0, len(targets))
 	for _, target := range targets {
 		mailbox, ok := mailboxes[target.Target.ID]
@@ -147,6 +154,31 @@ func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]int{"updated": len(messages)})
+}
+
+// refuseWaitingSends answers the request, and reports that it did, when a
+// message of targets is waiting to be sent: deleting it would leave the send
+// in place.
+func (h *Handler) refuseWaitingSends(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget) bool {
+	var refused deleteRefused
+	for _, target := range targets {
+		for _, info := range target.Infos {
+			waiting, err := h.db.MessageWaitingToSend(ctx, info.MessageID)
+			if err != nil {
+				log.Printf("delete: %v", err)
+				http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_message"), http.StatusInternalServerError)
+				return true
+			}
+			if waiting && !slices.Contains(refused.Waiting, info.MessageID) {
+				refused.Waiting = append(refused.Waiting, info.MessageID)
+			}
+		}
+	}
+	if len(refused.Waiting) == 0 {
+		return false
+	}
+	writeDeleteRefused(w, refused)
+	return true
 }
 
 func writeDeleteRefused(w http.ResponseWriter, refused deleteRefused) {

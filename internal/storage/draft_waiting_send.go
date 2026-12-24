@@ -35,3 +35,15 @@ func refuseWaitingSendTx(ctx context.Context, tx *sql.Tx, draft DraftMessageInpu
 	}
 	return DraftWaitingToSendError{SendID: sendID}
 }
+
+// MessageWaitingToSend reports whether the message has a send waiting or
+// under way. That send goes out wherever the message is moved.
+func (db *DB) MessageWaitingToSend(ctx context.Context, messageID int64) (bool, error) {
+	var waiting bool
+	err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM outgoing_sends WHERE message_id = ? AND status IN (?, ?))`,
+		messageID, OutgoingSendPending, OutgoingSendSending).Scan(&waiting)
+	if err != nil {
+		return false, fmt.Errorf("check the message's sending: %w", err)
+	}
+	return waiting, nil
+}

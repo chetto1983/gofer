@@ -168,6 +168,12 @@ var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_mess
 	"delete_folder": true, "empty_folder": true, "mark_folder_read": true, "discard_draft": true,
 	"delete_identity": true, "delete_signature": true, "remove_account": true}
 
+// mcpMisnamed is, for each deletion that names what it deletes, one of its
+// naming arguments. Given a wrong value it answers with the real one, which it
+// can only have read from the user's own store, and reaches no route.
+var mcpMisnamed = map[string]string{"delete_folder": "folder", "empty_folder": "folder", "mark_folder_read": "account",
+	"discard_draft": "subject", "delete_identity": "email", "delete_signature": "name", "remove_account": "account"}
+
 // mcpSeededArgs puts the IDs of what seedMailbox and seedSettings made in
 // the arguments a tool takes by these names, and confirms what asks for it,
 // so the call reaches the route behind the tool.
@@ -225,10 +231,16 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 			settings := f.seedSettings(t, alex, managedMCPAlex, mailbox)
 			settings["address"] = prefix + "@example.org"
 			log.take()
-			for _, pass := range []string{"placeholders", "seeded"} {
+			for _, pass := range []string{"placeholders", "misnamed", "seeded"} {
 				args := mcpPlaceholderArgs(t, tool)
-				if pass == "seeded" {
+				if pass != "placeholders" {
 					mcpSeededArgs(t, args, tool, mailbox, prefix+"-calendar", settings)
+				}
+				if pass == "misnamed" {
+					if mcpMisnamed[tool.Name] == "" {
+						continue
+					}
+					args[mcpMisnamed[tool.Name]] = "Another"
 				}
 				result, err := alex.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
 				if err != nil {
@@ -237,6 +249,9 @@ func TestManagedMCPEveryToolAnswersForAnAuraToken(t *testing.T) {
 				text := mcpResultText(result)
 				requests, missing := log.take()
 				t.Logf("%s (#%d): error %v: %.300s; requests %v", pass, i, result.IsError, text, requests)
+				if pass == "misnamed" && (!strings.Contains(text, "which is ") || len(requests) > 0) {
+					t.Errorf("misnamed: %s; requests %v", text, requests)
+				}
 				for _, broken := range mcpToolBroken {
 					if strings.Contains(text, broken) {
 						t.Errorf("%s: answers %q", pass, text)

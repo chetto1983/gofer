@@ -352,7 +352,7 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "not allowed", "Inbox")
 		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "not allowed", "Trash")
 		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "not allowed", "Monday")
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x"}, "delete_messages", "Monday")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x"}, "internet_message_id", "Monday")
 	})
 }
 
@@ -419,39 +419,5 @@ func TestMCPTagIsNamedWithItsAccount(t *testing.T) {
 	}
 	if _, isErr, text := call("delete_tag", map[string]any{"tag_id": o.tagID, "name": "Invoices 2025", "account": "me@gmail.example", "confirm": true}); isErr {
 		t.Fatalf("by its own account: %s", text)
-	}
-}
-
-// A listed draft has a message ID and no draft ID: discard_draft says so, and
-// delete_messages takes it to Trash.
-func TestMCPListedDraftGoesToTrashWithDeleteMessages(t *testing.T) {
-	_, db, _, call := mcpWriteSession(t, MCPScopeMailRead, MCPScopeMailSend, MCPScopeMailOrganize)
-	saved, isErr, text := call("save_draft", map[string]any{"subject": "Plan for Friday", "body": "See you."})
-	if isErr {
-		t.Fatalf("save_draft: %s", text)
-	}
-	listed, isErr, text := call("list_messages", map[string]any{"folder_id": "own-drafts"})
-	if isErr {
-		t.Fatalf("list_messages: %s", text)
-	}
-	id := listed["messages"].([]any)[0].(map[string]any)["id"].(string)
-	if id == saved["draft_id"] {
-		t.Fatalf("the listed ID is the draft's: %s", id)
-	}
-	_, isErr, text = call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": id, "subject": "Plan for Friday"})
-	if !isErr || !strings.Contains(text, "not a message's ID") || !strings.Contains(text, "delete_messages") {
-		t.Fatalf("discard_draft with a message ID: %v %s", isErr, text)
-	}
-	if got := mcpInFolders(t, db, id); got[0] != "own-drafts" {
-		t.Fatalf("a refused call left the draft in %q", got[0])
-	}
-	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{id}}); isErr {
-		t.Fatalf("delete_messages: %s", text)
-	}
-	if got := mcpInFolders(t, db, id); got[0] != "own-trash" {
-		t.Fatalf("the draft is in %q, want own-trash", got[0])
-	}
-	if moves := mcpQueued(t, db, storage.MessageMutationMove); moves != 1 {
-		t.Fatalf("%d moves queued for the mail server, want 1", moves)
 	}
 }

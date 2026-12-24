@@ -68,13 +68,13 @@ type mcpDeleteAccountIn struct {
 
 type mcpDiscardDraftIn struct {
 	AccountID string `json:"account_id"`
-	DraftID   string `json:"draft_id" jsonschema:"the draft ID that save_draft returned, not a message's ID"`
+	DraftID   string `json:"draft_id" jsonschema:"the draft ID that save_draft returned, or the draft's internet_message_id as read_message shows it, not a message's ID"`
 	Subject   string `json:"subject" jsonschema:"the draft's subject, as list_messages or read_message shows it; (no subject) for a draft without one. The call is refused if it differs"`
 }
 
-// The listing tools give a draft's message ID and no draft ID, so a client
-// that only listed it is told what does take it away.
-var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: draft_id is the one save_draft gave, not a message's ID. A draft known only from list_messages goes to Trash with delete_messages")
+// The listing tools give a draft's message ID, which is not its draft ID, so a
+// client that only listed it is told where to read that one.
+var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: draft_id is the one save_draft gave, or the draft's internet_message_id as read_message shows it, not a message's ID")
 
 // mcpCheckName refuses given unless it names real, what argument says of what.
 func mcpCheckName(argument, what, given, real string) error {

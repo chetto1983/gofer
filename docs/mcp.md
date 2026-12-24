@@ -107,6 +107,11 @@ when the one to move is in another mailbox. With `thread` it also takes the
 conversation's messages that are in the same folder as the one named. Those in
 other folders, such as Sent or Trash, stay there.
 
+Both refuse, as a whole, a call with a message that is waiting to be sent, such
+as one scheduled with `send_at`: moving or deleting it would not stop the
+sending. `discard_draft` does, and removes the draft. Its `draft_id` is the one
+`save_draft` gave, or the `internet_message_id` that `read_message` shows.
+
 `delete_messages_for_good` cannot be undone, so it takes the subject of each
 message beside its ID, up to 20 messages at a time: a client that shows you a
 call before making it shows which mail goes. When a subject differs, Gofer
