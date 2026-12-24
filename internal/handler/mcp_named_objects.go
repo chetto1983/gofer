@@ -17,9 +17,10 @@ import (
 // that lists it shows it, and only once the object is known to be the caller's
 // to see, so that a refusal can repeat it.
 
-// mcpFolderNameIn names the folder of a call, beside its folder_id.
+// mcpFolderNameIn names the folder of a call, beside its folder_id, by its
+// place: several folders of one account can have the same name.
 type mcpFolderNameIn struct {
-	Folder  string `json:"folder" jsonschema:"the folder's name, as list_folders shows it in name. The call is refused if it differs"`
+	Folder  string `json:"folder" jsonschema:"the folder's place, as list_folders shows it in path: its name alone at the top of the user's own mailbox, else after the folders or the shared mailbox it is in. The call is refused if it differs"`
 	Account string `json:"account" jsonschema:"the address of the folder's account, as list_accounts shows it, or its name when it has no address. The call is refused if it differs"`
 }
 
@@ -114,7 +115,7 @@ func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID strin
 	if i < 0 {
 		return errors.New("no folder with that ID (see list_folders)")
 	}
-	return errors.Join(mcpCheckName("folder", "the folder's name", in.Folder, folders[i].Name), mcpCheckAccountName(account, in.Account))
+	return errors.Join(mcpCheckName("folder", "the folder's path", in.Folder, folders[i].Path), mcpCheckAccountName(account, in.Account))
 }
 
 // mcpCheckDraftSubject refuses subject unless it is that of the draft draftID

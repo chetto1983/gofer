@@ -138,9 +138,9 @@ func TestMCPDeletionsNameWhatTheyDelete(t *testing.T) {
 			[]mcpNamed{mcpName("folder", "Inbox", " Inbox\n"), mcpNamedAddress("account", "owner@example.com")}},
 		{"empty_folder", map[string]any{"folder_id": "own-trash", "confirm": true},
 			[]mcpNamed{mcpName("folder", "Trash", "Trash "), mcpNamedAddress("account", "owner@example.com")}},
-		// A nested folder, of an account without an address.
+		// A nested folder, by its path, of an account without an address.
 		{"delete_folder", map[string]any{"folder_id": "local-old", "confirm": true},
-			[]mcpNamed{mcpName("folder", "Old", " Old "), mcpName("account", "Local folders", "Local   folders")}},
+			[]mcpNamed{mcpName("folder", "Receipts/Old", " Receipts/Old "), mcpName("account", "Local folders", "Local   folders")}},
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID},
 			[]mcpNamed{mcpName("subject", "Plan for Monday", " Plan  for\r\n Monday ")}},
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.noSubjectDraftID},
@@ -212,7 +212,7 @@ func TestMCPFolderNamesAreCheckedWithTheirAccount(t *testing.T) {
 	}{
 		{"own-trash", "Trash", "Local folders", []string{`"owner@example.com"`}},
 		{storage.LocalFolderID("local", "trash"), "Trash", "owner@example.com", []string{`"Local folders"`}},
-		{"local-old", "Receipts", "owner@example.com", []string{`"Old"`, `"Local folders"`}},
+		{"local-old", "Receipts", "owner@example.com", []string{`"Receipts/Old"`, `"Local folders"`}},
 	} {
 		_, isErr, text := call("empty_folder", map[string]any{"folder_id": tc.folderID, "folder": tc.folder, "account": tc.account, "confirm": true})
 		if !isErr {
@@ -227,11 +227,42 @@ func TestMCPFolderNamesAreCheckedWithTheirAccount(t *testing.T) {
 	if after := mcpNamedState(t, db); after != before {
 		t.Fatalf("something changed:\n%s", after)
 	}
+}
 
-	// A shared mailbox's folder goes by its name and the address of the
-	// account that opens it, as the account's own does.
-	if _, isErr, text := call("mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "Inbox", "account": "owner@example.com"}); isErr {
-		t.Fatalf("a shared mailbox's folder: %s", text)
+// A folder is named by its place, as list_folders shows it in path: its name
+// only for one at the top of the user's own mailbox. So a shared mailbox's
+// Trash and the account's own are not told apart by folder_id alone.
+func TestMCPFoldersAreNamedByTheirPlace(t *testing.T) {
+	db, _, call := mcpNamedSession(t, nil, MCPScopeMailRead, MCPScopeMailOrganize)
+	trash := func(folderID, folder, account string) map[string]any {
+		return map[string]any{"folder_id": folderID, "folder": folder, "account": account, "confirm": true}
+	}
+	for _, tc := range []struct {
+		folderID, folder, account, path string
+	}{
+		{"own-trash", "support@example.com/Trash", "owner@example.com", "Trash"},
+		{"support-trash", "Trash", "owner@example.com", "support@example.com/Trash"},
+		{"local-old", "Old", "Local folders", "Receipts/Old"},
+		{"local-receipts", "Local folders/Receipts", "Local folders", "Receipts"},
+	} {
+		before := mcpNamedState(t, db)
+		tool := "empty_folder"
+		args := trash(tc.folderID, tc.folder, tc.account)
+		if tc.account == "Local folders" {
+			tool = "mark_folder_read"
+			delete(args, "confirm")
+		}
+		_, isErr, text := call(tool, args)
+		if !isErr || !strings.Contains(text, "folder must be the folder's path, which is "+mcpQuotedName(tc.path)) {
+			t.Errorf("%s as %q: %v %s", tc.folderID, tc.folder, isErr, text)
+		}
+		if mcpNamedState(t, db) != before {
+			t.Errorf("%s as %q: something changed", tc.folderID, tc.folder)
+		}
+		args["folder"] = tc.path
+		if _, isErr, text := call(tool, args); isErr {
+			t.Errorf("%s by its path: %s", tc.folderID, text)
+		}
 	}
 }
 
@@ -329,7 +360,7 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 // list_folders show it those.
 func TestMCPLimitedTokenIsToldOnlyTheNamesItIsShown(t *testing.T) {
 	db, _, call := mcpNamedSession(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend)
-	for tool, name := range map[string]string{"list_accounts": `"email":"owner@example.com"`, "list_folders": `"name":"Inbox"`} {
+	for tool, name := range map[string]string{"list_accounts": `"email":"owner@example.com"`, "list_folders": `"path":"support@example.com/Inbox"`} {
 		if _, isErr, text := call(tool, map[string]any{}); isErr || !strings.Contains(text, name) {
 			t.Fatalf("%s does not show %s: %s", tool, name, text)
 		}
@@ -345,7 +376,7 @@ func TestMCPLimitedTokenIsToldOnlyTheNamesItIsShown(t *testing.T) {
 		args map[string]any
 		want []string
 	}{
-		{"mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "x", "account": "x"}, []string{`"Inbox"`, `"owner@example.com"`}},
+		{"mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "x", "account": "x"}, []string{`"support@example.com/Inbox"`, `"owner@example.com"`}},
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<support-draft@example.com>", "subject": "x"}, []string{`"Refund"`}},
 	} {
 		_, isErr, text := call(tc.tool, tc.args)

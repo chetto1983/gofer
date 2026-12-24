@@ -83,7 +83,7 @@ shows you the call shows what goes:
 
 | Tool | Names |
 | --- | --- |
-| `delete_folder`, `empty_folder`, `mark_folder_read` | `folder`, the folder's name, and `account`, its account's address, or its name when it has none, as Local folders |
+| `delete_folder`, `empty_folder`, `mark_folder_read` | `folder`, the folder's path, as `list_folders` shows it, and `account`, its account's address, or its name when it has none, as Local folders |
 | `discard_draft` | `subject`, the draft's subject |
 | `delete_tag` | `name`, the tag's name |
 | `delete_identity` | `email`, the From address |
@@ -92,9 +92,13 @@ shows you the call shows what goes:
 
 The argument is required. When it differs, Gofer refuses the call, changes
 nothing and answers with the real one. Spacing does not count; letter case does,
-except in an address. A draft without a subject is named `(no subject)`. A
-folder is named by its own name, not its path, and one in a shared mailbox by
-the address of the account that opens it: `folder_id` says which folder it is.
+except in an address. A draft without a subject is named `(no subject)`.
+
+A folder's path is its name alone when it is at the top of your own mailbox,
+such as `Trash`. Otherwise the folders or the shared mailbox it is in come
+first: `Receipts/2025`, `support@example.com/Trash`. The name alone is then
+refused. `delete_folder` takes the folder's subfolders with it, and
+`delete_tag` the Gmail labels nested under the tag.
 
 `delete_messages` only moves mail to Trash. When a message it names, or one copy
 of it, is already in Trash, or its mailbox has no Trash, it refuses the whole
