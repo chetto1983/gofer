@@ -7,12 +7,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// mcpSendTools are the tools that send mail through mcpCompose.
-var mcpSendTools = map[string]bool{"send_message": true, "reply_to_message": true, "forward_message": true}
+// mcpSendTools are the tools that send a message (mcpMessageMeta): mail through
+// mcpCompose, and invitations and answers through the calendar's routes.
+var mcpSendTools = map[string]bool{
+	"send_message": true, "reply_to_message": true, "forward_message": true,
+	"create_event": true, "update_event": true, "respond_to_event": true,
+}
 
 type mcpMayHaveSentKey struct{}
 
-// mcpMayHaveSent records whether the message of the call in ctx may have been queued.
+// mcpMayHaveSent records whether the message of the call in ctx may have gone
+// out. Outside such a call it does nothing.
 func mcpMayHaveSent(ctx context.Context, may bool) {
 	if state, ok := ctx.Value(mcpMayHaveSentKey{}).(*bool); ok {
 		*state = may
@@ -20,8 +25,9 @@ func mcpMayHaveSent(ctx context.Context, may bool) {
 }
 
 // mcpSayNothingWentOut marks the error of a send that failed before its
-// message was queued. A client that isn't told so must take any failure for
-// a message that may have gone out, and can't let the person try again. It
+// message was queued, or before the calendar's provider was asked to save the
+// event or answer. A client that isn't told so must take any failure for a
+// message that may have gone out, and can't let the person try again. It
 // wraps the whole call, as the SDK refuses wrong arguments before the tool runs.
 func mcpSayNothingWentOut(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

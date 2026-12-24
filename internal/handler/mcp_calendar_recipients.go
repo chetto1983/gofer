@@ -47,7 +47,9 @@ func (h *Handler) mcpCalendarRecipients(ctx context.Context, userID string, even
 // other than those its MCP call declared, or leave out one it emails. groups
 // are everyone the change emails, by Gofer or by the provider, with organizer
 // left out. Outside an MCP call (the web app) it checks nothing, and a change
-// that emails nobody needs no declared recipients.
+// that emails nobody needs no declared recipients. It must run before
+// anything is written or queued: its refusal tells the caller that nothing
+// went out.
 func calendarCheckEmailed(ctx context.Context, organizer string, groups ...[]calendar.GuestDraft) error {
 	call, ok := ctx.Value(mcpRecipientsKey{}).(mcpDeclaredRecipients)
 	if !ok {
@@ -70,6 +72,7 @@ func calendarCheckEmailed(ctx context.Context, organizer string, groups ...[]cal
 		return nil
 	}
 	if err := mcpMatchRecipients(call.declared, emailed, call.own, "this change emails"); err != nil {
+		mcpMayHaveSent(ctx, false)
 		return calendarRecipientsError{err}
 	}
 	return nil

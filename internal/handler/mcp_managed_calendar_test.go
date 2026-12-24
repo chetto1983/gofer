@@ -37,6 +37,9 @@ type managedDAV struct {
 	server    *httptest.Server
 	resources map[string]*managedDAVResource
 	puts      []string
+	// failing makes every write end in an error, though the server may have
+	// done it.
+	failing bool
 }
 
 func newManagedDAV(t *testing.T) *managedDAV {
@@ -84,6 +87,11 @@ func newManagedDAV(t *testing.T) *managedDAV {
 			w.Header().Set("ETag", resource.etag())
 			io.WriteString(w, body)
 		case "PUT":
+			if d.failing {
+				d.puts = append(d.puts, r.URL.Path)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			if resource == nil || r.Header.Get("If-Match") != resource.etag() {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				return
@@ -113,6 +121,12 @@ func (d *managedDAV) written() []string {
 	puts := d.puts
 	d.puts = nil
 	return puts
+}
+
+func (d *managedDAV) failWrites() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.failing = true
 }
 
 func (d *managedDAV) body(path string) string {

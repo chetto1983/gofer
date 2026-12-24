@@ -101,6 +101,7 @@ func (h *Handler) handleUserUpdateCalendarEvent(w http.ResponseWriter, r *http.R
 			if err := h.attachCalendarMeetDraft(operation, source, &draft, "event:"+event.ID); err != nil {
 				return userCalendarMutationFailure{status: 409, message: "The Google Meet link could not be loaded. Toggle Google Meet off and on to prepare it again."}
 			}
+			mcpMayHaveSent(operation, true)
 			remote, err := h.updateCalendarProviderEvent(operation, source, event, draft, series, instance)
 			if err != nil {
 				if attempt.uncertain {

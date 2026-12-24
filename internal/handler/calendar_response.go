@@ -250,6 +250,7 @@ func (h *Handler) handleCalendarResponse(w http.ResponseWriter, r *http.Request)
 	if storage.CalendarSourceMailServer(source.Provider) {
 		_, pendingErr := h.db.UnresolvedCalendarReply(ctx, event.UserID, source.ID, calendarReplyResource(event))
 		if !errors.Is(pendingErr, sql.ErrNoRows) {
+			mcpMayHaveSent(ctx, true)
 			calendarUpdateFailure(w, r, http.StatusConflict, "An email reply is already being processed. Reopen this invitation to check delivery before responding again.", true, true)
 			return
 		}
@@ -270,6 +271,7 @@ func (h *Handler) handleCalendarResponse(w http.ResponseWriter, r *http.Request)
 			calendarUpdateFailure(w, r, http.StatusBadRequest, err.Error(), false, false)
 			return
 		}
+		mcpMayHaveSent(ctx, true)
 		if err := h.db.BeginCalendarResponse(ctx, userID, source.ID, target.Event.RemoteID, version, response); err != nil {
 			calendarUpdateFailure(w, r, http.StatusConflict, "A response may already have been sent for this version. Check it in your calendar provider, then refresh Gofer; it will not resend automatically.", true, true)
 			return

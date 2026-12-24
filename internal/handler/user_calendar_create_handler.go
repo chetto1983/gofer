@@ -126,6 +126,8 @@ func (h *Handler) handleUserCreateCalendarEvent(w http.ResponseWriter, r *http.R
 			if err != nil {
 				return err
 			}
+			// An earlier try with this request ID may have invited the guests.
+			mcpMayHaveSent(operation, true)
 			claim, err := p.beginCreate(operation, draft.RequestID, hash)
 			if err != nil {
 				return err

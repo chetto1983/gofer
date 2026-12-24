@@ -496,6 +496,8 @@ func (h *Handler) handleCreateCalendarEvent(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	hash := calendarDraftHash(draft)
+	// An earlier try with this request ID may have invited the guests.
+	mcpMayHaveSent(ctx, true)
 	result, err := h.db.BeginCalendarCreate(ctx, userID, source.ID, draft.RequestID, hash)
 	if err != nil {
 		calendarCreateFailure(w, r, 409, "This event request is no longer valid. Reopen New event.", false)

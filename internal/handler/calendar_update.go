@@ -448,6 +448,7 @@ func (h *Handler) handleUpdateCalendarEvent(w http.ResponseWriter, r *http.Reque
 		calendarUpdateFailure(w, r, 409, "The Google Meet link could not be loaded. Toggle Google Meet off and on to prepare it again.", false, false)
 		return
 	}
+	mcpMayHaveSent(ctx, true)
 	remote, err := h.updateCalendarProviderEvent(ctx, source, event, draft, series, instance)
 	if err != nil {
 		var provider calendarCreateProviderError
