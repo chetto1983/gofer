@@ -27,7 +27,7 @@ type mcpDeleteForGoodIn struct {
 // first, which can be undone, and still ask about the second.
 func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructive *mcp.ToolAnnotations) {
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Move to Trash", Annotations: organize,
-		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message you name, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those. With thread, what else of the conversation is in Trash stays there."},
+		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message you name, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those. With thread it also takes the conversation's messages in the same folder as the one you name; those in other folders, such as Sent, stay."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMessagesIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -85,6 +85,9 @@ func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructiv
 func (r deleteRefused) err() error {
 	if r.Changed {
 		return errors.New("a message was moved or deleted while this ran; look the messages up again")
+	}
+	if r.Syncing != 0 {
+		return &storage.MessageSyncingError{MessageID: r.Syncing}
 	}
 	var why []string
 	if len(r.InTrash) > 0 {

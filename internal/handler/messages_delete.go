@@ -15,11 +15,13 @@ import (
 
 // deleteRefused is why moveMessagesToTrash or deleteMailboxCopies changed
 // nothing: the messages that have a copy in Trash already or no Trash to go to,
-// or, with Changed, that one was moved or deleted while the request ran.
+// or, with Changed, that one was moved or deleted while the request ran, or the
+// one that is still Syncing.
 type deleteRefused struct {
 	InTrash []int64 `json:"in_trash,omitempty"`
 	NoTrash []int64 `json:"no_trash,omitempty"`
 	Changed bool    `json:"changed,omitempty"`
+	Syncing int64   `json:"syncing,omitempty"`
 }
 
 // moveMessagesToTrash moves every target to its mailbox's Trash, or none: it
@@ -27,9 +29,10 @@ type deleteRefused struct {
 // the folder it was judged in. So a message that reaches Trash in between
 // fails the move and stays in Trash, where the delete action, asked again,
 // would delete it for good. Nothing here deletes. A message named with one copy
-// in Trash is refused as well, since which copy is meant is not known; what
-// else of its conversation is in Trash stays there. A refusal is 409 with
-// deleteRefused.
+// in that Trash is refused as well, since which copy is meant is not known, and
+// so is one in the account's own Trash, or a call made twice would go on to the
+// copy in a shared mailbox. What else of its conversation is in Trash stays
+// there. A refusal is 409 with deleteRefused.
 func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget) {
 	type route struct{ accountID, from, to string }
 	var refused deleteRefused
@@ -39,8 +42,12 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 	for _, target := range targets {
 		named, err := strconv.ParseInt(target.Target.ID, 10, 64)
 		var copies []storage.MessageCopy
+		var mailbox string
 		if err == nil {
 			copies, err = h.db.MessageCopiesForUser(ctx, named, h.userID(ctx))
+		}
+		if err == nil {
+			mailbox, err = h.db.FolderSharedMailbox(ctx, target.Infos[0].FolderID)
 		}
 		if err != nil {
 			log.Printf("move to Trash: find the copies of message %s: %v", target.Target.ID, err)
@@ -49,7 +56,9 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 		}
 		// The folder it is taken from, the same for its whole conversation,
 		// may be of a mailbox turned off, whose copies are not listed.
-		inTrash := func(c storage.MessageCopy) bool { return c.FolderRole == "trash" }
+		inTrash := func(c storage.MessageCopy) bool {
+			return c.FolderRole == "trash" && (c.SharedMailbox == mailbox || c.SharedMailbox == "")
+		}
 		if target.Infos[0].FolderRole == "trash" || slices.ContainsFunc(copies, inTrash) {
 			refused.InTrash = append(refused.InTrash, named)
 			continue
@@ -103,7 +112,7 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 // deleteMailboxCopies deletes every target for good from all the folders of its
 // mailbox that hold it, or deletes none, and counts messages, not copies. A
 // target without a mailbox is a bad request, and one that is gone from its
-// mailbox meanwhile is refused with 409 and deleteRefused.
+// mailbox meanwhile or still being synced is refused with 409 and deleteRefused.
 func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget, mailboxes map[string]string) {
 	messages := make([]storage.MailboxMessage, 0, len(targets))
 	for _, target := range targets {
@@ -117,6 +126,11 @@ func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter
 	gone, err := h.db.DeleteMailboxCopiesAndQueueForUser(storage.WithUserMailAction(ctx, storage.MailActionDelete), messages, h.userID(ctx))
 	if errors.Is(err, storage.ErrMessageElsewhere) {
 		writeDeleteRefused(w, deleteRefused{Changed: true})
+		return
+	}
+	var syncing *storage.MessageSyncingError
+	if errors.As(err, &syncing) {
+		writeDeleteRefused(w, deleteRefused{Syncing: syncing.MessageID})
 		return
 	}
 	if err != nil {

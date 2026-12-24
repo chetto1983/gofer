@@ -58,10 +58,19 @@ type MailboxMessage struct {
 	SharedMailbox string
 }
 
+// MessageSyncingError is why DeleteMailboxCopiesAndQueueForUser deleted
+// nothing: the provider has not named a copy of the message yet.
+type MessageSyncingError struct{ MessageID int64 }
+
+func (e *MessageSyncingError) Error() string {
+	return fmt.Sprintf("message %d is still being synced: try again in a moment", e.MessageID)
+}
+
 // DeleteMailboxCopiesAndQueueForUser deletes messages for good from every
 // folder of their mailbox that shows them, all of them or none, and returns the
-// copies deleted. A message with no copy left there is ErrMessageElsewhere.
-// Copies in other mailboxes stay.
+// copies deleted. A message with no copy left there is ErrMessageElsewhere, and
+// one with a copy its provider has yet to name MessageSyncingError. Copies in
+// other mailboxes stay.
 func (db *DB) DeleteMailboxCopiesAndQueueForUser(ctx context.Context, messages []MailboxMessage, userID string) ([]MessageCopy, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -74,11 +83,21 @@ func (db *DB) DeleteMailboxCopiesAndQueueForUser(ctx context.Context, messages [
 			if err != nil {
 				return err
 			}
+			copies = slices.DeleteFunc(copies, func(c MessageCopy) bool { return c.SharedMailbox != message.SharedMailbox })
+			if len(copies) == 0 {
+				return fmt.Errorf("delete message %d: %w", message.ID, ErrMessageElsewhere)
+			}
+			// Before the first delete, which hides the copies this looks for.
+			for _, c := range copies {
+				if err := checkCopyNamedTx(ctx, tx, c); err != nil {
+					return err
+				}
+			}
 			left := copies
 			for _, c := range copies {
 				// Gmail's labels are folders of one copy, which the first
 				// delete took from all of them.
-				if c.SharedMailbox != message.SharedMailbox || !slices.Contains(left, c) {
+				if !slices.Contains(left, c) {
 					continue
 				}
 				if err := permanentlyDeleteMessagesTx(ctx, tx, []int64{message.ID}, c.FolderID, userID, deleted); err != nil {
@@ -88,20 +107,7 @@ func (db *DB) DeleteMailboxCopiesAndQueueForUser(ctx context.Context, messages [
 					return err
 				}
 			}
-			found := false
-			for _, c := range copies {
-				if c.SharedMailbox == message.SharedMailbox {
-					found = true
-					gone = append(gone, c)
-				} else if !slices.Contains(left, c) {
-					// Outlook and JMAP copies without a provider ID yet
-					// look like one copy to the delete.
-					return fmt.Errorf("message %d also has a copy in another mailbox, which can't be told apart until the next sync", message.ID)
-				}
-			}
-			if !found {
-				return fmt.Errorf("delete message %d: %w", message.ID, ErrMessageElsewhere)
-			}
+			gone = append(gone, copies...)
 		}
 		return nil
 	})
@@ -109,4 +115,32 @@ func (db *DB) DeleteMailboxCopiesAndQueueForUser(ctx context.Context, messages [
 		return nil, err
 	}
 	return gone, nil
+}
+
+// checkCopyNamedTx refuses to delete a copy its provider has not named yet when
+// the message has any other, shown in a mailbox turned off or deleted here
+// already: GetMessageMutationInfoForReplay would give the delete that one's ID.
+// IMAP finds a copy by its folder, and Local folders have no server.
+func checkCopyNamedTx(ctx context.Context, tx *sql.Tx, c MessageCopy) error {
+	var provider string
+	var unnamed, others bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT a.provider, `+providerCopyIDSQL("mfs")+` = '', EXISTS (
+			SELECT 1 FROM message_folder_state other
+			WHERE other.message_id = mfs.message_id AND other.folder_id != mfs.folder_id
+			  AND (other.is_deleted = 0 OR `+providerCopyIDSQL("other")+` != ''))
+		FROM message_folder_state mfs
+		JOIN messages m ON m.id = mfs.message_id
+		JOIN accounts a ON a.id = m.account_id
+		WHERE mfs.message_id = ? AND mfs.folder_id = ?`, c.MessageID, c.FolderID).Scan(&provider, &unnamed, &others); err != nil {
+		return fmt.Errorf("look for the other copies of message %d: %w", c.MessageID, err)
+	}
+	switch messageMutationProviderType(provider) {
+	case MessageMutationProviderIMAP, MessageMutationProviderLocal:
+		return nil
+	}
+	if unnamed && others {
+		return &MessageSyncingError{MessageID: c.MessageID}
+	}
+	return nil
 }

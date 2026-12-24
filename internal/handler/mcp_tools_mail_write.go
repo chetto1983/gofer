@@ -23,7 +23,7 @@ import (
 
 type mcpMessagesIn struct {
 	MessageIDs []string `json:"message_ids" jsonschema:"message IDs from list_messages or search_messages"`
-	Thread     bool     `json:"thread,omitempty" jsonschema:"act on each message's whole conversation"`
+	Thread     bool     `json:"thread,omitempty" jsonschema:"act on each message's conversation too: mark_messages on all of it, the other tools on its messages in the same folder"`
 }
 
 type mcpMarkIn struct {

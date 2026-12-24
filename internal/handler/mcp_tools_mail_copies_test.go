@@ -233,3 +233,66 @@ func TestMCPDeleteForGoodDeletesAllOrNone(t *testing.T) {
 		t.Fatalf("the messages are in %q", got)
 	}
 }
+
+// On JMAP the server names each copy, and the delete of one it has not named
+// yet would reach another: the call is refused until it is.
+func TestMCPDeleteForGoodWaitsForACopysName(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailOrganize)
+	id, other := mcpSaveSubject(t, db, "own-sent", "Notes to self"), mcpSaveSubject(t, db, "own-inbox", "The report")
+	mcpAddCopy(t, db, id, "support-inbox", 0)
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Write().ExecContext(t.Context(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`UPDATE accounts SET provider = 'jmap' WHERE id = 'victim-account'`)
+	run(`UPDATE message_folder_state SET remote_message_id = 'z:a1' WHERE message_id = ? AND folder_id = 'support-inbox'`, id)
+	args := map[string]any{"message_ids": []string{other, id}, "subjects": []string{"The report", "Notes to self"}}
+	_, isErr, text := call("delete_messages_for_good", args)
+	for _, want := range []string{"nothing was deleted", "message " + id, "still being synced", "try again in a moment"} {
+		if !isErr || !strings.Contains(text, want) {
+			t.Errorf("the refusal lacks %q: %v %s", want, isErr, text)
+		}
+	}
+	if got := mcpInFolders(t, db, id, other); !slices.Equal(got, []string{"own-sent,support-inbox", "own-inbox"}) || mcpQueued(t, db, storage.MessageMutationDelete) != 0 {
+		t.Fatalf("the messages are in %q", got)
+	}
+	run(`UPDATE message_folder_state SET remote_message_id = 'a1' WHERE message_id = ? AND folder_id = 'own-sent'`, id)
+	out, isErr, text := call("delete_messages_for_good", args)
+	result, _ := out["result"].(map[string]any)
+	still, _ := result["still_in"].(map[string]any)
+	if left, _ := still[id].([]any); isErr || !slices.Equal(left, []any{"support@example.com"}) || !slices.Equal(mcpInFolders(t, db, id, other), []string{"support-inbox", ""}) {
+		t.Fatalf("once named: %s, the messages are in %q", text, mcpInFolders(t, db, id, other))
+	}
+	if n := mcpQueued(t, db, storage.MessageMutationDelete); n != 2 {
+		t.Fatalf("%d deletions queued, want 2", n)
+	}
+}
+
+// What others put in a shared mailbox's Trash does not keep a person from
+// trashing their own copy. Their own Trash does: the copy left to take would be
+// the shared one, on a call made twice.
+func TestMCPDeleteMessagesLooksInTheMailboxsTrash(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailOrganize)
+	id := mcpSaveSubject(t, db, "own-inbox", "Offer")
+	mcpAddCopy(t, db, id, "support-trash", 7)
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{id}}); isErr || mcpInFolders(t, db, id)[0] != "own-trash,support-trash" {
+		t.Fatalf("%s, the message is in %q", text, mcpInFolders(t, db, id))
+	}
+	twice := mcpSaveSubject(t, db, "own-inbox", "Offer")
+	mcpAddCopy(t, db, twice, "support-inbox", 7)
+	for i, refused := range []bool{false, true} {
+		if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{twice}}); isErr != refused || mcpInFolders(t, db, twice)[0] != "own-trash,support-inbox" {
+			t.Fatalf("call %d: %v %s, the message is in %q", i+1, isErr, text, mcpInFolders(t, db, twice))
+		}
+	}
+	for _, folders := range [][]string{{"support-inbox", "own-trash"}, {"support-inbox", "support-trash"}} {
+		id := mcpSaveSubject(t, db, folders[0], "Offer")
+		mcpAddCopy(t, db, id, folders[1], 0)
+		before := mcpInFolders(t, db, id)
+		if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{id}}); !isErr || !strings.Contains(text, "In Trash: "+id) || !slices.Equal(mcpInFolders(t, db, id), before) {
+			t.Errorf("in %q: %v %s, now in %q", before, isErr, text, mcpInFolders(t, db, id))
+		}
+	}
+}

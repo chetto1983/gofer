@@ -80,8 +80,10 @@ tools its token's scopes allow.
 
 `delete_messages` only moves mail to Trash. When a message it names, or one copy
 of it, is already in Trash, or its mailbox has no Trash, it refuses the whole
-call and moves nothing. With `thread` it takes a message's conversation, and
-what is already in Trash of it stays there.
+call and moves nothing. A copy in the Trash of a shared mailbox does not count
+when the one to move is in another mailbox. With `thread` it also takes the
+conversation's messages that are in the same folder as the one named. Those in
+other folders, such as Sent or Trash, stay there.
 
 `delete_messages_for_good` cannot be undone, so it takes the subject of each
 message beside its ID, up to 20 messages at a time: a client that shows you a
@@ -96,6 +98,12 @@ shared one goes from yours alone, and the answer names, in `still_in`, the
 mailboxes that keep a copy. One that is only in a shared mailbox goes from there,
 and one in two shared mailboxes is refused. A shared mailbox you turned off is
 left alone and not mentioned.
+
+On Gmail, Outlook and JMAP, a message with several copies is refused while the
+server has not named each one to delete, as just after sending it: try again in
+a moment. On IMAP, Gofer keeps one entry per folder. When two copies are in the
+same folder, such as Sent's and the Inbox's once both are in Trash, one is
+deleted and the other stays on the server.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
