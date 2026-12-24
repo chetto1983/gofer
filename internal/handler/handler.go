@@ -7386,7 +7386,11 @@ type messageBulkRequest struct {
 	Permanent bool `json:"permanent,omitempty"`
 	// ForGood deletes the messages for good from whatever folder they are
 	// in, without passing through Trash, as a move that deletes them does.
-	ForGood     bool                    `json:"for_good,omitempty"`
+	ForGood bool `json:"for_good,omitempty"`
+	// TrashOnly has the delete action move every message to Trash or refuse
+	// them all, and delete none for good (moveMessagesToTrash). It wins over
+	// Permanent and ForGood.
+	TrashOnly   bool                    `json:"trash_only,omitempty"`
 	SearchScope *models.MailSearchScope `json:"search_scope,omitempty"`
 	Targets     []messageBulkTarget     `json:"targets"`
 	State       string                  `json:"state"`
@@ -7718,6 +7722,10 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 	targets, err := h.resolveMessageBulkTargets(ctx, payload, sourceFolderID, false)
 	if err != nil {
 		writeMessageTargetError(w, r, err)
+		return
+	}
+	if payload.TrashOnly {
+		h.moveMessagesToTrash(ctx, w, r, targets)
 		return
 	}
 	updated := 0

@@ -181,6 +181,8 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		{"list_messages", map[string]any{"folder_id": theirs.inboxID}, map[string]any{"folder_id": "no-such-folder"}, []string{theirs.inboxID, "no-such-folder"}},
 		{"list_folders", map[string]any{"account_id": theirs.accountID}, map[string]any{"account_id": "no-such-account"}, []string{theirs.accountID, "no-such-account"}},
 		{"tag_messages", map[string]any{"message_ids": []string{message}, "tag": "Travel"}, map[string]any{"message_ids": []string{"987654"}, "tag": "Travel"}, []string{message, "987654"}},
+		{"delete_messages", map[string]any{"message_ids": []string{message}}, map[string]any{"message_ids": []string{"987654"}}, []string{message, "987654"}},
+		{"delete_messages_for_good", map[string]any{"message_ids": []string{message}, "subjects": []string{"Tickets"}}, map[string]any{"message_ids": []string{"987654"}, "subjects": []string{"Tickets"}}, []string{message, "987654"}},
 		{"mark_messages", map[string]any{"message_ids": []string{message}, "read": true, "starred": true}, map[string]any{"message_ids": []string{"987654"}, "read": true, "starred": true}, []string{message, "987654"}},
 		{"reply_to_message", map[string]any{"message_id": message, "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, map[string]any{"message_id": "987654", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, []string{message, "987654"}},
 		{"discard_draft", map[string]any{"account_id": theirs.accountID, "draft_id": theirs.draftID}, map[string]any{"account_id": "no-such-account", "draft_id": "<none@example.com>"}, []string{theirs.accountID, theirs.draftID, "no-such-account", "<none@example.com>"}},
@@ -198,6 +200,9 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		email, err := db.GetEmailByIDForUser(ctx, message, managedMCPAlex)
 		if err != nil || email == nil || email.IsRead || email.IsStarred || len(email.Labels) != 0 {
 			t.Errorf("Alex's message is now %+v, %v", email, err)
+		}
+		if got := mcpInFolders(t, db, message); got[0] != theirs.inboxID {
+			t.Errorf("Alex's message is now in %q", got[0])
 		}
 		if id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, theirs.accountID, theirs.draftID); err != nil || id == 0 {
 			t.Errorf("Alex's draft is gone: %d, %v", id, err)

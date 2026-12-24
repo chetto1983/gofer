@@ -63,7 +63,7 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Scope | Tools |
 | --- | --- |
 | Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
-| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` |
+| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages` (to Trash), `delete_messages_for_good`, `mark_folder_read`, `empty_folder` |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
 | Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
@@ -73,10 +73,19 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Manage folders and settings (`settings.manage`) | `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `set_appearance` (color and icon of a folder or tag), `reorder_folders`, `set_folder_roles`, `rename_tag`, `delete_tag`, `save_identity`, `delete_identity`, `set_default_identity`, `set_shared_identity_enabled`, `save_signature`, `delete_signature`, `set_account_signatures`, `get_settings`, `update_settings`, `subscribe_calendar` |
 
 Every tool does what the same action in Gofer does, with the same checks, and
-only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
-folder, tag, event or contact and removing an account need `confirm: true`, so
-a client asks you first. Each call is logged with the token's name. A client is
-shown only the tools its token's scopes allow.
+only on your own mail. Emptying Trash or Spam, deleting a folder, tag, event or
+contact and removing an account need `confirm: true`, so a client asks you
+first. Each call is logged with the token's name. A client is shown only the
+tools its token's scopes allow.
+
+`delete_messages` only moves mail to Trash. When a message is already in Trash,
+or its mailbox has no Trash, it refuses the whole call and moves nothing.
+`delete_messages_for_good` cannot be undone, so it takes the subject of each
+message beside its ID, up to 20 messages at a time: a client that shows you a
+call before making it shows which mail goes. Gofer refuses the whole call,
+deletes nothing and answers with the real subjects when one differs. Spacing
+does not count, letter case does, and a message without a subject is named
+`(no subject)`.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and

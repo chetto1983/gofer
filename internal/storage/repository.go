@@ -8094,6 +8094,18 @@ func (db *DB) GetMessageMutationInfoForUser(ctx context.Context, messageID int64
 	return db.getMessageMutationInfo(ctx, messageID, "", nil, userID, false)
 }
 
+// MessageSubjectForUser is the subject saved for a message that one of the
+// user's folders still shows. Any other message is sql.ErrNoRows.
+func (db *DB) MessageSubjectForUser(ctx context.Context, messageID int64, userID string) (string, error) {
+	var subject string
+	err := db.Read().QueryRowContext(ctx, `
+		SELECT m.subject FROM messages m JOIN accounts a ON a.id = m.account_id
+		WHERE m.id = ? AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
+		  AND EXISTS(SELECT 1 FROM message_folder_state shown WHERE shown.message_id = m.id AND shown.is_deleted = 0)`,
+		messageID, strings.TrimSpace(userID)).Scan(&subject)
+	return subject, err
+}
+
 func (db *DB) GetMessageMutationInfoForFolder(ctx context.Context, messageID int64, folderID string) (*MessageMutationInfo, error) {
 	folderID = strings.TrimSpace(folderID)
 	if folderID == "" {

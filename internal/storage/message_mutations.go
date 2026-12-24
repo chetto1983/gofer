@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -217,15 +218,40 @@ func (db *DB) MoveMessagesAndQueueForUser(ctx context.Context, messageIDs []int6
 	return db.moveMessagesAndQueue(ctx, messageIDs, sourceFolderID, destinationFolderID, userID)
 }
 
-func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) error {
-	messageIDs = uniquePositiveInt64s(messageIDs)
-	sourceFolderID = strings.TrimSpace(sourceFolderID)
-	destinationFolderID = strings.TrimSpace(destinationFolderID)
-	if len(messageIDs) == 0 {
-		return nil
+// MessageMove takes messages from one folder of an account to another.
+type MessageMove struct {
+	MessageIDs                          []int64
+	SourceFolderID, DestinationFolderID string
+}
+
+// MoveMessageGroupsAndQueueForUser makes every move or none. A message no
+// longer in its source folder is sql.ErrNoRows.
+func (db *DB) MoveMessageGroupsAndQueueForUser(ctx context.Context, moves []MessageMove, userID string) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("message owner is required")
 	}
-	if sourceFolderID == "" || destinationFolderID == "" || sourceFolderID == destinationFolderID {
-		return fmt.Errorf("different source and destination folders are required")
+	return db.moveMessageGroupsAndQueue(ctx, moves, userID)
+}
+
+func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) error {
+	return db.moveMessageGroupsAndQueue(ctx, []MessageMove{{MessageIDs: messageIDs, SourceFolderID: sourceFolderID, DestinationFolderID: destinationFolderID}}, userID)
+}
+
+func (db *DB) moveMessageGroupsAndQueue(ctx context.Context, moves []MessageMove, userID string) error {
+	var groups []MessageMove
+	for _, move := range moves {
+		group := MessageMove{MessageIDs: uniquePositiveInt64s(move.MessageIDs), SourceFolderID: strings.TrimSpace(move.SourceFolderID), DestinationFolderID: strings.TrimSpace(move.DestinationFolderID)}
+		if len(group.MessageIDs) == 0 {
+			continue
+		}
+		if group.SourceFolderID == "" || group.DestinationFolderID == "" || group.SourceFolderID == group.DestinationFolderID {
+			return fmt.Errorf("different source and destination folders are required")
+		}
+		groups = append(groups, group)
+	}
+	if len(groups) == 0 {
+		return nil
 	}
 
 	tx, err := db.Write().BeginTx(ctx, nil)
@@ -234,9 +260,13 @@ func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sour
 	}
 	defer tx.Rollback()
 
-	refreshFolders, err := moveMessagesAndQueueTx(ctx, tx, messageIDs, sourceFolderID, destinationFolderID, userID)
-	if err != nil {
-		return err
+	refreshFolders := map[string]struct{}{}
+	for _, group := range groups {
+		folders, err := moveMessagesAndQueueTx(ctx, tx, group.MessageIDs, group.SourceFolderID, group.DestinationFolderID, userID)
+		if err != nil {
+			return err
+		}
+		maps.Copy(refreshFolders, folders)
 	}
 
 	if err := tx.Commit(); err != nil {

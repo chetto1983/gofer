@@ -37,12 +37,6 @@ type mcpMoveIn struct {
 	FolderID string `json:"folder_id" jsonschema:"the folder to move to (list_folders), or inbox, archive, spam or trash for that folder of each message's account"`
 }
 
-type mcpDeleteIn struct {
-	mcpMessagesIn
-	Permanent bool `json:"permanent,omitempty" jsonschema:"delete for good instead of moving to Trash; needs confirm"`
-	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true to delete for good, with permanent or for messages already in Trash: it cannot be undone"`
-}
-
 type mcpSpamIn struct {
 	mcpMessagesIn
 	NotSpam bool `json:"not_spam,omitempty" jsonschema:"true to move out of Spam back to the inbox"`
@@ -146,30 +140,6 @@ func mcpTargets(in mcpMessagesIn) ([]messageBulkTarget, error) {
 		}
 	}
 	return targets, nil
-}
-
-// mcpMessagesInTrash names the targets that deleting would remove for good
-// rather than move to Trash: those, or a part of whose conversation, are
-// already in a Trash. They are found as the delete action finds them.
-func (h *Handler) mcpMessagesInTrash(ctx context.Context, targets []messageBulkTarget) ([]string, error) {
-	var resolved []ownedMessageTarget
-	err := h.withMCPMessages(ctx, func(local *Handler) error {
-		var err error
-		resolved, err = local.resolveOwnedMessageTargets(ctx, messageBulkTargets(messageBulkRequest{Targets: targets}), "", false)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	var ids []string
-	named := map[string]bool{}
-	for _, target := range resolved {
-		if len(target.Infos) > 0 && target.Infos[0].FolderRole == "trash" && !named[target.Target.ID] {
-			named[target.Target.ID] = true
-			ids = append(ids, target.Target.ID)
-		}
-	}
-	return ids, nil
 }
 
 // mcpChange runs one of the message actions of the web app's selection bar.
@@ -280,35 +250,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Delete messages", Annotations: destructive,
-		Description: "Move messages to Trash. Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
-			if err != nil {
-				return nil, mcpChangeOut{}, err
-			}
-			targets, err := mcpTargets(in.mcpMessagesIn)
-			if err != nil {
-				return nil, mcpChangeOut{}, err
-			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
-				return nil, mcpChangeOut{}, err
-			}
-			if in.Permanent && !in.Confirm {
-				return nil, mcpChangeOut{}, errors.New("deleting for good cannot be undone: ask the user, then call again with confirm: true")
-			}
-			if !in.Confirm {
-				inTrash, err := h.mcpMessagesInTrash(ctx, targets)
-				if err != nil {
-					return nil, mcpChangeOut{}, err
-				}
-				if len(inTrash) > 0 {
-					return nil, mcpChangeOut{}, fmt.Errorf("messages %s are already in Trash, so deleting them is for good and cannot be undone: ask the user, then call again with confirm: true", strings.Join(inTrash, ", "))
-				}
-			}
-			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
-			return nil, out, err
-		})
+	h.addMCPMailDeleteTools(server, organize, destructive)
 
 	mcp.AddTool(server, &mcp.Tool{Name: "mark_spam", Title: "Mark as spam", Annotations: organize,
 		Description: "Move messages to Spam and tell the server they are spam, or with not_spam move them back to the inbox."},

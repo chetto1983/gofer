@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,44 @@ func TestMoveMessageRollsBackLocalStateWhenQueueFails(t *testing.T) {
 	}
 	if sourceDeleted != 0 || destinationCount != 0 {
 		t.Fatalf("rolled back move source_deleted=%d destination_count=%d", sourceDeleted, destinationCount)
+	}
+}
+
+// Moves out of several folders are made together: one that cannot be, as its
+// message left its folder meanwhile, undoes the others.
+func TestMoveMessageGroupsMovesAllOrNone(t *testing.T) {
+	db, first := seedMoveMutationTest(t, "imap")
+	ctx := t.Context()
+	if err := db.UpsertSyncMessages(ctx, []SyncMessage{{AccountID: "acc", FolderID: "projects", RemoteUID: 7, MessageID: "<second@example.com>", Subject: "Second", DateSent: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "acc", "<second@example.com>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := func() (folders string) {
+		t.Helper()
+		if err := db.Read().QueryRow(`SELECT GROUP_CONCAT(folder_id) FROM (SELECT folder_id FROM message_folder_state WHERE is_deleted = 0 ORDER BY message_id)`).Scan(&folders); err != nil {
+			t.Fatal(err)
+		}
+		return folders
+	}
+	moves := []MessageMove{{MessageIDs: []int64{first}, SourceFolderID: "inbox", DestinationFolderID: "archive"}, {MessageIDs: []int64{second}, SourceFolderID: "inbox", DestinationFolderID: "archive"}}
+	if err := db.MoveMessageGroupsAndQueueForUser(ctx, moves, "default"); !errors.Is(err, sql.ErrNoRows) || shown() != "inbox,projects" {
+		t.Fatalf("a message that is elsewhere: %v, the messages are in %s", err, shown())
+	}
+	moves[1].SourceFolderID = "projects"
+	for owner, want := range map[string]error{"": nil, "someone-else": sql.ErrNoRows} {
+		if err := db.MoveMessageGroupsAndQueueForUser(ctx, moves, owner); err == nil || (want != nil && !errors.Is(err, want)) || shown() != "inbox,projects" {
+			t.Fatalf("as %q: %v, the messages are in %s", owner, err, shown())
+		}
+	}
+	if err := db.MoveMessageGroupsAndQueueForUser(ctx, moves, "default"); err != nil || shown() != "archive,archive" {
+		t.Fatalf("move: %v, the messages are in %s", err, shown())
+	}
+	var queued int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_mutations WHERE kind = ?`, MessageMutationMove).Scan(&queued); err != nil || queued != 2 {
+		t.Fatalf("%d moves queued, %v", queued, err)
 	}
 }
 
