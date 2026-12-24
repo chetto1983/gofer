@@ -75,6 +75,33 @@ func TestTrashOnlyMessageThatMovesMeanwhile(t *testing.T) {
 	}
 }
 
+// Calls for one conversation at once, each naming another of its messages, take
+// it to Trash and never further.
+func TestTrashOnlyConversationRace(t *testing.T) {
+	h, db, _, _ := mcpWriteSession(t, MCPScopeMailOrganize)
+	for round := range 5 {
+		ids := []string{mcpSaveSubject(t, db, "own-inbox", "Lunch"), mcpSaveSubject(t, db, "own-inbox", "Re: Lunch"), mcpSaveSubject(t, db, "own-inbox", "Re: Lunch")}
+		if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET thread_id = ? WHERE id IN (?, ?, ?)`, fmt.Sprintf("lunch-%d", round), ids[0], ids[1], ids[2]); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		codes := make([]int, len(ids))
+		for i, id := range ids {
+			wg.Go(func() {
+				req := httptest.NewRequest(http.MethodPost, "/api/messages/delete", strings.NewReader(`{"trash_only":true,"targets":[{"id":"`+id+`","thread":true}]}`))
+				rec := httptest.NewRecorder()
+				h.handleDeleteMessages(rec, ownerRequest(req))
+				codes[i] = rec.Code
+			})
+		}
+		wg.Wait()
+		slices.Sort(codes)
+		if got := mcpInFolders(t, db, ids...); !slices.Equal(got, []string{"own-trash", "own-trash", "own-trash"}) || !slices.Equal(codes, []int{200, 409, 409}) || mcpQueued(t, db, storage.MessageMutationDelete) != 0 {
+			t.Fatalf("answers %v, the conversation is in %v", codes, got)
+		}
+	}
+}
+
 // Calls for the same message at once move it once, and none deletes it.
 func TestTrashOnlyCallsRace(t *testing.T) {
 	h, db, _, _ := mcpWriteSession(t, MCPScopeMailOrganize)

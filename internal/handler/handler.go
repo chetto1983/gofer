@@ -7387,9 +7387,10 @@ type messageBulkRequest struct {
 	// ForGood deletes the messages for good from whatever folder they are
 	// in, without passing through Trash, as a move that deletes them does.
 	ForGood bool `json:"for_good,omitempty"`
-	// EveryCopy has ForGood delete the messages from every folder that holds
-	// a copy, not only the one they are taken from (deleteEveryCopy).
-	EveryCopy bool `json:"every_copy,omitempty"`
+	// Mailboxes has ForGood delete every copy of a message in one mailbox, not
+	// only the copy it is taken from (deleteMailboxCopies). It gives, for the ID
+	// of each target, a shared mailbox's address, or "" for the account's own.
+	Mailboxes map[string]string `json:"mailboxes,omitempty"`
 	// TrashOnly has the delete action move every message to Trash or refuse
 	// them all, and delete none for good (moveMessagesToTrash). It wins over
 	// Permanent and ForGood.
@@ -7731,8 +7732,8 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		h.moveMessagesToTrash(ctx, w, r, targets)
 		return
 	}
-	if payload.ForGood && payload.EveryCopy {
-		h.deleteEveryCopy(ctx, w, r, targets)
+	if payload.ForGood && payload.Mailboxes != nil {
+		h.deleteMailboxCopies(ctx, w, r, targets, payload.Mailboxes)
 		return
 	}
 	updated := 0

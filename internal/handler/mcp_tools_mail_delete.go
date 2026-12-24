@@ -27,7 +27,7 @@ type mcpDeleteForGoodIn struct {
 // first, which can be undone, and still ask about the second.
 func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructive *mcp.ToolAnnotations) {
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Move to Trash", Annotations: organize,
-		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those."},
+		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message you name, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those. With thread, what else of the conversation is in Trash stays there."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMessagesIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -48,7 +48,7 @@ func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructiv
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages_for_good", Title: "Delete messages for good", Annotations: destructive,
-		Description: "Delete messages for good, from every folder that holds a copy, such as Sent and the Inbox for mail sent to oneself. It cannot be undone: use it only when the user asked for that, and delete_messages otherwise. Name each message by its subject."},
+		Description: "Delete messages for good, from every folder of their mailbox that holds a copy, such as Sent and the Inbox for mail sent to oneself. It cannot be undone: use it only when the user asked for that, and delete_messages otherwise. Name each message by its subject. A copy in a shared mailbox stays when the user's own mailbox has one too: still_in names, by message ID, the mailboxes that keep a copy, so tell the user."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteForGoodIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -59,8 +59,9 @@ func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructiv
 				return nil, mcpChangeOut{}, err
 			}
 			// Before the subjects are read, which a refusal repeats.
-			if err := h.mcpCheckCopies(ctx, userID, ids); err != nil {
-				return nil, mcpChangeOut{}, err
+			mailboxes, stillIn, err := h.mcpPickMailboxes(ctx, userID, ids)
+			if err != nil {
+				return nil, mcpChangeOut{}, fmt.Errorf("nothing was deleted: %w", err)
 			}
 			if err := h.mcpCheckSubjects(ctx, userID, ids, in.Subjects); err != nil {
 				return nil, mcpChangeOut{}, fmt.Errorf("nothing was deleted: %w", err)
@@ -69,9 +70,12 @@ func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructiv
 			for _, id := range ids {
 				targets = append(targets, messageBulkTarget{ID: strconv.FormatInt(id, 10)})
 			}
-			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: true, EveryCopy: true})
+			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: true, Mailboxes: mailboxes})
 			if err != nil {
 				return nil, mcpChangeOut{}, fmt.Errorf("nothing was deleted: %w", err)
+			}
+			if len(stillIn) > 0 {
+				out.Result["still_in"] = stillIn
 			}
 			return nil, out, nil
 		})
@@ -90,7 +94,7 @@ func (r deleteRefused) err() error {
 		why = append(why, "In a mailbox with no Trash: "+mcpIDList(r.NoTrash))
 	}
 	// The IDs come last: a client may cut a long error.
-	return fmt.Errorf("leave out the messages below (without thread, name the others of a conversation), or if the user wants them gone for good, which cannot be undone, use delete_messages_for_good for them. %s", strings.Join(why, "; "))
+	return fmt.Errorf("leave out the messages below, or if the user wants them gone for good, which cannot be undone, use delete_messages_for_good for them. %s", strings.Join(why, "; "))
 }
 
 func mcpIDList(ids []int64) string {
@@ -122,11 +126,15 @@ func mcpDistinctMessageIDs(raw []string) ([]int64, error) {
 	return ids, nil
 }
 
-// mcpCheckCopies refuses a message that has a copy in a mailbox the token may
-// not reach: deleting it for good deletes that one too. mcpCheckMessages looks
-// at one copy, the one the other actions take.
-func (h *Handler) mcpCheckCopies(ctx context.Context, userID string, ids []int64) error {
-	return h.withMCPStore(ctx, func(db *storage.DB) error {
+// mcpPickMailboxes finds the mailbox each message is deleted in: the account's
+// own when it has a copy there, or the one shared mailbox that has it. mailboxes
+// holds them by ID, as messageBulkRequest.Mailboxes does, and stillIn the other
+// mailboxes that keep a copy. A message in two shared mailboxes alone is
+// refused, since nothing says which was meant, and so is a mailbox the token may
+// not reach.
+func (h *Handler) mcpPickMailboxes(ctx context.Context, userID string, ids []int64) (mailboxes map[string]string, stillIn map[string][]string, err error) {
+	mailboxes, stillIn = map[string]string{}, map[string][]string{}
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
 		for _, id := range ids {
 			copies, err := db.MessageCopiesForUser(ctx, id, userID)
 			if err != nil {
@@ -135,14 +143,44 @@ func (h *Handler) mcpCheckCopies(ctx context.Context, userID string, ids []int64
 			if len(copies) == 0 {
 				return fmt.Errorf("no message with that ID: %d", id)
 			}
+			// The account's own mailbox comes first, as "".
+			var holding []string
 			for _, c := range copies {
-				if !mcpPolicy(ctx).AllowsFolder(c.AccountID, c.SharedMailbox) {
-					return errMCPMailboxNotAllowed
+				if !slices.Contains(holding, c.SharedMailbox) {
+					holding = append(holding, c.SharedMailbox)
 				}
+			}
+			slices.Sort(holding)
+			allowed := func(mailbox string) bool { return mcpPolicy(ctx).AllowsFolder(copies[0].AccountID, mailbox) }
+			named := func(mailboxes []string) []string {
+				var names []string
+				for _, mailbox := range mailboxes {
+					// One the token may not reach is not named to it.
+					if !allowed(mailbox) {
+						mailbox = "another mailbox"
+					}
+					if !slices.Contains(names, mailbox) {
+						names = append(names, mailbox)
+					}
+				}
+				return names
+			}
+			twoShared := holding[0] != "" && len(holding) > 1
+			if twoShared && slices.ContainsFunc(holding, allowed) {
+				return fmt.Errorf("message %d is in %s, and nothing says which one is meant: the user can delete it in Gofer", id, strings.Join(named(holding), " and in "))
+			}
+			if !allowed(holding[0]) {
+				return errMCPMailboxNotAllowed
+			}
+			key := strconv.FormatInt(id, 10)
+			mailboxes[key] = holding[0]
+			if len(holding) > 1 {
+				stillIn[key] = named(holding[1:])
 			}
 		}
 		return nil
 	})
+	return mailboxes, stillIn, err
 }
 
 // mcpCheckSubjects refuses subjects unless they are those of the user's

@@ -7,14 +7,15 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// deleteRefused is why moveMessagesToTrash or deleteEveryCopy changed nothing:
-// the messages that have a copy in Trash already or no Trash to go to, or, with
-// Changed, that one was moved or deleted while the request ran.
+// deleteRefused is why moveMessagesToTrash or deleteMailboxCopies changed
+// nothing: the messages that have a copy in Trash already or no Trash to go to,
+// or, with Changed, that one was moved or deleted while the request ran.
 type deleteRefused struct {
 	InTrash []int64 `json:"in_trash,omitempty"`
 	NoTrash []int64 `json:"no_trash,omitempty"`
@@ -25,9 +26,10 @@ type deleteRefused struct {
 // judges them all first and then moves them in one transaction, each out of
 // the folder it was judged in. So a message that reaches Trash in between
 // fails the move and stays in Trash, where the delete action, asked again,
-// would delete it for good. Nothing here deletes. A message with one copy in
-// Trash is refused as well, since which copy is meant is not known, and so is
-// a conversation with such a message. A refusal is 409 with deleteRefused.
+// would delete it for good. Nothing here deletes. A message named with one copy
+// in Trash is refused as well, since which copy is meant is not known; what
+// else of its conversation is in Trash stays there. A refusal is 409 with
+// deleteRefused.
 func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget) {
 	type route struct{ accountID, from, to string }
 	var refused deleteRefused
@@ -35,28 +37,28 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 	// Two messages of one conversation, both named, bring each other along.
 	taken := map[int64]bool{}
 	for _, target := range targets {
-		copies, err := h.targetCopies(ctx, target)
+		named, err := strconv.ParseInt(target.Target.ID, 10, 64)
+		var copies []storage.MessageCopy
+		if err == nil {
+			copies, err = h.db.MessageCopiesForUser(ctx, named, h.userID(ctx))
+		}
 		if err != nil {
 			log.Printf("move to Trash: find the copies of message %s: %v", target.Target.ID, err)
 			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_message"), http.StatusInternalServerError)
 			return
 		}
-		for _, c := range copies {
-			if c.FolderRole == "trash" && !slices.Contains(refused.InTrash, c.MessageID) {
-				refused.InTrash = append(refused.InTrash, c.MessageID)
-			}
+		// The folder it is taken from, the same for its whole conversation,
+		// may be of a mailbox turned off, whose copies are not listed.
+		inTrash := func(c storage.MessageCopy) bool { return c.FolderRole == "trash" }
+		if target.Infos[0].FolderRole == "trash" || slices.ContainsFunc(copies, inTrash) {
+			refused.InTrash = append(refused.InTrash, named)
+			continue
 		}
 		for _, info := range target.Infos {
-			if taken[info.MessageID] || slices.Contains(refused.InTrash, info.MessageID) {
+			if taken[info.MessageID] {
 				continue
 			}
 			taken[info.MessageID] = true
-			// Its folder may be of a mailbox turned off, whose copies are not
-			// listed above.
-			if info.FolderRole == "trash" {
-				refused.InTrash = append(refused.InTrash, info.MessageID)
-				continue
-			}
 			trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, info.AccountID, info.FolderID, "trash")
 			if missingFolder(w, info.AccountID, "trash", trashFolderID, err) {
 				refused.NoTrash = append(refused.NoTrash, info.MessageID)
@@ -98,29 +100,21 @@ func (h *Handler) moveMessagesToTrash(ctx context.Context, w http.ResponseWriter
 	json.NewEncoder(w).Encode(map[string]int{"updated": len(targets)})
 }
 
-// targetCopies are the copies of a target's message, or with Thread of every
-// message of its conversation, in whatever folder they are.
-func (h *Handler) targetCopies(ctx context.Context, target ownedMessageTarget) ([]storage.MessageCopy, error) {
-	info := target.Infos[0]
-	if target.Target.Thread {
-		return h.db.ThreadCopiesForUser(ctx, info.AccountID, info.ThreadID, h.userID(ctx))
-	}
-	return h.db.MessageCopiesForUser(ctx, info.MessageID, h.userID(ctx))
-}
-
-// deleteEveryCopy deletes every target for good from all the folders that hold
-// it, or deletes none, and counts messages, not copies. A message that is gone
-// meanwhile is refused with 409 and deleteRefused.
-func (h *Handler) deleteEveryCopy(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget) {
-	var ids []int64
+// deleteMailboxCopies deletes every target for good from all the folders of its
+// mailbox that hold it, or deletes none, and counts messages, not copies. A
+// target without a mailbox is a bad request, and one that is gone from its
+// mailbox meanwhile is refused with 409 and deleteRefused.
+func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget, mailboxes map[string]string) {
+	messages := make([]storage.MailboxMessage, 0, len(targets))
 	for _, target := range targets {
-		for _, info := range target.Infos {
-			if !slices.Contains(ids, info.MessageID) {
-				ids = append(ids, info.MessageID)
-			}
+		mailbox, ok := mailboxes[target.Target.ID]
+		if !ok || target.Target.Thread {
+			http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
+			return
 		}
+		messages = append(messages, storage.MailboxMessage{ID: target.Infos[0].MessageID, SharedMailbox: mailbox})
 	}
-	gone, err := h.db.DeleteEveryCopyAndQueueForUser(storage.WithUserMailAction(ctx, storage.MailActionDelete), ids, h.userID(ctx))
+	gone, err := h.db.DeleteMailboxCopiesAndQueueForUser(storage.WithUserMailAction(ctx, storage.MailActionDelete), messages, h.userID(ctx))
 	if errors.Is(err, storage.ErrMessageElsewhere) {
 		writeDeleteRefused(w, deleteRefused{Changed: true})
 		return
@@ -138,7 +132,7 @@ func (h *Handler) deleteEveryCopy(ctx context.Context, w http.ResponseWriter, r 
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]int{"updated": len(ids)})
+	json.NewEncoder(w).Encode(map[string]int{"updated": len(messages)})
 }
 
 func writeDeleteRefused(w http.ResponseWriter, refused deleteRefused) {
