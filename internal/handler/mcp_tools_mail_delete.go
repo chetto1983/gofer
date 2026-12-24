@@ -27,7 +27,7 @@ type mcpDeleteForGoodIn struct {
 // first, which can be undone, and still ask about the second.
 func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructive *mcp.ToolAnnotations) {
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Move to Trash", Annotations: organize,
-		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message you name, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those. It also refuses a message waiting to be sent, which discard_draft cancels. With thread it also takes the conversation's messages in the same folder as the one you name; those in other folders, such as Sent, stay."},
+		Description: "Move messages to Trash, from where they can be moved back. It refuses the whole call when a message you name, or one copy of it, is already in Trash, or its mailbox has no Trash; delete_messages_for_good deletes those. It also refuses a message waiting to be sent, which discard_draft cancels, or being sent. With thread it also takes the conversation's messages in the same folder as the one you name; those in other folders, such as Sent, stay."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMessagesIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -48,7 +48,7 @@ func (h *Handler) addMCPMailDeleteTools(server *mcp.Server, organize, destructiv
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages_for_good", Title: "Delete messages for good", Annotations: destructive,
-		Description: "Delete messages for good, from every folder of their mailbox that holds a copy, such as Sent and the Inbox for mail sent to oneself. It cannot be undone: use it only when the user asked for that, and delete_messages otherwise. Name each message by its subject. It refuses a message waiting to be sent, which discard_draft cancels. A copy in a shared mailbox stays when the user's own mailbox has one too: still_in names, by message ID, the mailboxes that keep a copy, so tell the user."},
+		Description: "Delete messages for good, from every folder of their mailbox that holds a copy, such as Sent and the Inbox for mail sent to oneself. It cannot be undone: use it only when the user asked for that, and delete_messages otherwise. Name each message by its subject. It refuses a message waiting to be sent, which discard_draft cancels, or being sent. A copy in a shared mailbox stays when the user's own mailbox has one too: still_in names, by message ID, the mailboxes that keep a copy, so tell the user."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteForGoodIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -89,8 +89,15 @@ func (r deleteRefused) err() error {
 	if r.Syncing != 0 {
 		return &storage.MessageSyncingError{MessageID: r.Syncing}
 	}
+	var sends []string
 	if len(r.Waiting) > 0 {
-		return fmt.Errorf("leave out the messages below: deleting them would not stop their sending. To cancel it, use discard_draft with the internet_message_id read_message shows. These are waiting to be sent: %s", mcpIDList(r.Waiting))
+		sends = append(sends, "To cancel a sending, use discard_draft with the internet_message_id read_message shows. These are waiting to be sent: "+mcpIDList(r.Waiting))
+	}
+	if len(r.Leaving) > 0 {
+		sends = append(sends, "A sending under way cannot be stopped. These are being sent: "+mcpIDList(r.Leaving))
+	}
+	if len(sends) > 0 {
+		return fmt.Errorf("leave out the messages below: deleting them would not stop their sending. %s", strings.Join(sends, ". "))
 	}
 	var why []string
 	if len(r.InTrash) > 0 {

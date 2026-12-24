@@ -15,12 +15,13 @@ import (
 
 // deleteRefused is why moveMessagesToTrash or deleteMailboxCopies changed
 // nothing: the messages that have a copy in Trash already or no Trash to go to,
-// or are Waiting to be sent, or, with Changed, that one was moved or deleted while the request ran, or the
-// one that is still Syncing.
+// or are Waiting to be sent or Leaving, or, with Changed, that one was moved or
+// deleted while the request ran, or the one that is still Syncing.
 type deleteRefused struct {
 	InTrash []int64 `json:"in_trash,omitempty"`
 	NoTrash []int64 `json:"no_trash,omitempty"`
 	Waiting []int64 `json:"waiting,omitempty"`
+	Leaving []int64 `json:"leaving,omitempty"`
 	Changed bool    `json:"changed,omitempty"`
 	Syncing int64   `json:"syncing,omitempty"`
 }
@@ -157,24 +158,30 @@ func (h *Handler) deleteMailboxCopies(ctx context.Context, w http.ResponseWriter
 }
 
 // refuseWaitingSends answers the request, and reports that it did, when a
-// message of targets is waiting to be sent: deleting it would leave the send
-// in place.
+// message of targets is waiting to be sent or being sent: deleting it would
+// leave the send in place.
 func (h *Handler) refuseWaitingSends(ctx context.Context, w http.ResponseWriter, r *http.Request, targets []ownedMessageTarget) bool {
 	var refused deleteRefused
+	seen := map[int64]bool{}
 	for _, target := range targets {
 		for _, info := range target.Infos {
-			waiting, err := h.db.MessageWaitingToSend(ctx, info.MessageID)
+			send, err := h.db.MessageSendUnderWay(ctx, info.MessageID)
 			if err != nil {
 				log.Printf("delete: %v", err)
 				http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_message"), http.StatusInternalServerError)
 				return true
 			}
-			if waiting && !slices.Contains(refused.Waiting, info.MessageID) {
+			switch {
+			case seen[info.MessageID]:
+			case send == storage.OutgoingSendPending:
 				refused.Waiting = append(refused.Waiting, info.MessageID)
+			case send == storage.OutgoingSendSending:
+				refused.Leaving = append(refused.Leaving, info.MessageID)
 			}
+			seen[info.MessageID] = true
 		}
 	}
-	if len(refused.Waiting) == 0 {
+	if len(refused.Waiting)+len(refused.Leaving) == 0 {
 		return false
 	}
 	writeDeleteRefused(w, refused)

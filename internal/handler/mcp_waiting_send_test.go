@@ -84,24 +84,32 @@ func TestMCPListedDraftIsDiscardedByItsInternetMessageID(t *testing.T) {
 	}
 }
 
-// Moving or deleting a message leaves its sending in place, so both deleting
-// tools refuse the whole call for a message still to be sent, and name
-// discard_draft.
+// Moving a message to Trash or deleting it leaves its sending in place, so
+// those calls refuse, as a whole, one waiting to be sent, and name
+// discard_draft, unless it is already leaving.
 func TestMCPDeletingRefusesAMessageWaitingToBeSent(t *testing.T) {
 	db, draft, waiting, call := mcpDraftsSession(t)
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET thread_id = 'friday' WHERE id IN (?, ?)`, draft, waiting); err != nil {
+		t.Fatal(err)
+	}
+	var want, not []string
 	refused := func(tool string, args map[string]any) {
 		t.Helper()
 		before, folders := mcpNamedState(t, db), mcpInFolders(t, db, draft, waiting)
 		_, isErr, text := call(tool, args)
-		if !isErr || !strings.Contains(text, "discard_draft") || !strings.Contains(text, "waiting to be sent: "+waiting) {
-			t.Errorf("%s %v: %v %s", tool, args, isErr, text)
+		for _, w := range want {
+			if !isErr || !strings.Contains(text, w) {
+				t.Errorf("%s %v: %v %s", tool, args, isErr, text)
+			}
+		}
+		for _, n := range not {
+			if strings.Contains(text, n) {
+				t.Errorf("%s %v: says %q: %s", tool, args, n, text)
+			}
 		}
 		if after := mcpInFolders(t, db, draft, waiting); !slices.Equal(folders, after) || mcpNamedState(t, db) != before {
 			t.Fatalf("%s %v: something changed: %v, was %v", tool, args, after, folders)
 		}
-	}
-	if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET thread_id = 'friday' WHERE id IN (?, ?)`, draft, waiting); err != nil {
-		t.Fatal(err)
 	}
 	setStatus := func(status string) {
 		t.Helper()
@@ -109,16 +117,35 @@ func TestMCPDeletingRefusesAMessageWaitingToBeSent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, status := range []string{storage.OutgoingSendPending, storage.OutgoingSendSending} {
-		setStatus(status)
+	calls := func() {
+		t.Helper()
 		for _, ids := range [][]string{{waiting}, {draft, waiting}} {
 			refused("delete_messages", map[string]any{"message_ids": ids})
 		}
 		// Named by another message of its conversation in the same folder.
 		refused("delete_messages", map[string]any{"message_ids": []string{draft}, "thread": true})
 		refused("delete_messages_for_good", map[string]any{"message_ids": []string{draft, waiting}, "subjects": []string{"Plan for Friday", "Offer"}})
+		for _, trash := range []string{"trash", "own-trash", "support-trash"} {
+			refused("move_messages", map[string]any{"message_ids": []string{draft, waiting}, "folder_id": trash})
+		}
+		refused("move_messages", map[string]any{"message_ids": []string{draft}, "folder_id": "trash", "thread": true})
 	}
+	setStatus(storage.OutgoingSendPending)
+	want = []string{"discard_draft", "waiting to be sent: " + waiting}
+	calls()
+	setStatus(storage.OutgoingSendSending)
+	want, not = []string{"cannot be stopped", "being sent: " + waiting}, []string{"discard_draft"}
+	calls()
+	// discard_draft stops nothing then, and says so.
+	message, _, _ := call("read_message", map[string]any{"message_id": waiting})
+	want, not = []string{"cannot be stopped"}, nil
+	refused("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": message["internet_message_id"], "subject": "Offer"})
 
+	// Elsewhere than Trash a waiting message still moves.
+	setStatus(storage.OutgoingSendPending)
+	if _, isErr, text := call("move_messages", map[string]any{"message_ids": []string{waiting}, "folder_id": "own-inbox"}); isErr {
+		t.Fatalf("move to the Inbox: %s", text)
+	}
 	// A send that stopped for good is not waiting: its message can go.
 	setStatus(storage.OutgoingSendFailed)
 	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{waiting}}); isErr {

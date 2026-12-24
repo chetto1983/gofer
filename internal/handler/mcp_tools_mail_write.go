@@ -214,7 +214,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "move_messages", Title: "Move messages", Annotations: organize,
-		Description: "Move messages to another folder, of the same account or another one."},
+		Description: "Move messages to another folder, of the same account or another one. A message waiting to be sent is not moved to Trash: discard_draft cancels it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMoveIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -233,7 +233,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(in.FolderID)); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpChange(ctx, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID)})
+			out, err := h.mcpChange(ctx, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID), RefuseWaiting: true})
 			return nil, out, err
 		})
 
@@ -350,7 +350,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive,
-		Description: "Delete a draft, here and on the server; a send still waiting for it is canceled. Name it by the draft ID save_draft gave, or by its internet_message_id as read_message shows it."},
+		Description: "Delete a draft, here and on the server; a send still waiting for it is canceled, and one under way cannot be stopped. Name it by the draft ID save_draft gave, or by its internet_message_id as read_message shows it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {

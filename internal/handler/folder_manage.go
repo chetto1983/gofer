@@ -575,7 +575,14 @@ func (h *Handler) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		writeFolderError(w, r, "delete the folder", err)
 		return
 	}
-	if r.PostFormValue("permanent") == "1" {
+	permanent := r.PostFormValue("permanent") == "1"
+	// Outlook takes a folder outside Deleted Items there, not away.
+	forGood := permanent && (provider != providers.ProviderOutlook || folder.InTrash)
+	if err := checkMCPInside(ctx, mcpInsideFolders(folder.Descendants), forGood); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if permanent {
 		err = h.deleteFolder(ctx, owner, folder, provider)
 	} else {
 		err = h.trashFolder(ctx, owner, folder, provider)
@@ -1281,6 +1288,10 @@ func (h *Handler) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 	label, nested, err := h.ownedGmailLabel(ctx, owner, r.PathValue("id"))
 	if err != nil {
 		writeFolderError(w, r, "delete the label", err)
+		return
+	}
+	if err := checkMCPInside(ctx, mcpInsideLabels(nested), true); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	api := h.folderAPI(owner, label.AccountID)

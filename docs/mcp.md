@@ -94,6 +94,12 @@ The argument is required. When it differs, Gofer refuses the call, changes
 nothing and answers with the real one. Spacing does not count; letter case does,
 except in an address. A draft without a subject is named `(no subject)`.
 
+What is nested goes too, so it is named: `delete_tag` takes in `nested` the name
+of every label nested in the Gmail label, and `delete_folder`, when the folder
+is deleted for good, takes in `subfolders` the path of every folder inside it.
+The order does not matter. `empty_folder` deletes a Trash's mail for good and
+moves a Spam folder's to Trash.
+
 A folder's path is its name alone when it is at the top of your own mailbox,
 such as `Trash`. Otherwise the folders or the shared mailbox it is in come
 first: `Receipts/2025`, `support@example.com/Trash`. The name alone is then
@@ -109,8 +115,10 @@ other folders, such as Sent or Trash, stay there.
 
 Both refuse, as a whole, a call with a message that is waiting to be sent, such
 as one scheduled with `send_at`: moving or deleting it would not stop the
-sending. `discard_draft` does, and removes the draft. Its `draft_id` is the one
-`save_draft` gave, or the `internet_message_id` that `read_message` shows.
+sending. So does `move_messages` to a Trash. `discard_draft` does stop it, and
+removes the draft. Its `draft_id` is the one `save_draft` gave, or the
+`internet_message_id` that `read_message` shows. Once the message is being sent
+nothing stops it, and all of them say so.
 
 `delete_messages_for_good` cannot be undone, so it takes the subject of each
 message beside its ID, up to 20 messages at a time: a client that shows you a

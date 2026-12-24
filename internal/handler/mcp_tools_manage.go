@@ -288,13 +288,14 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
-		Description: "Delete a folder and its subfolders: to Trash with their mail, or for good with permanent. Needs confirm: true."},
+		Description: "Delete a folder and its subfolders: to Trash with their mail, or for good with permanent. When they go for good, name every one in subfolders. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
+			listed, err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn)
+			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -304,22 +305,38 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if in.Permanent {
 				form.Set("permanent", "1")
 			}
+			var inside []string
+			var unnamed error
+			ctx = withMCPInside(ctx, func(entries []mcpInside, forGood bool) error {
+				inside = mcpInsidePaths(listed, strings.TrimSpace(in.FolderID), entries)
+				// A list given for a move to Trash is shown too, so it has to be right.
+				if forGood || len(in.Subfolders) > 0 {
+					unnamed = mcpCheckInside("subfolders", "folder", "list_folders", in.Subfolders, inside)
+				}
+				return unnamed
+			})
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/delete", PathValues: map[string]string{"id": in.FolderID}, Form: form})
+			if unnamed != nil {
+				return nil, mcpChangeOut{}, unnamed
+			}
+			if err == nil && len(inside) > 0 {
+				out["subfolders"] = inside
+			}
 			return nil, result(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
-		Description: "Delete for good every message in a Trash or Spam folder. Needs confirm: true."},
+		Description: "Empty a Trash or Spam folder: a Trash's messages are deleted for good, a Spam folder's are moved to Trash. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
+			if _, err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
-				return nil, mcpChangeOut{}, errors.New("emptying deletes its mail for good: ask the user, then call again with confirm: true")
+				return nil, mcpChangeOut{}, errors.New("emptying a Trash deletes its mail for good, and a Spam goes to Trash: ask the user, then call again with confirm: true")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/empty", PathValues: map[string]string{"id": in.FolderID}})
 			return nil, result(out), err
@@ -333,7 +350,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
+			if _, err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
@@ -446,7 +463,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive,
-		Description: "Delete a tag, and the Gmail labels nested under it; their messages stay, without them. Needs confirm: true."},
+		Description: "Delete a tag, and the Gmail labels nested under it; their messages stay, without them. Name every nested label in nested. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteTagIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
@@ -458,7 +475,19 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("ask the user, then call again with confirm: true")
 			}
+			var unnamed error
+			ctx = withMCPInside(ctx, func(entries []mcpInside, _ bool) error {
+				names := make([]string, 0, len(entries))
+				for _, label := range entries {
+					names = append(names, label.name)
+				}
+				unnamed = mcpCheckInside("nested", "label", "list_tags", in.Nested, names)
+				return unnamed
+			})
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/delete", PathValues: map[string]string{"id": in.TagID}})
+			if unnamed != nil {
+				return nil, mcpChangeOut{}, unnamed
+			}
 			return nil, result(out), err
 		})
 

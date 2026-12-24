@@ -7394,13 +7394,15 @@ type messageBulkRequest struct {
 	// TrashOnly has the delete action move every message to Trash or refuse
 	// them all, and delete none for good (moveMessagesToTrash). It wins over
 	// Permanent and ForGood.
-	TrashOnly   bool                    `json:"trash_only,omitempty"`
-	SearchScope *models.MailSearchScope `json:"search_scope,omitempty"`
-	Targets     []messageBulkTarget     `json:"targets"`
-	State       string                  `json:"state"`
-	FolderID    string                  `json:"folder_id"`
-	Label       string                  `json:"label"`
-	FlagColor   string                  `json:"flag_color"`
+	TrashOnly bool `json:"trash_only,omitempty"`
+	// RefuseWaiting refuses a move to a Trash of a message waiting to be sent.
+	RefuseWaiting bool                    `json:"refuse_waiting,omitempty"`
+	SearchScope   *models.MailSearchScope `json:"search_scope,omitempty"`
+	Targets       []messageBulkTarget     `json:"targets"`
+	State         string                  `json:"state"`
+	FolderID      string                  `json:"folder_id"`
+	Label         string                  `json:"label"`
+	FlagColor     string                  `json:"flag_color"`
 	// SourceFolderID is the folder a move takes messages from. FolderID is the
 	// destination for moves, so the source travels separately.
 	SourceFolderID string `json:"source_folder_id"`
@@ -7852,6 +7854,23 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		destinations[i] = folderID
+	}
+
+	if payload.RefuseWaiting {
+		var binned []ownedMessageTarget
+		for i, target := range targets {
+			trash, err := h.db.IsTrashFolder(ctx, destinations[i])
+			if err != nil {
+				moveRefused(w, r, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if trash {
+				binned = append(binned, target)
+			}
+		}
+		if h.refuseWaitingSends(ctx, w, r, binned) {
+			return
+		}
 	}
 
 	updated := 0

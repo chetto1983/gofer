@@ -32,14 +32,15 @@ type mcpFolderIn struct {
 type mcpDeleteFolderIn struct {
 	FolderID string `json:"folder_id"`
 	mcpFolderNameIn
-	Permanent bool `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
-	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true"`
+	Permanent  bool     `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
+	Subfolders []string `json:"subfolders,omitempty" jsonschema:"the path of every folder inside it, as list_folders shows it. Needed when they are deleted for good; the call is refused if one is missing or wrong"`
+	Confirm    bool     `json:"confirm,omitempty" jsonschema:"must be true"`
 }
 
 type mcpEmptyFolderIn struct {
 	FolderID string `json:"folder_id" jsonschema:"a Trash or Spam folder"`
 	mcpFolderNameIn
-	Confirm bool `json:"confirm,omitempty" jsonschema:"must be true: its mail is deleted for good"`
+	Confirm bool `json:"confirm,omitempty" jsonschema:"must be true: a Trash's mail is deleted for good, a Spam's goes to Trash"`
 }
 
 type mcpDeleteTagIn struct {
@@ -47,6 +48,8 @@ type mcpDeleteTagIn struct {
 	Name    string `json:"name" jsonschema:"the tag's name, as list_tags shows it. The call is refused if it differs"`
 	Account string `json:"account" jsonschema:"the address of the tag's account, as list_accounts shows it: two accounts can each have a tag of one name. The call is refused if it differs"`
 	Confirm bool   `json:"confirm,omitempty"`
+	// Deleting a Gmail label takes the labels nested in it.
+	Nested []string `json:"nested,omitempty" jsonschema:"the name of every label nested in it, as list_tags shows it. The call is refused if one is missing or wrong"`
 }
 
 type mcpDeleteIdentityIn struct {
@@ -101,26 +104,27 @@ func mcpCheckAccountName(account models.Account, given string) error {
 }
 
 // mcpCheckFolderName refuses in unless it names the folder folderID and its
-// account, and refuses a folder that is not the caller's to see.
-func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID string, in mcpFolderNameIn) error {
+// account, and refuses a folder that is not the caller's to see. It returns the
+// account's folders as list_folders shows them.
+func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID string, in mcpFolderNameIn) ([]mcpFolder, error) {
 	accountID, err := h.mcpFolderAccount(ctx, userID, folderID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
-		return err
+		return nil, err
 	}
 	account, err := h.mcpOneAccount(ctx, userID, accountID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var folders []mcpFolder
 	mcpFlattenFolders(account.ID, account.Folders, "", "", &folders)
 	i := slices.IndexFunc(folders, func(f mcpFolder) bool { return f.ID == strings.TrimSpace(folderID) })
 	if i < 0 {
-		return errors.New("no folder with that ID (see list_folders)")
+		return nil, errors.New("no folder with that ID (see list_folders)")
 	}
-	return errors.Join(mcpCheckName("folder", "the folder's path", in.Folder, folders[i].Path), mcpCheckAccountName(account, in.Account))
+	return folders, errors.Join(mcpCheckName("folder", "the folder's path", in.Folder, folders[i].Path), mcpCheckAccountName(account, in.Account))
 }
 
 // mcpCheckDraftSubject refuses subject unless it is that of the draft draftID
@@ -136,7 +140,7 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	} else if err != nil {
 		return err
 	}
-	var stored string
+	var stored, send string
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
 		draft, err := db.GetDraftProviderInfoInternal(ctx, account.ID, draftID)
 		if err != nil {
@@ -145,7 +149,10 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 		if draft == nil {
 			return errMCPNoDraftToDiscard
 		}
-		stored, err = db.MessageSubjectForUser(ctx, draft.MessageID, userID)
+		if stored, err = db.MessageSubjectForUser(ctx, draft.MessageID, userID); err != nil {
+			return err
+		}
+		send, err = db.MessageSendUnderWay(ctx, draft.MessageID)
 		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -154,7 +161,14 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	if err != nil {
 		return err
 	}
-	return mcpCheckName("subject", "the draft's subject", subject, mcpShownSubject(stored))
+	if err := mcpCheckName("subject", "the draft's subject", subject, mcpShownSubject(stored)); err != nil {
+		return err
+	}
+	// Discarding would remove the draft and leave the send to go out.
+	if send == storage.OutgoingSendSending {
+		return errors.New("nothing was discarded: this message is being sent now, and that cannot be stopped")
+	}
+	return nil
 }
 
 // mcpCheckTag refuses name and account unless they are those of the caller's
