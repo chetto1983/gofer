@@ -78,6 +78,24 @@ contact and removing an account need `confirm: true`, so a client asks you
 first. Each call is logged with the token's name. A client is shown only the
 tools its token's scopes allow.
 
+A deletion also names what it deletes, beside its ID, so that a client that
+shows you the call shows what goes:
+
+| Tool | Names |
+| --- | --- |
+| `delete_folder`, `empty_folder`, `mark_folder_read` | `folder`, the folder's name, and `account`, its account's address, or its name when it has none, as Local folders |
+| `discard_draft` | `subject`, the draft's subject |
+| `delete_tag` | `name`, the tag's name |
+| `delete_identity` | `email`, the From address |
+| `delete_signature` | `name`, the signature's name |
+| `remove_account` | `account`, the account's address, or its name when it has none |
+
+The argument is required. When it differs, Gofer refuses the call, changes
+nothing and answers with the real one. Spacing does not count; letter case does,
+except in an address. A draft without a subject is named `(no subject)`. A
+folder is named by its own name, not its path, and one in a shared mailbox by
+the address of the account that opens it: `folder_id` says which folder it is.
+
 `delete_messages` only moves mail to Trash. When a message it names, or one copy
 of it, is already in Trash, or its mailbox has no Trash, it refuses the whole
 call and moves nothing. A copy in the Trash of a shared mailbox does not count

@@ -231,7 +231,7 @@ func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
 	for tool, args := range map[string]map[string]any{
 		"set_account_services": {"account_id": "", "mail": false},
 		"update_account":       {"account_id": "", "sender_name": "Alex"},
-		"remove_account":       {"account_id": ""},
+		"remove_account":       {"account_id": "", "account": "owner@example.com"},
 		"create_folder":        {"account_id": "", "name": "Receipts"},
 	} {
 		if _, isErr, text := call(tool, args); !isErr || !strings.Contains(text, "account_id is required") {

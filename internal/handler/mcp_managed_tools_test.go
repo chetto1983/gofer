@@ -116,7 +116,8 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 // tools take the address they send from, recipients (a reply, the ones it
 // answers) and, to forward, the message's subject; mark_messages takes a
 // change, and delete_messages_for_good the message's subject; add_account
-// takes a login it does not test.
+// takes a login it does not test; the deletions take the name of what they
+// delete.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
 	case "set_shared_mailbox_enabled", "rename_shared_mailbox":
@@ -133,6 +134,18 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 		return map[string]any{"read": true}
 	case "delete_messages_for_good":
 		return map[string]any{"subjects": []string{"Lunch on Friday?"}}
+	case "delete_folder", "empty_folder", "mark_folder_read":
+		return map[string]any{"folder": "Inbox", "account": settings["address"]}
+	case "remove_account":
+		return map[string]any{"account": settings["address"]}
+	case "discard_draft":
+		return map[string]any{"subject": "Notes for Friday"}
+	case "delete_tag":
+		return map[string]any{"name": "Travel"}
+	case "delete_identity":
+		return map[string]any{"email": "desk@example.org"}
+	case "delete_signature":
+		return map[string]any{"name": "Short"}
 	case "add_account":
 		return map[string]any{"email": "new@example.org", "password": "synthetic", "imap_host": "imap.example.invalid", "smtp_host": "smtp.example.invalid", "skip_test": true}
 	}

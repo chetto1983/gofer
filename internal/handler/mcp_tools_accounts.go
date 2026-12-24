@@ -176,11 +176,6 @@ type mcpSyncIn struct {
 	AccountID string `json:"account_id,omitempty" jsonschema:"one account; every account when empty"`
 }
 
-type mcpDeleteAccountIn struct {
-	AccountID string `json:"account_id"`
-	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true: the account and all its mail in Gofer go away (the mail on the server stays)"`
-}
-
 func mcpTLS(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "starttls":
@@ -759,7 +754,11 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
+			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := mcpCheckAccountName(account, in.Account); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {

@@ -218,6 +218,8 @@ func mcpCheckSender(ctx context.Context, account *models.Account, address string
 	return nil
 }
 
+var errMCPNoDraft = errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
+
 // mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in
 // a mailbox it may not reach, or one the account doesn't have.
 func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) error {
@@ -231,7 +233,7 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 			return err
 		}
 		if info == nil {
-			return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
+			return errMCPNoDraft
 		}
 		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
 		return err

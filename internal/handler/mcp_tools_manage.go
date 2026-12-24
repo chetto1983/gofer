@@ -41,10 +41,6 @@ func (h *Handler) mcpSimple(ctx context.Context, in mcpRequest) (map[string]any,
 	return out, nil
 }
 
-type mcpFolderIn struct {
-	FolderID string `json:"folder_id"`
-}
-
 type mcpCreateFolderIn struct {
 	AccountID      string `json:"account_id"`
 	Name           string `json:"name"`
@@ -59,17 +55,6 @@ type mcpRenameFolderIn struct {
 type mcpMoveFolderIn struct {
 	FolderID       string `json:"folder_id"`
 	ParentFolderID string `json:"parent_folder_id,omitempty" jsonschema:"the folder to put it in; at the top when empty"`
-}
-
-type mcpDeleteFolderIn struct {
-	FolderID  string `json:"folder_id"`
-	Permanent bool   `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
-	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true"`
-}
-
-type mcpEmptyFolderIn struct {
-	FolderID string `json:"folder_id" jsonschema:"a Trash or Spam folder"`
-	Confirm  bool   `json:"confirm,omitempty" jsonschema:"must be true: its mail is deleted for good"`
 }
 
 type mcpAppearanceIn struct {
@@ -91,9 +76,8 @@ type mcpFolderRolesIn struct {
 }
 
 type mcpTagIn2 struct {
-	TagID   string `json:"tag_id"`
-	Name    string `json:"name,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"`
+	TagID string `json:"tag_id"`
+	Name  string `json:"name,omitempty"`
 }
 
 type mcpTagsOut struct {
@@ -135,11 +119,6 @@ type mcpSaveIdentityIn struct {
 	SignatureID string `json:"signature_id,omitempty"`
 }
 
-type mcpIdentityIn struct {
-	AccountID  string `json:"account_id"`
-	IdentityID string `json:"identity_id"`
-}
-
 type mcpDefaultIdentityIn struct {
 	AccountID  string `json:"account_id"`
 	IdentityID string `json:"identity_id,omitempty" jsonschema:"empty for the account's own address"`
@@ -167,10 +146,6 @@ type mcpSaveSignatureIn struct {
 	Name        string `json:"name"`
 	TextBody    string `json:"text_body,omitempty"`
 	HTMLBody    string `json:"html_body,omitempty"`
-}
-
-type mcpSignatureIn struct {
-	SignatureID string `json:"signature_id"`
 }
 
 type mcpSignatureSettingsIn struct {
@@ -319,7 +294,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -340,10 +315,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
-				return nil, mcpChangeOut{}, err
-			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
+			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -361,10 +333,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
-				return nil, mcpChangeOut{}, err
-			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
+			if err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
@@ -478,9 +447,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive,
 		Description: "Delete a tag; its messages stay, without it. Needs confirm: true."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpTagIn2) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteTagIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := h.mcpCheckTagName(ctx, userID, in.TagID, in.Name); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -549,9 +521,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive,
 		Description: "Delete a From address. One Gofer made for a shared mailbox is not made again."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpIdentitiesOut{}, err
+			}
+			if err := h.mcpCheckIdentityAddress(ctx, userID, in.AccountID, in.IdentityID, in.Email); err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
 			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/{id}/identities/{identity}", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}})
@@ -614,9 +589,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_signature", Title: "Delete a signature", Annotations: destructive,
 		Description: "Delete a signature; accounts and identities using it go without."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSignatureIn) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteSignatureIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := h.mcpCheckSignatureName(ctx, userID, in.SignatureID, in.Name); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Method: http.MethodDelete, Path: "/api/signatures/{id}", PathValues: map[string]string{"id": in.SignatureID}})

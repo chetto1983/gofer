@@ -126,11 +126,6 @@ type mcpSendOut struct {
 	Subject string `json:"subject"`
 }
 
-type mcpDiscardDraftIn struct {
-	AccountID string `json:"account_id"`
-	DraftID   string `json:"draft_id"`
-}
-
 type mcpSendStatusIn struct {
 	SendID string `json:"send_id"`
 	Cancel bool   `json:"cancel,omitempty" jsonschema:"stop a message still waiting to be sent, such as a scheduled one"`
@@ -357,11 +352,11 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive,
 		Description: "Delete a draft, here and on the server."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckDraft(ctx, in.AccountID, in.DraftID); err != nil {
+			if err := h.mcpCheckDraftSubject(ctx, userID, in.AccountID, in.DraftID, in.Subject); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/compose/draft/discard", Form: url.Values{"account_id": {in.AccountID}, "draft_id": {in.DraftID}}})

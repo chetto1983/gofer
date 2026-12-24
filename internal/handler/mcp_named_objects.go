@@ -1,0 +1,201 @@
+package handler
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// The deletions, and the other changes that are not undone, name what they act
+// on beside its ID (mcp_named.go). Each check reads the real name as the tool
+// that lists it shows it, and only once the object is known to be the caller's
+// to see, so that a refusal can repeat it.
+
+// mcpFolderNameIn names the folder of a call, beside its folder_id.
+type mcpFolderNameIn struct {
+	Folder  string `json:"folder" jsonschema:"the folder's name, as list_folders shows it in name. The call is refused if it differs"`
+	Account string `json:"account" jsonschema:"the address of the folder's account, as list_accounts shows it, or its name when it has no address. The call is refused if it differs"`
+}
+
+type mcpFolderIn struct {
+	FolderID string `json:"folder_id"`
+	mcpFolderNameIn
+}
+
+type mcpDeleteFolderIn struct {
+	FolderID string `json:"folder_id"`
+	mcpFolderNameIn
+	Permanent bool `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
+	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true"`
+}
+
+type mcpEmptyFolderIn struct {
+	FolderID string `json:"folder_id" jsonschema:"a Trash or Spam folder"`
+	mcpFolderNameIn
+	Confirm bool `json:"confirm,omitempty" jsonschema:"must be true: its mail is deleted for good"`
+}
+
+type mcpDeleteTagIn struct {
+	TagID   string `json:"tag_id"`
+	Name    string `json:"name" jsonschema:"the tag's name, as list_tags shows it. The call is refused if it differs"`
+	Confirm bool   `json:"confirm,omitempty"`
+}
+
+type mcpDeleteIdentityIn struct {
+	AccountID  string `json:"account_id"`
+	IdentityID string `json:"identity_id"`
+	Email      string `json:"email" jsonschema:"the From address to delete, as list_identities shows it in email. The call is refused if it differs"`
+}
+
+type mcpDeleteSignatureIn struct {
+	SignatureID string `json:"signature_id"`
+	Name        string `json:"name" jsonschema:"the signature's name, as list_signatures shows it. The call is refused if it differs"`
+}
+
+type mcpDeleteAccountIn struct {
+	AccountID string `json:"account_id"`
+	Account   string `json:"account" jsonschema:"the account's address, as list_accounts shows it, or its name when it has no address. The call is refused if it differs"`
+	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true: the account and all its mail in Gofer go away (the mail on the server stays)"`
+}
+
+type mcpDiscardDraftIn struct {
+	AccountID string `json:"account_id"`
+	DraftID   string `json:"draft_id"`
+	Subject   string `json:"subject" jsonschema:"the draft's subject, as list_messages or read_message shows it; (no subject) for a draft without one. The call is refused if it differs"`
+}
+
+// mcpCheckName refuses given unless it names real, what argument says of what.
+func mcpCheckName(argument, what, given, real string) error {
+	if mcpSameName(given, real) {
+		return nil
+	}
+	return fmt.Errorf("%s must be %s, which is %s", argument, what, mcpQuotedName(real))
+}
+
+func mcpCheckGivenAddress(argument, what, given, real string) error {
+	if mcpSameAddress(given, real) {
+		return nil
+	}
+	return fmt.Errorf("%s must be %s, which is %s", argument, what, mcpQuotedName(real))
+}
+
+// mcpCheckAccountName refuses given unless it names account: by its address,
+// or by its name when it has none, as Local folders do.
+func mcpCheckAccountName(account models.Account, given string) error {
+	if account.Email == "" {
+		return mcpCheckName("account", "the account's name", given, account.Name)
+	}
+	return mcpCheckGivenAddress("account", "the account's address", given, account.Email)
+}
+
+// mcpCheckFolderName refuses in unless it names the folder folderID and its
+// account, and refuses a folder that is not the caller's to see.
+func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID string, in mcpFolderNameIn) error {
+	accountID, err := h.mcpFolderAccount(ctx, userID, folderID)
+	if err != nil {
+		return err
+	}
+	if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
+		return err
+	}
+	account, err := h.mcpOneAccount(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	var folders []mcpFolder
+	mcpFlattenFolders(account.ID, account.Folders, "", "", &folders)
+	i := slices.IndexFunc(folders, func(f mcpFolder) bool { return f.ID == strings.TrimSpace(folderID) })
+	if i < 0 {
+		return errors.New("no folder with that ID (see list_folders)")
+	}
+	return errors.Join(mcpCheckName("folder", "the folder's name", in.Folder, folders[i].Name), mcpCheckAccountName(account, in.Account))
+}
+
+// mcpCheckDraftSubject refuses subject unless it is that of the draft draftID
+// of the caller's account.
+func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, draftID, subject string) error {
+	// The draft is looked up by account alone, so the account comes first.
+	account, err := h.mcpOneAccount(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	if err := h.mcpCheckDraft(ctx, account.ID, draftID); err != nil {
+		return err
+	}
+	var stored string
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		draft, err := db.GetDraftProviderInfoInternal(ctx, account.ID, draftID)
+		if err != nil {
+			return err
+		}
+		if draft == nil {
+			return errMCPNoDraft
+		}
+		stored, err = db.MessageSubjectForUser(ctx, draft.MessageID, userID)
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return errMCPNoDraft
+	}
+	if err != nil {
+		return err
+	}
+	return mcpCheckName("subject", "the draft's subject", subject, mcpShownSubject(stored))
+}
+
+// mcpCheckTagName refuses name unless it is that of the caller's tag tagID,
+// which has to be one of a mail provider's: the only ones that can be deleted.
+func (h *Handler) mcpCheckTagName(ctx context.Context, userID, tagID, name string) error {
+	var tag models.Label
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		tag, err = db.ProviderLabelForUser(ctx, userID, tagID)
+		return err
+	})
+	if errors.Is(err, storage.ErrFolderNotManaged) {
+		return errors.New("no such Gmail label (see list_tags): only Gmail's can be deleted")
+	}
+	if err != nil {
+		return err
+	}
+	return mcpCheckName("name", "the tag's name", name, tag.Name)
+}
+
+// mcpCheckIdentityAddress refuses email unless it is the address of the From
+// address identityID of the caller's account.
+func (h *Handler) mcpCheckIdentityAddress(ctx context.Context, userID, accountID, identityID, email string) error {
+	account, err := h.mcpOneAccount(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(account.Identities, func(identity models.Identity) bool { return identity.ID == identityID })
+	if i < 0 {
+		return errors.New("no From address with that ID in the account (see list_identities)")
+	}
+	return mcpCheckGivenAddress("email", "the address to delete", email, account.Identities[i].Email)
+}
+
+// mcpCheckSignatureName refuses name unless it is that of the caller's
+// signature signatureID.
+func (h *Handler) mcpCheckSignatureName(ctx context.Context, userID, signatureID, name string) error {
+	var signatures []models.Signature
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		signatures, err = db.ListSignatures(ctx, userID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(signatures, func(signature models.Signature) bool { return signature.ID == signatureID })
+	if i < 0 {
+		return errors.New("no signature with that ID (see list_signatures)")
+	}
+	return mcpCheckName("name", "the signature's name", name, signatures[i].Name)
+}

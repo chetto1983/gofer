@@ -1,0 +1,325 @@
+package handler
+
+import (
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+)
+
+// mcpNamedObjects are the IDs of what mcpNamedSession makes for the deletions
+// that name their object.
+type mcpNamedObjects struct {
+	h                                                         *Handler
+	draftID, noSubjectDraftID, tagID, identityID, signatureID string
+}
+
+// mcpNamedSession is mcpWriteSessionFor with Local folders holding a nested
+// folder, two drafts, a Gmail label, a From address, a signature and a second
+// account.
+func mcpNamedSession(t *testing.T, mailboxes []string, scopes ...string) (*storage.DB, mcpNamedObjects, func(string, map[string]any) (map[string]any, bool, string)) {
+	t.Helper()
+	h, db, _, call := mcpWriteSessionFor(t, mailboxes, scopes...)
+	ctx := t.Context()
+	o := mcpNamedObjects{h: h}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	must(db.CreateLocalFoldersAccount(ctx, "owner", "local"))
+	must(db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "local-receipts", AccountID: "local", RemoteID: "Receipts", Name: "Receipts", Role: "custom", Selectable: true},
+		{ID: "local-old", AccountID: "local", RemoteID: "Receipts/Old", ParentID: "local-receipts", Name: "Old", Role: "custom", Selectable: true},
+	}))
+	mcpSaveSubject(t, db, "own-trash", "Old offer")
+	mcpSaveSubject(t, db, "own-inbox", "Unread news")
+	for _, d := range []struct {
+		subject, internetID string
+		id                  *string
+	}{{"Plan for Monday", "<draft-monday@example.com>", &o.draftID}, {"", "<draft-blank@example.com>", &o.noSubjectDraftID}} {
+		*d.id = d.internetID
+		_, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-drafts",
+			InternetMessageID: d.internetID, FromEmail: "owner@example.com", Subject: d.subject, Snippet: "See you."})
+		must(err)
+	}
+
+	mcpAddAccount(t, db, "google", providers.ProviderGmail, "me@gmail.example", 5)
+	_, err := db.Write().ExecContext(ctx, `UPDATE accounts SET provider_account_id = 'google-subject' WHERE id = 'google'`)
+	must(err)
+	expires := time.Now().Add(time.Hour)
+	manager := mailauth.New(&mailauth.Config{}, db, testMailboxCredentialKey)
+	must(manager.UpsertOAuthAccount(ctx, "google", providers.OAuthGoogle, "google-subject", "gmail-token", "refresh-token", "Bearer", &expires, "https://mail.google.com/"))
+	h.mailboxAuth = manager
+	gmail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	previous := gmailAPIBaseURL
+	gmailAPIBaseURL = gmail.URL
+	t.Cleanup(func() { gmailAPIBaseURL = previous; gmail.Close() })
+	must(db.UpsertLabels(ctx, []storage.LabelInput{{AccountID: "google", Name: "Invoices 2025", ProviderID: "Label_1", ProviderType: storage.LabelProviderGmail}}))
+	must(db.Read().QueryRowContext(ctx, `SELECT id FROM labels WHERE name = 'Invoices 2025'`).Scan(&o.tagID))
+
+	identity, err := db.SaveAccountIdentityGuarded(ctx, "owner", models.Identity{AccountID: "victim-account", Name: "Sales", Email: "sales@example.com"}, nil)
+	must(err)
+	signature, err := db.SaveSignature(ctx, "owner", models.Signature{Name: "Work signature", TextBody: "Ana"})
+	must(err)
+	o.identityID, o.signatureID = identity.ID, signature.ID
+	mcpAddAccount(t, db, "family", "imap", "family@example.com", 6)
+	return db, o, call
+}
+
+// mcpNamedState is everything the deletions may change.
+func mcpNamedState(t *testing.T, db *storage.DB) string {
+	t.Helper()
+	var out strings.Builder
+	for _, query := range []string{
+		`SELECT id || ' ' || name || ' ' || COALESCE(parent_id, '') FROM folders ORDER BY 1`,
+		`SELECT message_id || ' ' || folder_id || ' ' || is_deleted || ' ' || is_read FROM message_folder_state ORDER BY 1`,
+		`SELECT id || ' ' || name FROM labels ORDER BY 1`,
+		`SELECT id || ' ' || name FROM signatures ORDER BY 1`,
+		`SELECT id || ' ' || email FROM account_identities ORDER BY 1`,
+		`SELECT id || ' ' || COALESCE(is_deleting, 0) FROM accounts ORDER BY 1`,
+		`SELECT kind || ' ' || COUNT(*) FROM message_mutations GROUP BY kind ORDER BY 1`,
+	} {
+		rows, err := db.Read().QueryContext(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			out.WriteString(line + "\n")
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out.String()
+}
+
+// mcpNamed is an argument that names something: the real value, one that
+// differs only as Gofer lets it, and wrong ones.
+type mcpNamed struct {
+	argument, real, spaced string
+	wrong                  []string
+}
+
+// Letter case and a character that shows as nothing count in a name.
+func mcpName(argument, real, spaced string) mcpNamed {
+	return mcpNamed{argument, real, spaced, []string{"", "Other", strings.ToUpper(real), real + "\u200b"}}
+}
+
+// Letter case does not count in an address.
+func mcpNamedAddress(argument, real string) mcpNamed {
+	return mcpNamed{argument, real, " " + strings.ToUpper(real) + " ", []string{"", "other@example.com", real + "\u200b", "Me <" + real + ">"}}
+}
+
+// Each deletion names what it deletes. A wrong or missing name refuses the
+// call, changes nothing and, for a wrong one, answers with the real one; the
+// right one, however it is spaced, deletes.
+func TestMCPDeletionsNameWhatTheyDelete(t *testing.T) {
+	db, o, call := mcpNamedSession(t, nil, MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeSettings, MCPScopeAccounts)
+	for _, row := range []struct {
+		tool  string
+		ids   map[string]any
+		names []mcpNamed
+	}{
+		{"mark_folder_read", map[string]any{"folder_id": "own-inbox"},
+			[]mcpNamed{mcpName("folder", "Inbox", " Inbox\n"), mcpNamedAddress("account", "owner@example.com")}},
+		{"empty_folder", map[string]any{"folder_id": "own-trash", "confirm": true},
+			[]mcpNamed{mcpName("folder", "Trash", "Trash "), mcpNamedAddress("account", "owner@example.com")}},
+		// A nested folder, of an account without an address.
+		{"delete_folder", map[string]any{"folder_id": "local-old", "confirm": true},
+			[]mcpNamed{mcpName("folder", "Old", " Old "), mcpName("account", "Local folders", "Local   folders")}},
+		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID},
+			[]mcpNamed{mcpName("subject", "Plan for Monday", " Plan  for\r\n Monday ")}},
+		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.noSubjectDraftID},
+			[]mcpNamed{mcpName("subject", "(no subject)", " (no  subject)")}},
+		{"delete_tag", map[string]any{"tag_id": o.tagID, "confirm": true},
+			[]mcpNamed{mcpName("name", "Invoices 2025", "Invoices  2025")}},
+		{"delete_identity", map[string]any{"account_id": "victim-account", "identity_id": o.identityID},
+			[]mcpNamed{mcpNamedAddress("email", "sales@example.com")}},
+		{"delete_signature", map[string]any{"signature_id": o.signatureID},
+			[]mcpNamed{mcpName("name", "Work signature", "\tWork signature")}},
+		{"remove_account", map[string]any{"account_id": "family", "confirm": true},
+			[]mcpNamed{mcpNamedAddress("account", "family@example.com")}},
+	} {
+		t.Run(row.tool+" "+row.names[0].real, func(t *testing.T) {
+			right := maps.Clone(row.ids)
+			for _, n := range row.names {
+				right[n.argument] = n.real
+			}
+			before := mcpNamedState(t, db)
+			refused := func(label string, args map[string]any, want ...string) {
+				t.Helper()
+				_, isErr, text := call(row.tool, args)
+				if !isErr {
+					t.Fatalf("%s: not refused: %s", label, text)
+				}
+				for _, w := range want {
+					if !strings.Contains(text, w) {
+						t.Errorf("%s: the refusal lacks %q: %s", label, w, text)
+					}
+				}
+				if after := mcpNamedState(t, db); after != before {
+					t.Fatalf("%s: something changed:\n%s\nwas:\n%s", label, after, before)
+				}
+			}
+			for _, n := range row.names {
+				for _, wrong := range n.wrong {
+					// A name without letters is the same in capitals.
+					if wrong != n.real {
+						refused(n.argument+"="+wrong, mcpWith(right, n.argument, wrong), mcpQuotedName(n.real))
+					}
+				}
+				missing := maps.Clone(right)
+				delete(missing, n.argument)
+				refused(n.argument+" missing", missing, "missing properties", `"`+n.argument+`"`)
+				refused(n.argument+" null", mcpWith(right, n.argument, nil), "/properties/"+n.argument, `has type "null", want "string"`)
+			}
+			spaced := maps.Clone(row.ids)
+			for _, n := range row.names {
+				spaced[n.argument] = n.spaced
+			}
+			if _, isErr, text := call(row.tool, spaced); isErr {
+				t.Fatalf("the right name: %s", text)
+			}
+			if mcpNamedState(t, db) == before {
+				t.Fatal("the right name changed nothing")
+			}
+		})
+	}
+}
+
+// Folders of one name are told apart by their accounts, and two wrong values
+// are told at once.
+func TestMCPFolderNamesAreCheckedWithTheirAccount(t *testing.T) {
+	db, _, call := mcpNamedSession(t, nil, MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeSettings)
+	before := mcpNamedState(t, db)
+	for _, tc := range []struct {
+		folderID, folder, account string
+		want                      []string
+	}{
+		{"own-trash", "Trash", "Local folders", []string{`"owner@example.com"`}},
+		{storage.LocalFolderID("local", "trash"), "Trash", "owner@example.com", []string{`"Local folders"`}},
+		{"local-old", "Receipts", "owner@example.com", []string{`"Old"`, `"Local folders"`}},
+	} {
+		_, isErr, text := call("empty_folder", map[string]any{"folder_id": tc.folderID, "folder": tc.folder, "account": tc.account, "confirm": true})
+		if !isErr {
+			t.Fatalf("%+v: not refused: %s", tc, text)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%+v: the refusal lacks %s: %s", tc, w, text)
+			}
+		}
+	}
+	if after := mcpNamedState(t, db); after != before {
+		t.Fatalf("something changed:\n%s", after)
+	}
+
+	// A shared mailbox's folder goes by its name and the address of the
+	// account that opens it, as the account's own does.
+	if _, isErr, text := call("mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "Inbox", "account": "owner@example.com"}); isErr {
+		t.Fatalf("a shared mailbox's folder: %s", text)
+	}
+}
+
+// A folder renamed after the client read its name is not deleted by the old
+// one.
+func TestMCPDeletionRefusesAFolderRenamedSinceItWasRead(t *testing.T) {
+	db, _, call := mcpNamedSession(t, nil, MCPScopeMailRead, MCPScopeSettings)
+	if _, isErr, text := call("rename_folder", map[string]any{"folder_id": "local-receipts", "name": "Contracts"}); isErr {
+		t.Fatalf("rename_folder: %s", text)
+	}
+	before := mcpNamedState(t, db)
+	_, isErr, text := call("delete_folder", map[string]any{"folder_id": "local-receipts", "folder": "Receipts", "account": "Local folders", "permanent": true, "confirm": true})
+	if !isErr || !strings.Contains(text, `"Contracts"`) || mcpNamedState(t, db) != before {
+		t.Fatalf("the old name: %v %s", isErr, text)
+	}
+}
+
+// Local folders and its Trash are named in the language of the request, as
+// list_accounts and list_folders show them.
+func TestMCPLocalFoldersAreNamedInTheRequestsLanguage(t *testing.T) {
+	db, o, _ := mcpNamedSession(t, nil, MCPScopeMailRead)
+	mux := http.NewServeMux()
+	o.h.RegisterRoutes(mux)
+	localized := o.h.LocaleMiddleware(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Accept-Language", "it")
+		localized.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeMailRead, MCPScopeMailOrganize}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, srv, secret)
+
+	var account, folder string
+	accounts, _ := mcpCall[mcpListAccountsOut](t, session, "list_accounts", nil)
+	for _, a := range accounts.Accounts {
+		if a.ID == "local" {
+			account = a.Name
+		}
+	}
+	trash := storage.LocalFolderID("local", "trash")
+	folders, _ := mcpCall[mcpListFoldersOut](t, session, "list_folders", map[string]any{"account_id": "local"})
+	for _, f := range folders.Folders {
+		if f.ID == trash {
+			folder = f.Name
+		}
+	}
+	if account == "" || account == "Local folders" || folder == "" || folder == "Trash" {
+		t.Fatalf("no Italian: %q %q", account, folder)
+	}
+	args := map[string]any{"folder_id": trash, "folder": "Trash", "account": "Local folders"}
+	_, result := mcpCall[mcpChangeOut](t, session, "mark_folder_read", args)
+	if text := mcpResultText(result); !result.IsError || !strings.Contains(text, mcpQuotedName(account)) || !strings.Contains(text, mcpQuotedName(folder)) {
+		t.Fatalf("the English names: %v %s", result.IsError, text)
+	}
+	args["folder"], args["account"] = folder, account
+	if _, result := mcpCall[mcpChangeOut](t, session, "mark_folder_read", args); result.IsError {
+		t.Fatalf("the Italian names: %s", mcpResultText(result))
+	}
+}
+
+// Nothing of another person's, or of a mailbox the token may not reach, is
+// named to the caller.
+func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
+	refused := func(t *testing.T, db *storage.DB, call func(string, map[string]any) (map[string]any, bool, string), tool string, args map[string]any, want, secret string) {
+		t.Helper()
+		before := mcpNamedState(t, db)
+		_, isErr, text := call(tool, args)
+		if !isErr || !strings.Contains(text, want) || strings.Contains(text, secret) {
+			t.Errorf("%s %v: %v %s", tool, args, isErr, text)
+		}
+		if mcpNamedState(t, db) != before {
+			t.Errorf("%s %v: something changed", tool, args)
+		}
+	}
+	t.Run("another person's", func(t *testing.T) {
+		db, _, call := mcpNamedSession(t, nil, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeSettings, MCPScopeAccounts)
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "attacker-account", "draft_id": "<secret@example.com>", "subject": "x"}, "no account with that ID", "Not yours")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<secret@example.com>", "subject": "x"}, "no draft with that ID", "Not yours")
+		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "attacker-inbox", "folder": "x", "account": "x"}, "no folder with that ID", "attacker@")
+		refused(t, db, call, "remove_account", map[string]any{"account_id": "attacker-account", "account": "x", "confirm": true}, "no account with that ID", "attacker@")
+	})
+	t.Run("a mailbox out of reach", func(t *testing.T) {
+		db, o, call := mcpNamedSession(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailOrganize, MCPScopeMailSend)
+		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "not allowed", "Inbox")
+		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "not allowed", "Trash")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "not allowed", "Monday")
+	})
+}
