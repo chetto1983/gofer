@@ -19728,8 +19728,23 @@ function selectComposeAccount(el, fromPane) {
   if (identityField) identityField.value = identityId
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
-  _markComposeDirty(document.getElementById(prefix + "form"))
-  applyDefaultComposeSignature(document.getElementById(prefix + "form"), true)
+  var form = document.getElementById(prefix + "form")
+  clearSharedComposeFrom(form)
+  _markComposeDirty(form)
+  applyDefaultComposeSignature(form, true)
+}
+
+// A sender chosen by hand stays chosen when the message moves between
+// views. It may have no signature, so remove only the untouched shared one.
+function clearSharedComposeFrom(form) {
+  if (!form._composeSharedFrom) return
+  delete form._composeSharedFrom
+  var editor = form.querySelector("[data-compose-editor]")
+  var signature = existingComposeSignature(editor)
+  if (signature && signature.getAttribute("data-gofer-signature") === "auto" && !autoComposeSignatureWasEdited(signature)) {
+    signature.remove()
+    syncComposeEditor(editor)
+  }
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
@@ -20001,6 +20016,7 @@ function _renderComposeOneTimeNote(form, showError) {
 function selectComposeOneTimeFrom(el, fromPane) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
   if (!form) return
+  clearSharedComposeFrom(form)
   var wasActive = composeOneTimeActive(form)
   if (!wasActive) activateComposeOneTimeFrom(form, true)
   var accountField = form.querySelector('input[name="account_id"]')
@@ -20072,7 +20088,9 @@ function resetComposeForm(fromPane, skipCleanup) {
   var prefix = fromPane ? "compose-pane-" : "compose-"
   var form = document.getElementById(prefix + "form")
   if (!form) return
+  delete form._composeSharedFrom
   cancelComposeAutosave(form)
+  delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
@@ -20104,7 +20122,14 @@ function refreshComposeAccountData(reset) {
   var form = document.getElementById("compose-form")
   var template = document.getElementById("compose-account-data")
   var data = template && template.content.querySelector("[data-compose-default-account]")
-  if (!form || !data) return
+  if (!form) return
+  // Before the first page switch the template is empty. Restore the
+  // original menu's default even after composing in a shared folder.
+  if (!data) {
+    var first = reset && form.querySelector("[data-compose-account-item][data-account-email]")
+    if (first) setComposeAccount(form, first.dataset.accountId, first.dataset.accountDefaultIdentity || "")
+    return
+  }
   if (!reset && ((window.templ && window.templ.dialog && window.templ.dialog.isOpen("compose-dialog")) || _composeHasDraftContent(form) || _composePendingUploads(form) > 0 || form.dataset.composeSending === "true")) return
   var menu = form.querySelector(".compose-from-menu")
   if (menu) menu.replaceChildren(data.querySelector("[data-compose-from-options]").cloneNode(true))
@@ -20384,8 +20409,9 @@ function composeSignaturePlacement(form, data) {
 
 function applyDefaultComposeSignature(form, refresh) {
   if (!form) return Promise.resolve(false)
+  var key = composeSignatureCacheKey(form)
   return loadComposeSignatures(form, refresh).then(function (data) {
-    if (!data || !data.default_signature) return
+    if (key !== composeSignatureCacheKey(form) || !data || !data.default_signature) return
     return insertComposeSignatureWithPlacement(form, data.default_signature, "auto", composeSignaturePlacement(form, data))
   })
 }
@@ -20994,6 +21020,15 @@ function finalizeComposeRecipients(form) {
     }
   }
   return valid
+}
+
+// composeHasRecipients says whether the message goes to anyone: one address is
+// enough, in To, Cc or Bcc.
+function composeHasRecipients(form) {
+  return ["to", "cc", "bcc"].some(function (name) {
+    var field = form.querySelector('input[name="' + name + '"]')
+    return !!field && !!field.value.trim()
+  })
 }
 
 function _composeFormFrom(el) {
@@ -23883,6 +23918,7 @@ function saveComposeDraft(fromPane, auto) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   var oneTimeError = composeOneTimeFromError(form)
   if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
     // A draft may keep an address a server would refuse, but not one that
@@ -23913,7 +23949,10 @@ function saveComposeDraft(fromPane, auto) {
     return r.json()
   }).then(function (data) {
     var draftField = form.querySelector('input[name="draft_id"]')
-    if (draftField && data.draft_id) draftField.value = data.draft_id
+    if (draftField && data.draft_id) {
+      draftField.value = data.draft_id
+      form.dataset.draftVersion = data.draft_version || ""
+    }
     form.dataset.composeDirty = "false"
     _setComposeDraftButtonState(form, "saved")
     form._composeManualDraftSave = false
@@ -25350,6 +25389,7 @@ function _composeValsFromDraft(draft) {
     send_via: oneTime ? oneTime.send_via || "" : "",
     draft_id: draft.draft_id || "",
     source_email_id: "",
+    draft_version: draft.draft_version || "",
     to: draft.to || "",
     cc: draft.cc || "",
     bcc: draft.bcc || "",
@@ -25667,8 +25707,7 @@ function sendCompose(fromPane) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25679,6 +25718,7 @@ function sendCompose(fromPane) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
 
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   showSendStatus("sending", goferT("js.compose.sending"))
   _setComposeSending(form, true)
   delete form.dataset.composeOutgoingStatus
@@ -25894,8 +25934,7 @@ function scheduleCompose(fromPane, trigger) {
   _syncComposeFormEditor(form)
   if (!validateComposeMessageSize(form)) return
 
-  var toField = form.querySelector('input[name="to"]')
-  if (!toField || !toField.value.trim()) {
+  if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
@@ -25929,6 +25968,7 @@ function scheduleCompose(fromPane, trigger) {
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
+  if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
   params.set("schedule_date", dateValue)
   params.set("schedule_hour", hourValue)
   params.set("schedule_minute", minuteValue)
@@ -26539,15 +26579,47 @@ function handleReply(el, mode) {
     })
 }
 
+// Only a concrete folder in a shared mailbox supplies a sender. Capture
+// it when Compose opens, since the list can change while the pane loads.
+function newComposeSharedFolder() {
+  var id = mailActionCurrentFolderID()
+  var link = id && document.querySelector('aside [data-sidebar-shared-mailbox] [data-mail-drop-folder="' + CSS.escape(id) + '"]')
+  if (!link) return null
+  return { accountId: link.dataset.mailDropAccount, mailbox: link.closest("[data-sidebar-shared-mailbox]").dataset.sidebarSharedMailbox }
+}
+
+// A new message in a shared folder goes out as a reply there does (see
+// replyFrom): by the identity made for the mailbox, or by one of the
+// account's with its address. With neither, the usual sender stays. The menu
+// lists only identities that can be used.
+function setSharedComposeFrom(form, folder) {
+  var mailbox = (folder.mailbox || "").trim().toLowerCase()
+  var items = Array.from(form.querySelectorAll("[data-compose-account-item][data-identity-id]"))
+  function identityBy(field) {
+    return items.find(function (item) {
+      return item.dataset.accountId === folder.accountId && item.dataset.identityId &&
+        mailbox && (item.dataset[field] || "").trim().toLowerCase() === mailbox
+    })
+  }
+  var match = identityBy("identityMailbox") || identityBy("identityEmail")
+  form._composeSharedFrom = match ? folder : null
+  if (match) setComposeAccount(form, match.dataset.accountId, match.dataset.identityId)
+}
+
 function openNewCompose() {
+  if (composeDialogOpen() || document.getElementById("compose-pane-form")) return
   resetComposeForm(false)
+  var form = document.getElementById("compose-form")
+  if (!form) return
+  form._composeSharedFrom = newComposeSharedFolder()
   var view = composeViewPreference("new")
   if (view === "pane" || view === "full") {
     openComposeInMain(view === "full", view === "full")
     return
   }
+  if (form._composeSharedFrom) setSharedComposeFrom(form, form._composeSharedFrom)
   openComposeDialog("new")
-  applyDefaultComposeSignatureWhenReady(document.getElementById("compose-form"), true)
+  applyDefaultComposeSignatureWhenReady(form, true)
 }
 
 function composeOpeningHTML() {
@@ -29530,8 +29602,10 @@ function _readComposeFormValues(form) {
   }
   vals._ccVisible = ccVisible
   vals._bccVisible = bccVisible
+  vals.draft_version = form.dataset.draftVersion || ""
   vals._composeDirty = form.dataset.composeDirty || "false"
   vals._kind = form.dataset.composeKind || ""
+  vals._sharedFrom = form._composeSharedFrom
   vals.attachments = readComposeAttachments(form)
   vals.inline_images = readComposeInlineImages(form)
   return vals
@@ -29539,6 +29613,7 @@ function _readComposeFormValues(form) {
 
 function _writeComposeFormValues(form, vals, prefix) {
   if (!form || !vals) return
+  form.dataset.draftVersion = vals.draft_version || ""
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && vals[inputs[i].name] !== undefined) {
@@ -29553,6 +29628,10 @@ function _writeComposeFormValues(form, vals, prefix) {
     setComposeAccount(form, vals.account_id, vals.identity_id)
   }
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
+  // The pane's menu was just rendered, so it can know the shared sender when
+  // the window's older one didn't.
+  form._composeSharedFrom = null
+  if (vals._sharedFrom) setSharedComposeFrom(form, vals._sharedFrom)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
@@ -29593,7 +29672,7 @@ function writeComposePane(html, vals, fullWidth, instantFullWidth) {
 
   var paneForm = document.getElementById("compose-pane-form")
   _writeComposeFormValues(paneForm, vals, "compose-pane-")
-  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, false)
+  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
 
   if (vals._ccVisible) {
     var ccField = document.getElementById("pane-cc-field")
