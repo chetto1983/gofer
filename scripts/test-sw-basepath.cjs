@@ -7,16 +7,18 @@ const source = fs.readFileSync(path.join(__dirname, '../assets/js/sw.js'), 'utf8
 const origin = 'https://cockpit.example.com'
 
 // worker runs sw.js registered with scope, and records what it loads,
-// shows and navigates.
+// shows, navigates and tells. A window is an address or a client's own fields.
 function worker(scope, windows) {
-  const seen = { imported: [], rendered: [], navigated: [], opened: [] }
+  const seen = { imported: [], rendered: [], navigated: [], opened: [], told: [] }
   const handlers = {}
   vm.runInNewContext(source, {
     URL,
     importScripts: (url) => seen.imported.push(url),
     clients: {
-      matchAll: () => Promise.resolve(windows.map((url) => ({
-        url, navigate: (target) => seen.navigated.push([url, target]), focus: () => Promise.resolve(),
+      matchAll: () => Promise.resolve(windows.map((page) => (typeof page === 'string' ? { url: page } : page)).map((page) => ({
+        frameType: 'top-level', focused: false, ...page,
+        navigate: (target) => seen.navigated.push([page.url, target]), focus: () => Promise.resolve(),
+        postMessage: (message) => seen.told.push([page.url, { ...message }]),
       }))),
       openWindow: (target) => { seen.opened.push(target); return Promise.resolve() },
     },
@@ -69,6 +71,17 @@ async function click(sw, url) {
 
   await click(app, '/MailClient/folder/inbox/42')
   assert.deepEqual(app.seen.navigated, [[origin + '/MailClient/folder/inbox', origin + '/MailClient/folder/inbox/42']])
+
+  assert.deepEqual(app.seen.told, [], 'a Gofer tab has no page around it')
+
+  // A page that frames Gofer is told, and the other windows of the origin are not.
+  const framed = worker(origin + '/MailClient/', [
+    { url: origin + '/chat', focused: true }, origin + '/c/other',
+    { url: origin + '/MailClient/folder/inbox', frameType: 'nested', focused: true },
+  ])
+  await click(framed, '/MailClient/folder/work')
+  assert.deepEqual(framed.seen.navigated, [[origin + '/MailClient/folder/inbox', origin + '/MailClient/folder/work']])
+  assert.deepEqual(framed.seen.told, [[origin + '/chat', { type: 'gofer:notification', url: origin + '/MailClient/folder/work' }]])
 
   const alone = worker(origin + '/MailClient/', [origin + '/chat'])
   await click(alone, undefined)

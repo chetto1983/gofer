@@ -50,9 +50,21 @@ self.addEventListener("notificationclick", function (event) {
       var address = client.url && new URL(client.url)
       if (address && address.origin === self.location.origin && address.pathname.indexOf(BASE + "/") === 0) {
         client.navigate(targetURL)
-        return client.focus()
+        var framed = client.frameType === "nested"
+        return client.focus().then(function () { if (framed) return tellSurroundingPage(targetURL) })
       }
     }
     if (clients.openWindow) return clients.openWindow(targetURL)
   }))
 })
+
+// A page of the same origin can show Gofer in a frame and have another part of
+// itself in front: it is told that a notification was opened, so it can bring
+// the frame forward. The frame has the focus by now, and so has its page.
+function tellSurroundingPage(url) {
+  return clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (clientList) {
+    clientList.forEach(function (client) {
+      if (client.frameType === "top-level" && client.focused) client.postMessage({ type: "gofer:notification", url: url })
+    })
+  })
+}
