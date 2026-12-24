@@ -146,7 +146,7 @@ func TestMCPDeletionsNameWhatTheyDelete(t *testing.T) {
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.noSubjectDraftID},
 			[]mcpNamed{mcpName("subject", "(no subject)", " (no  subject)")}},
 		{"delete_tag", map[string]any{"tag_id": o.tagID, "confirm": true},
-			[]mcpNamed{mcpName("name", "Invoices 2025", "Invoices  2025")}},
+			[]mcpNamed{mcpName("name", "Invoices 2025", "Invoices  2025"), mcpNamedAddress("account", "me@gmail.example")}},
 		{"delete_identity", map[string]any{"account_id": "victim-account", "identity_id": o.identityID},
 			[]mcpNamed{mcpNamedAddress("email", "sales@example.com")}},
 		{"delete_signature", map[string]any{"signature_id": o.signatureID},
@@ -352,6 +352,7 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "not allowed", "Inbox")
 		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "not allowed", "Trash")
 		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "not allowed", "Monday")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x"}, "delete_messages", "Monday")
 	})
 }
 
@@ -388,5 +389,69 @@ func TestMCPLimitedTokenIsToldOnlyTheNamesItIsShown(t *testing.T) {
 	}
 	if mcpNamedState(t, db) != before {
 		t.Fatal("something changed")
+	}
+}
+
+// Two accounts keep a label of one name each: the account says whose goes.
+func TestMCPTagIsNamedWithItsAccount(t *testing.T) {
+	db, o, call := mcpNamedSession(t, nil, MCPScopeSettings)
+	ctx := t.Context()
+	mcpAddAccount(t, db, "google-work", providers.ProviderGmail, "work@gmail.example", 7)
+	var workTag string
+	if err := db.UpsertLabels(ctx, []storage.LabelInput{{AccountID: "google-work", Name: "Invoices 2025", ProviderID: "Label_2", ProviderType: storage.LabelProviderGmail}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Read().QueryRowContext(ctx, `SELECT id FROM labels WHERE account_id = 'google-work'`).Scan(&workTag); err != nil {
+		t.Fatal(err)
+	}
+	before := mcpNamedState(t, db)
+	for _, tc := range []struct{ tagID, account, real string }{
+		{o.tagID, "work@gmail.example", "me@gmail.example"},
+		{workTag, "me@gmail.example", "work@gmail.example"},
+	} {
+		_, isErr, text := call("delete_tag", map[string]any{"tag_id": tc.tagID, "name": "Invoices 2025", "account": tc.account, "confirm": true})
+		if !isErr || !strings.Contains(text, "account must be the account's address, which is "+mcpQuotedName(tc.real)) {
+			t.Errorf("%s as %s: %v %s", tc.real, tc.account, isErr, text)
+		}
+	}
+	if mcpNamedState(t, db) != before {
+		t.Fatal("something changed")
+	}
+	if _, isErr, text := call("delete_tag", map[string]any{"tag_id": o.tagID, "name": "Invoices 2025", "account": "me@gmail.example", "confirm": true}); isErr {
+		t.Fatalf("by its own account: %s", text)
+	}
+}
+
+// A listed draft has a message ID and no draft ID: discard_draft says so, and
+// delete_messages takes it to Trash.
+func TestMCPListedDraftGoesToTrashWithDeleteMessages(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailRead, MCPScopeMailSend, MCPScopeMailOrganize)
+	saved, isErr, text := call("save_draft", map[string]any{"subject": "Plan for Friday", "body": "See you."})
+	if isErr {
+		t.Fatalf("save_draft: %s", text)
+	}
+	listed, isErr, text := call("list_messages", map[string]any{"folder_id": "own-drafts"})
+	if isErr {
+		t.Fatalf("list_messages: %s", text)
+	}
+	id := listed["messages"].([]any)[0].(map[string]any)["id"].(string)
+	if id == saved["draft_id"] {
+		t.Fatalf("the listed ID is the draft's: %s", id)
+	}
+	_, isErr, text = call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": id, "subject": "Plan for Friday"})
+	if !isErr || !strings.Contains(text, "not a message's ID") || !strings.Contains(text, "delete_messages") {
+		t.Fatalf("discard_draft with a message ID: %v %s", isErr, text)
+	}
+	if got := mcpInFolders(t, db, id); got[0] != "own-drafts" {
+		t.Fatalf("a refused call left the draft in %q", got[0])
+	}
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{id}}); isErr {
+		t.Fatalf("delete_messages: %s", text)
+	}
+	if got := mcpInFolders(t, db, id); got[0] != "own-trash" {
+		t.Fatalf("the draft is in %q, want own-trash", got[0])
+	}
+	if moves := mcpQueued(t, db, storage.MessageMutationMove); moves != 1 {
+		t.Fatalf("%d moves queued for the mail server, want 1", moves)
 	}
 }

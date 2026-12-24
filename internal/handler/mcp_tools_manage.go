@@ -452,7 +452,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckTagName(ctx, userID, in.TagID, in.Name); err != nil {
+			if err := h.mcpCheckTag(ctx, userID, in.TagID, in.Name, in.Account); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {

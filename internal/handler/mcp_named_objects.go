@@ -45,6 +45,7 @@ type mcpEmptyFolderIn struct {
 type mcpDeleteTagIn struct {
 	TagID   string `json:"tag_id"`
 	Name    string `json:"name" jsonschema:"the tag's name, as list_tags shows it. The call is refused if it differs"`
+	Account string `json:"account" jsonschema:"the address of the tag's account, as list_accounts shows it: two accounts can each have a tag of one name. The call is refused if it differs"`
 	Confirm bool   `json:"confirm,omitempty"`
 }
 
@@ -67,9 +68,13 @@ type mcpDeleteAccountIn struct {
 
 type mcpDiscardDraftIn struct {
 	AccountID string `json:"account_id"`
-	DraftID   string `json:"draft_id"`
+	DraftID   string `json:"draft_id" jsonschema:"the draft ID that save_draft returned, not a message's ID"`
 	Subject   string `json:"subject" jsonschema:"the draft's subject, as list_messages or read_message shows it; (no subject) for a draft without one. The call is refused if it differs"`
 }
+
+// The listing tools give a draft's message ID and no draft ID, so a client
+// that only listed it is told what does take it away.
+var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: draft_id is the one save_draft gave, not a message's ID. A draft known only from list_messages goes to Trash with delete_messages")
 
 // mcpCheckName refuses given unless it names real, what argument says of what.
 func mcpCheckName(argument, what, given, real string) error {
@@ -126,7 +131,9 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	if err != nil {
 		return err
 	}
-	if err := h.mcpCheckDraft(ctx, account.ID, draftID); err != nil {
+	if err := h.mcpCheckDraft(ctx, account.ID, draftID); errors.Is(err, errMCPNoDraft) {
+		return errMCPNoDraftToDiscard
+	} else if err != nil {
 		return err
 	}
 	var stored string
@@ -136,13 +143,13 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 			return err
 		}
 		if draft == nil {
-			return errMCPNoDraft
+			return errMCPNoDraftToDiscard
 		}
 		stored, err = db.MessageSubjectForUser(ctx, draft.MessageID, userID)
 		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return errMCPNoDraft
+		return errMCPNoDraftToDiscard
 	}
 	if err != nil {
 		return err
@@ -150,9 +157,10 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	return mcpCheckName("subject", "the draft's subject", subject, mcpShownSubject(stored))
 }
 
-// mcpCheckTagName refuses name unless it is that of the caller's tag tagID,
-// which has to be one of a mail provider's: the only ones that can be deleted.
-func (h *Handler) mcpCheckTagName(ctx context.Context, userID, tagID, name string) error {
+// mcpCheckTag refuses name and account unless they are those of the caller's
+// tag tagID, which has to be one of a mail provider's: the only ones that can
+// be deleted.
+func (h *Handler) mcpCheckTag(ctx context.Context, userID, tagID, name, account string) error {
 	var tag models.Label
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error
@@ -165,7 +173,11 @@ func (h *Handler) mcpCheckTagName(ctx context.Context, userID, tagID, name strin
 	if err != nil {
 		return err
 	}
-	return mcpCheckName("name", "the tag's name", name, tag.Name)
+	owner, err := h.mcpOneAccount(ctx, userID, tag.AccountID)
+	if err != nil {
+		return err
+	}
+	return errors.Join(mcpCheckName("name", "the tag's name", name, tag.Name), mcpCheckAccountName(owner, account))
 }
 
 // mcpCheckIdentityAddress refuses email unless it is the address of the From

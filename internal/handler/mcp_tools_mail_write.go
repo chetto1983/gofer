@@ -350,7 +350,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive,
-		Description: "Delete a draft, here and on the server."},
+		Description: "Delete a draft, here and on the server. Name it by the draft ID save_draft gave. A draft known only from list_messages or search_messages, which give none, goes to Trash with delete_messages."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {

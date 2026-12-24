@@ -141,7 +141,7 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	case "discard_draft":
 		return map[string]any{"subject": "Notes for Friday"}
 	case "delete_tag":
-		return map[string]any{"name": "Travel"}
+		return map[string]any{"name": "Travel", "account": settings["address"]}
 	case "delete_identity":
 		return map[string]any{"email": "desk@example.org"}
 	case "delete_signature":
@@ -163,7 +163,10 @@ var mcpSeededNotFound = map[string]bool{"rename_tag": true, "delete_tag": true}
 // asks for server settings the seeded call does not give, so it stops
 // before its route.
 var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_message": true, "forward_message": true,
-	"save_draft": true, "mark_messages": true, "delete_messages_for_good": true, "add_account": true}
+	"save_draft": true, "mark_messages": true, "delete_messages_for_good": true, "add_account": true,
+	// A call the name check refused would reach no route.
+	"delete_folder": true, "empty_folder": true, "mark_folder_read": true, "discard_draft": true,
+	"delete_identity": true, "delete_signature": true, "remove_account": true}
 
 // mcpSeededArgs puts the IDs of what seedMailbox and seedSettings made in
 // the arguments a tool takes by these names, and confirms what asks for it,

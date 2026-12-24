@@ -85,7 +85,7 @@ shows you the call shows what goes:
 | --- | --- |
 | `delete_folder`, `empty_folder`, `mark_folder_read` | `folder`, the folder's path, as `list_folders` shows it, and `account`, its account's address, or its name when it has none, as Local folders |
 | `discard_draft` | `subject`, the draft's subject |
-| `delete_tag` | `name`, the tag's name |
+| `delete_tag` | `name`, the tag's name, and `account`, its account's address |
 | `delete_identity` | `email`, the From address |
 | `delete_signature` | `name`, the signature's name |
 | `remove_account` | `account`, the account's address, or its name when it has none |
