@@ -140,3 +140,53 @@ func TestManagedMCPSaveDraftRacesAQueuedSend(t *testing.T) {
 		f.checkQueuedToBlake(t, sendID)
 	}
 }
+
+// In a user's own store too, a message that names no account goes out from
+// the first account that can send, past Local folders and a calendar account.
+// Named, either is refused before anything is queued, and the error says so.
+func TestManagedMCPSendsFromAnAccountThatCanSend(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org")
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		for _, insert := range []string{
+			`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('alex-local', ?, 'local', '', 'Local folders', '', -2)`,
+			`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('alex-family', ?, 'dav', '', 'Family calendar', 'alex', -1)`,
+		} {
+			if _, err := db.Write().ExecContext(t.Context(), insert, managedMCPAlex); err != nil {
+				return err
+			}
+		}
+		accounts, err := db.GetAccounts(t.Context(), managedMCPAlex)
+		if err == nil && (len(accounts) != 3 || accounts[0].ID != "alex-local" || accounts[1].ID != "alex-family") {
+			t.Fatalf("the accounts that can't send are not first: %+v", accounts)
+		}
+		return err
+	})
+	message := map[string]any{"to": []string{"blake@example.com"}, "subject": "Lunch on Friday?", "body": "Are you free?"}
+	out, result := mcpCall[mcpSendOut](t, alex, "send_message", message)
+	if result.IsError || out.From != "me@example.org" || out.SendID == "" {
+		t.Fatalf("send without an account: %+v %s", out, mcpResultText(result))
+	}
+	for _, id := range []string{"alex-local", "alex-family"} {
+		message["account_id"] = id
+		_, result := mcpCall[mcpSendOut](t, alex, "send_message", message)
+		if !result.IsError {
+			t.Fatalf("sent from %s", id)
+		}
+		if effect, reason := mcpNotSentEffect(t, "send_message", mcpResultText(result)); effect != "none" || !strings.Contains(reason, "no address to send from") {
+			t.Errorf("send from %s: effect %q, %s", id, effect, reason)
+		}
+	}
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		var queued int
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM outgoing_sends`).Scan(&queued); err != nil || queued != 1 {
+			t.Errorf("%d messages queued, want 1 (%v)", queued, err)
+		}
+		send, err := db.GetOutgoingSend(t.Context(), out.SendID)
+		if err == nil && (send.AccountID != mailbox.accountID || send.EnvelopeFrom != "me@example.org") {
+			t.Errorf("queued from %s of account %s", send.EnvelopeFrom, send.AccountID)
+		}
+		return err
+	})
+}
