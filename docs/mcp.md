@@ -154,7 +154,8 @@ address several accounts have sends from the first of them in your order.
 mail server allows it: `through` then names the account that sends it, by its
 address. It is refused when no account that sends mail has that address, when
 two do, and when `from` belongs to another account. When several accounts have
-the `from` address, `through` says which one sends.
+the `from` address, `through` says which one sends. Some servers refuse an
+address of no account or identity, or send from the account's own instead.
 
 A reply or a forward leaves from the address Gofer would choose: the one the
 message came to, the one you sent it from, or the shared mailbox it is in. When

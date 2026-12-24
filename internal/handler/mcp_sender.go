@@ -43,13 +43,13 @@ func mcpSendingAddresses(ctx context.Context, accounts []models.Account) []strin
 		account := &accounts[i]
 		own := []string{account.Email}
 		for _, identity := range account.Identities {
-			if identity.Usable() {
-				own = append(own, identity.Email)
-			}
+			own = append(own, identity.Email)
 		}
 		for _, address := range own {
 			listed := slices.ContainsFunc(addresses, func(other string) bool { return mcpSameAddress(address, other) })
-			if address != "" && !listed && mcpCheckSender(ctx, account, address) == nil {
+			// Usable as a call naming it would find it.
+			_, usable := mcpAccountAddress(account, address)
+			if address != "" && !listed && usable && mcpCheckSender(ctx, account, address) == nil {
 				addresses = append(addresses, address)
 			}
 		}
@@ -186,6 +186,11 @@ func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, 
 	}
 	addresses := mcpSendingAddresses(ctx, []models.Account{*account})
 	usualRefused := mcpCheckSender(ctx, account, usualAddress)
+	// The address, a catch-all one or a later identity's, can be that of an
+	// identity put aside, which a call naming it is refused for.
+	if saved, usable := mcpAccountAddress(account, usualAddress); saved != "" && !usable {
+		usualRefused = errors.Join(usualRefused, mcpIdentityOffError(usualAddress))
+	}
 	if len(addresses) == 0 && usualRefused != nil {
 		return errMCPNoAddressAllowed
 	}

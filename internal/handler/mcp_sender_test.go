@@ -168,7 +168,7 @@ func TestMCPSendRefusesAnAddressOfNobody(t *testing.T) {
 	}
 	// Left out, the SDK refuses the call before Gofer sees it.
 	mcpRefuses(t, db, call, "send_message", mcpNote(nil), []string{"missing properties", `"from"`}, nil)
-	mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": nil}), []string{"from"}, nil)
+	mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": nil}), []string{"/properties/from", `has type "null", want "string"`}, nil)
 	mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": "owner@example.com", "account_id": "victim-account"}), []string{"account_id"}, nil)
 }
 
@@ -374,7 +374,7 @@ func TestMCPReplyFromAnotherAddress(t *testing.T) {
 	}
 	for tool, args := range mcpAnswers(order, "store@example.net", "Lunch on Friday?") {
 		mcpRefuses(t, db, call, tool, args, []string{"missing properties", `"from"`}, nil)
-		mcpRefuses(t, db, call, tool, mcpWith(args, "from", nil), []string{"from"}, nil)
+		mcpRefuses(t, db, call, tool, mcpWith(args, "from", nil), []string{"/properties/from", `has type "null", want "string"`}, nil)
 	}
 
 	// Two wrong values are both told at once, so the next call can be right.

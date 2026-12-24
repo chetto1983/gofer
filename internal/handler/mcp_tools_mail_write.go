@@ -87,7 +87,7 @@ type mcpContentIn struct {
 
 type mcpSendIn struct {
 	From    string `json:"from" jsonschema:"the address the message leaves from: an account's own or one of its identities, as list_accounts shows them. The call is refused with those that can send if it is none of them"`
-	Through string `json:"through,omitempty" jsonschema:"only for a from that is an address of no account or identity: the address of the account that sends it (list_accounts). It also says which account sends when several have the from address"`
+	Through string `json:"through,omitempty" jsonschema:"only for a from that is an address of no account or identity: the address of the account that sends it (list_accounts). It also says which account sends when several have the from address. Some servers refuse such an address, or send from the account's own instead"`
 	mcpContentIn
 	SendAt string `json:"send_at,omitempty" jsonschema:"send later, at this RFC 3339 time, instead of now; Gofer schedules on five-minute steps, so the minutes are a multiple of 5 and the seconds 0"`
 }

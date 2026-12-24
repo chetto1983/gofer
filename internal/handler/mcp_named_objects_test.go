@@ -323,3 +323,39 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "not allowed", "Monday")
 	})
 }
+
+// A token limited to a shared mailbox is told the real names there, the
+// address of the account that opens it included: list_accounts and
+// list_folders show it those.
+func TestMCPLimitedTokenIsToldOnlyTheNamesItIsShown(t *testing.T) {
+	db, _, call := mcpNamedSession(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend)
+	for tool, name := range map[string]string{"list_accounts": `"email":"owner@example.com"`, "list_folders": `"name":"Inbox"`} {
+		if _, isErr, text := call(tool, map[string]any{}); isErr || !strings.Contains(text, name) {
+			t.Fatalf("%s does not show %s: %s", tool, name, text)
+		}
+	}
+	_, err := db.SaveDraftMessage(t.Context(), storage.DraftMessageInput{AccountID: "victim-account", FolderID: "support-drafts",
+		InternetMessageID: "<support-draft@example.com>", FromEmail: "support@example.com", Subject: "Refund", Snippet: "Sorry."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mcpNamedState(t, db)
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want []string
+	}{
+		{"mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "x", "account": "x"}, []string{`"Inbox"`, `"owner@example.com"`}},
+		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<support-draft@example.com>", "subject": "x"}, []string{`"Refund"`}},
+	} {
+		_, isErr, text := call(tc.tool, tc.args)
+		for _, want := range tc.want {
+			if !isErr || !strings.Contains(text, want) {
+				t.Errorf("%s: %v %s", tc.tool, isErr, text)
+			}
+		}
+	}
+	if mcpNamedState(t, db) != before {
+		t.Fatal("something changed")
+	}
+}
