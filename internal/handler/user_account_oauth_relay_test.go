@@ -40,13 +40,7 @@ func TestManagedGmailRelayCallbackKeepsTheBasePath(t *testing.T) {
 	form := url.Values{"provider": {"gmail"}, "email_address": {"ines.varga@mail.test"}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
 	rec := httptest.NewRecorder()
 	network.ServeUnderBasePath(base.auth.Middleware(mux)).ServeHTTP(rec, f.request("alice", http.MethodPost, "https://gofer.test/MailClient"+path, form.Encode()))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("authorize = %d %s", rec.Code, rec.Body.String())
-	}
-	location, err := url.Parse(rec.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	location := mustOutsideAddress(t, rec)
 	if got := location.Query().Get("redirect_uri"); got != "https://relay.example.net/google" {
 		t.Fatalf("redirect_uri = %q, want the relay", got)
 	}
