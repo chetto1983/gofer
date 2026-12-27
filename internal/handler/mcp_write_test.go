@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,6 +80,10 @@ func TestMCPOrganizeMail(t *testing.T) {
 	}
 
 	// Deleted from a shared mailbox, it goes to that mailbox's Trash.
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}, "permanent": true}); !isErr || !strings.Contains(text, "confirm") {
+		t.Fatalf("permanent delete without confirm: %v %s", isErr, text)
+	}
+	// Deleted from a shared mailbox, it goes to that mailbox's Trash.
 	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}}); isErr {
 		t.Fatalf("delete_messages: %s", text)
 	}
@@ -91,6 +97,44 @@ func TestMCPOrganizeMail(t *testing.T) {
 	}
 	if _, isErr, _ := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr {
 		t.Fatal("sent without the mail.send scope")
+	}
+}
+
+// Emptying Spam moves its mail to Trash, and only emptying Trash deletes it
+// for good. The tool says so, where a client reads it and where it is told to
+// ask the person first.
+func TestMCPEmptyFolderSaysWhereTheMailGoes(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailOrganize)
+	if err := db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{
+		{ID: "own-spam", AccountID: "victim-account", RemoteID: "Spam", Name: "Spam", Role: "spam", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_folder_state SET folder_id = 'own-spam' WHERE message_id = ?`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range mcpListTools(t, MCPScopeMailOrganize) {
+		if tool.Name == "empty_folder" && !strings.Contains(tool.Description, "Spam folder to Trash") {
+			t.Errorf("description = %q", tool.Description)
+		}
+	}
+	where := func() string {
+		t.Helper()
+		var folder string
+		err := db.Read().QueryRowContext(t.Context(), `SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, ticket).Scan(&folder)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return folder
+	}
+	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-spam", "folder": "Spam", "account": "owner@example.com"}); !isErr || !strings.Contains(text, "emptying Spam moves its mail to Trash") || where() != "own-spam" {
+		t.Fatalf("empty Spam without confirm: %v %s, message in %q", isErr, text, where())
+	}
+	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-spam", "folder": "Spam", "account": "owner@example.com", "confirm": true}); isErr || where() != "own-trash" {
+		t.Fatalf("empty Spam: %v %s, message in %q", isErr, text, where())
+	}
+	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-trash", "folder": "Trash", "account": "owner@example.com", "confirm": true}); isErr || where() != "" {
+		t.Fatalf("empty Trash: %v %s, message in %q", isErr, text, where())
 	}
 }
 
@@ -141,6 +185,35 @@ func TestMCPSendAsASharedMailbox(t *testing.T) {
 	status, isErr, text := call("get_send_status", map[string]any{"send_id": out["send_id"]})
 	if isErr || status["result"] == nil {
 		t.Fatalf("get_send_status: %+v %s", status, text)
+	}
+}
+
+// Deleting a message already in Trash removes it for good, so it takes
+// confirm, as permanent does; once confirmed it goes.
+func TestMCPDeleteFromTrashNeedsConfirm(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailOrganize)
+	ctx := t.Context()
+	inFolder := func() string {
+		t.Helper()
+		var folder string
+		_ = db.Read().QueryRowContext(ctx, `SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, ticket).Scan(&folder)
+		return folder
+	}
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}}); isErr || inFolder() != "support-trash" {
+		t.Fatalf("delete_messages to Trash: %s, now in %q", text, inFolder())
+	}
+	_, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}})
+	if !isErr || !strings.Contains(text, "confirm") || !strings.Contains(text, ticket) {
+		t.Fatalf("delete from Trash without confirm: %v %s", isErr, text)
+	}
+	if inFolder() != "support-trash" {
+		t.Fatalf("refused delete still removed the message (now in %q)", inFolder())
+	}
+	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}, "confirm": true}); isErr {
+		t.Fatalf("delete from Trash with confirm: %s", text)
+	}
+	if folder := inFolder(); folder != "" {
+		t.Fatalf("confirmed delete left the message in %q", folder)
 	}
 }
 

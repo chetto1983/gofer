@@ -77,7 +77,9 @@ type mcpDiscardDraftIn struct {
 
 // The listing tools give a draft's message ID, which is not its draft ID, so a
 // client that only listed it is told where to read that one.
-var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: draft_id is the one save_draft gave, or the draft's internet_message_id as read_message shows it, not a message's ID")
+const mcpDraftIDHint = "draft_id is the one save_draft gave, or the draft's internet_message_id as read_message shows it, not a message's ID"
+
+var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: " + mcpDraftIDHint)
 
 // mcpCheckName refuses given unless it names real, what argument says of what.
 func mcpCheckName(argument, what, given, real string) error {
@@ -135,10 +137,8 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	if err != nil {
 		return err
 	}
-	if err := h.mcpCheckDraft(ctx, account.ID, draftID); errors.Is(err, errMCPNoDraft) {
-		return errMCPNoDraftToDiscard
-	} else if err != nil {
-		return err
+	if err := h.mcpCheckDraft(ctx, account.ID, draftID); err != nil {
+		return fmt.Errorf("%w: %s", err, mcpDraftIDHint)
 	}
 	var stored, send string
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {

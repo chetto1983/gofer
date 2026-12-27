@@ -65,6 +65,9 @@ type profilePreferences struct {
 	// AllowedSenders are the hashed addresses of senders whose remote content
 	// is allowed.
 	AllowedSenders []string `json:"allowed_senders,omitempty"`
+	// BlockedSenders are the hashed addresses of senders whose remote content
+	// asks first even when it shows for all other mail.
+	BlockedSenders []string `json:"blocked_senders,omitempty"`
 }
 
 type profileSignature struct {
@@ -95,6 +98,8 @@ type profileAccount struct {
 	SMTPUsername   string `json:"smtp_username,omitempty"`
 	JMAPSessionURL string `json:"jmap_session_url,omitempty"`
 	EmailSync      bool   `json:"email_sync"`
+	// SyncPaused is set while the account's sync is paused.
+	SyncPaused bool `json:"sync_paused,omitempty"`
 	// ScheduledChecks is set when the account chose scheduled checks over
 	// its provider's notifications; older exports leave notifications on.
 	ScheduledChecks bool                      `json:"scheduled_checks,omitempty"`
@@ -293,11 +298,16 @@ func exportProfile(ctx context.Context, store *config.AccountStore, db *storage.
 		return nil, err
 	}
 	for key, value := range senders {
-		if value == "1" {
-			file.Preferences.AllowedSenders = append(file.Preferences.AllowedSenders, strings.TrimPrefix(key, storage.RemoteContentSenderSettingPrefix))
+		sender := strings.TrimPrefix(key, storage.RemoteContentSenderSettingPrefix)
+		switch value {
+		case storage.RemoteContentSenderAllowed:
+			file.Preferences.AllowedSenders = append(file.Preferences.AllowedSenders, sender)
+		case storage.RemoteContentSenderBlocked:
+			file.Preferences.BlockedSenders = append(file.Preferences.BlockedSenders, sender)
 		}
 	}
 	sort.Strings(file.Preferences.AllowedSenders)
+	sort.Strings(file.Preferences.BlockedSenders)
 
 	rules, err := mailRulesData(ctx, db, owner)
 	if err != nil {
@@ -442,6 +452,7 @@ func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *s
 		SMTPUsername:      data.SmtpUsername,
 		JMAPSessionURL:    data.JMAPSessionURL,
 		EmailSync:         data.EmailSyncEnabled,
+		SyncPaused:        data.SyncPaused,
 	}
 	push, err := db.ProviderPushEnabled(ctx, account.ID)
 	if err != nil {
@@ -1137,6 +1148,9 @@ func (h *Handler) importProfileAccount(ctx context.Context, owner string, accoun
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
 			return err
 		}
+		if err := db.SetAccountSyncPausedGuarded(ctx, owner, id, account.SyncPaused, nil); err != nil {
+			return err
+		}
 		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {
 			return err
 		}
@@ -1365,7 +1379,12 @@ func importProfilePreferences(ctx context.Context, db *storage.DB, owner string,
 	}
 	for _, sender := range preferences.AllowedSenders {
 		if isHexDigest(sender) {
-			settings[storage.RemoteContentSenderSettingPrefix+sender] = "1"
+			settings[storage.RemoteContentSenderSettingPrefix+sender] = storage.RemoteContentSenderAllowed
+		}
+	}
+	for _, sender := range preferences.BlockedSenders {
+		if isHexDigest(sender) {
+			settings[storage.RemoteContentSenderSettingPrefix+sender] = storage.RemoteContentSenderBlocked
 		}
 	}
 	return db.SetSettings(ctx, owner, settings)
@@ -1632,6 +1651,9 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 			return err
 		}
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
+			return err
+		}
+		if err := db.SetAccountSyncPausedGuarded(ctx, owner, id, account.SyncPaused, nil); err != nil {
 			return err
 		}
 		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {

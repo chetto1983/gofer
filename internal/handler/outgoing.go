@@ -278,7 +278,7 @@ func (h *Handler) queueComposeMessage(ctx context.Context, draft composeDraftSav
 		// the initial save. Otherwise require the usual content match,
 		// except where sync drops the stored body: nothing would match.
 		switch {
-		case version.Token == "" || draft.Version != "" && draft.Version != version.Token:
+		case version.Token == "" || draft.Version != "" && !version.Is(draft.Version):
 			snapshot.KeepDraft = true
 		case version.Provider:
 			snapshot.DraftRevision = version.Token
@@ -506,6 +506,7 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 			log.Printf("outgoing-send: find JMAP Sent folder for %s: %v", send.ID, err)
 		} else {
 			h.saveSentMessageSnapshotIn(parent, send.AccountID, folderID, msg, send.MIMEData)
+			h.cacheJMAPSentMessageID(parent, send.AccountID, folderID, msg, providerMessageID)
 		}
 	} else {
 		h.saveSentMessageSnapshot(parent, send.AccountID, msg, send.MIMEData)
@@ -517,9 +518,6 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	// Sent copy by the Message-ID yet. Sync matches the copy instead.
 	if send.Transport == storage.OutgoingTransportOutlook && !outlookSMTP {
 		h.cacheOutlookSentMessageID(parent, send.AccountID, msg, providerToken)
-	}
-	if send.Transport == storage.OutgoingTransportJMAP {
-		h.cacheJMAPSentMessageID(parent, send.AccountID, msg, providerMessageID)
 	}
 	needsSentCopy := send.Transport == storage.OutgoingTransportSMTP
 	if err := h.db.CompleteOutgoingSend(parent, send.ID, msg.MessageID, needsSentCopy); err != nil {
@@ -721,7 +719,7 @@ func (h *Handler) fileProviderSentCopy(ctx context.Context, send storage.Outgoin
 		return
 	}
 	if localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, send.AccountID, snapshot.MessageID); err == nil && localID > 0 {
-		if err := h.db.SetMessageProviderMessageID(ctx, localID, providerID); err != nil {
+		if err := h.db.SetFolderCopyProviderID(ctx, localID, folderID, providerID); err != nil {
 			log.Printf("outgoing-send: link Sent copy account=%s message=%d: %v", send.AccountID, localID, err)
 		}
 	}
@@ -1016,13 +1014,15 @@ func (h *Handler) cleanupDeliveredDraft(ctx context.Context, send storage.Outgoi
 	if draftProvider == nil || draftProvider.MessageID != send.MessageID || strings.TrimSpace(draftProvider.ProviderMessageID) == "" {
 		return
 	}
+	// The draft is in the account it was written in, also when the message
+	// went out through the server of one of its identities.
 	var deleteErr error
-	switch send.Transport {
-	case storage.OutgoingTransportGmail:
+	switch draftProvider.AccountProvider {
+	case providers.ProviderGmail:
 		deleteErr = h.deleteGmailAPIDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
-	case storage.OutgoingTransportOutlook:
+	case providers.ProviderOutlook:
 		deleteErr = h.deleteOutlookGraphDraft(ctx, send.AccountID, draftProvider.ProviderMessageID)
-	case storage.OutgoingTransportJMAP:
+	case providers.ProviderJMAP:
 		deleteErr = h.deleteJMAPDraft(ctx, send.AccountID, send.DraftID, draftProvider.ProviderMessageID)
 	}
 	if deleteErr != nil {
@@ -1082,9 +1082,9 @@ func (h *Handler) matchesDraftVersion(ctx context.Context, send storage.Outgoing
 		return false
 	}
 	if delivered.DraftRevision != "" {
-		return version.Provider && version.Token == delivered.DraftRevision
+		return version.Provider && version.Is(delivered.DraftRevision)
 	}
-	if delivered.DraftVersion != "" && delivered.DraftVersion != version.Token {
+	if delivered.DraftVersion != "" && !version.Is(delivered.DraftVersion) {
 		return false
 	}
 	if delivered.DraftContent != "" {
@@ -1213,7 +1213,12 @@ func (h *Handler) refreshPendingOutgoingSend(ctx context.Context, saved composeD
 		return fmt.Errorf("build outgoing message: %w", err)
 	}
 	waiting := snapshotOutgoingMessage(msg)
-	waiting.DraftVersion = saved.Version
+	switch cfg.Provider {
+	case providers.ProviderGmail, providers.ProviderOutlook, providers.ProviderJMAP:
+		waiting.DraftRevision = saved.Version
+	default:
+		waiting.DraftVersion = saved.Version
+	}
 	snapshotJSON, err := json.Marshal(waiting)
 	if err != nil {
 		return fmt.Errorf("encode outgoing message: %w", err)

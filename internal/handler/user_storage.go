@@ -384,6 +384,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
 		private("POST /api/accounts/{id}/shown", routed.handleUserLocalFoldersShown)
+		private("POST /api/accounts/{id}/sync-paused", routed.handleUserAccountSyncPaused)
 		private("DELETE /api/accounts/{id}", routed.handleUserDeleteAccount)
 		if option.Credentials != nil {
 			private("POST /api/accounts/oauth2/authorize", routed.handleUserAccountOAuthAuthorize)
@@ -402,6 +403,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/messages/{id}/translate", routed.handleUserTranslateMessage)
 		private("GET /email/{id}/body/translated", routed.handleUserTranslatedEmailBody)
 		private("POST /api/remote-content/{id}/allow", routed.handleUserAllowRemoteContent)
+		private("POST /api/remote-content/{id}/block-sender", routed.handleBlockRemoteSender)
 		private("GET /api/remote-assets/{messageID}/{filename}", routed.handleUserRemoteAsset)
 		private("POST /api/messages/{id}/refetch", routed.handleUserRefetchBody)
 		private("GET /api/mail/{id}/calendar", routed.handleUserMailCalendarFooter)

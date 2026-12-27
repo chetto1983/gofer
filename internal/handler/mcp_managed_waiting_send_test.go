@@ -1,16 +1,15 @@
 package handler
 
 import (
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-// A scheduled message of a managed user is kept by the deletions and canceled
-// by discard_draft, in the user's own store.
-func TestManagedMCPWaitingSendIsKeptAndCanceled(t *testing.T) {
+// discard_draft cancels a scheduled message of a managed user, in the user's
+// own store.
+func TestManagedMCPDiscardDraftCancelsAWaitingSend(t *testing.T) {
 	f := newManagedMCPFixture(t)
 	alex := f.session(t, managedMCPAlex)
 	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "alex@example.org", "Lunch on Friday?")
@@ -36,15 +35,6 @@ func TestManagedMCPWaitingSendIsKeptAndCanceled(t *testing.T) {
 	waiting, n := sends()
 	if n != 1 {
 		t.Fatalf("%d sends waiting, want 1", n)
-	}
-	for tool, args := range map[string]map[string]any{
-		"delete_messages":          {"message_ids": []string{waiting}},
-		"delete_messages_for_good": {"message_ids": []string{waiting}, "subjects": []string{"Offer"}},
-		"move_messages":            {"message_ids": []string{waiting}, "folder_id": "trash"},
-	} {
-		if _, isErr, text := call(tool, args); !isErr || !strings.Contains(text, "waiting to be sent: "+waiting) {
-			t.Errorf("%s: %v %s", tool, isErr, text)
-		}
 	}
 	message, isErr, text := call("read_message", map[string]any{"message_id": waiting})
 	if isErr {

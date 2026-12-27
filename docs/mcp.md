@@ -19,7 +19,9 @@ they work again once it is allowed.
 **With OAuth (claude.ai, Claude Desktop, ChatGPT and other connector UIs).** Add
 `https://your-gofer/mcp` as a custom connector. The client is sent to Gofer: you
 sign in as usual (two-factor included), see what it asks for, untick anything
-you do not want it to do, and allow it. It then signs itself in and renews its
+you do not want it to do, and allow it. "Manage accounts" always starts
+unticked, even when the client asks for it: tick it yourself if you want the
+client to add and remove accounts. It then signs itself in and renews its
 access on its own. Settings → Advanced → AI access → Connected apps lists it,
 and Revoke signs it out at once.
 
@@ -63,7 +65,7 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Scope | Tools |
 | --- | --- |
 | Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
-| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages` (to Trash), `delete_messages_for_good`, `mark_folder_read`, `empty_folder` |
+| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` (Trash for good, Spam to Trash) |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
 | Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
@@ -106,39 +108,10 @@ first: `Receipts/2025`, `support@example.com/Trash`. The name alone is then
 refused. `delete_folder` takes the folder's subfolders with it, and
 `delete_tag` the Gmail labels nested under the tag.
 
-`delete_messages` only moves mail to Trash. When a message it names, or one copy
-of it, is already in Trash, or its mailbox has no Trash, it refuses the whole
-call and moves nothing. A copy in the Trash of a shared mailbox does not count
-when the one to move is in another mailbox. With `thread` it also takes the
-conversation's messages that are in the same folder as the one named. Those in
-other folders, such as Sent or Trash, stay there.
-
-Both refuse, as a whole, a call with a message that is waiting to be sent, such
-as one scheduled with `send_at`: moving or deleting it would not stop the
-sending. So does `move_messages` to a Trash. `discard_draft` does stop it, and
-removes the draft. Its `draft_id` is the one `save_draft` gave, or the
-`internet_message_id` that `read_message` shows. Once the message is being sent
-nothing stops it, and all of them say so.
-
-`delete_messages_for_good` cannot be undone, so it takes the subject of each
-message beside its ID, up to 20 messages at a time: a client that shows you a
-call before making it shows which mail goes. When a subject differs, Gofer
-refuses the whole call, deletes nothing and answers with the real one. Spacing
-does not count, letter case does, and a message without a subject is named
-`(no subject)`.
-
-It deletes every copy in the message's mailbox, such as the ones in Sent and the
-Inbox of mail you sent yourself. A message that is in your own mailbox and in a
-shared one goes from yours alone, and the answer names, in `still_in`, the
-mailboxes that keep a copy. One that is only in a shared mailbox goes from there,
-and one in two shared mailboxes is refused. A shared mailbox you turned off is
-left alone and not mentioned.
-
-On Gmail, Outlook and JMAP, a message with several copies is refused while the
-server has not named each one to delete, as just after sending it: try again in
-a moment. On IMAP, Gofer keeps one entry per folder. When two copies are in the
-same folder, such as Sent's and the Inbox's once both are in Trash, one is
-deleted and the other stays on the server.
+`discard_draft` cancels a send still waiting on the draft and removes the draft.
+Its `draft_id` is the one `save_draft` gave, or the `internet_message_id` that
+`read_message` shows. Once the message is being sent nothing stops it, and the
+answer says so.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
@@ -181,7 +154,8 @@ address at a catch-all domain, which `list_accounts` does not show. Another
 address of the message's own account can be named instead. Any other is refused,
 and the answer says which address Gofer would use. `draft_only` changes nothing
 here. `forward_message` also needs `original_subject`, the subject of the
-message it passes on, compared as `delete_messages_for_good` compares its own.
+message it passes on. Spacing does not count, letter case does, and a message
+without a subject is named `(no subject)`.
 
 Mail sent or saved from a shared mailbox's address goes to that mailbox's Sent
 or Drafts, as in Gofer.
@@ -245,6 +219,12 @@ limited this way:
 
 - sees only those mailboxes' folders, messages, unread counts, tags,
   identities and (with the account's own mailbox) calendars;
+- counts a conversation's messages (`thread_count`) only in those mailboxes;
+- gets from `list_signatures` only the signatures those mailboxes use;
+- gets from `get_keep_mail_locally` an account's numbers only if it may use
+  every mailbox of the account;
+- gets the same "not found" answer for the ID of something in another mailbox
+  as for an ID that doesn't exist;
 - can move mail only between folders of those mailboxes;
 - sends, replies and saves drafts only as those mailboxes' addresses. A draft
   without a `from` is from the first allowed account's own address, and a token

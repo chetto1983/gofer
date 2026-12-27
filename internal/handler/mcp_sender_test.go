@@ -443,7 +443,9 @@ func TestMCPLimitedTokenNamesOnlyItsAddresses(t *testing.T) {
 	for _, from := range []string{"", "alex@example.org"} {
 		mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": from}), []string{`"support@example.com"`}, append(others, "owner@", "sales@", "desk@", "second"))
 	}
-	for _, from := range []string{"owner@example.com", "Sales@example.com", "second@example.com", "desk@example.com"} {
+	// An address of an account list_accounts hides is as unknown as any other.
+	mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": "second@example.com"}), []string{`"support@example.com"`}, append(others, "may not send as"))
+	for _, from := range []string{"owner@example.com", "Sales@example.com", "desk@example.com"} {
 		mcpRefuses(t, db, call, "send_message", mcpNote(map[string]any{"from": from}), []string{"may not send as " + strings.ToLower(from), `"support@example.com"`}, others)
 	}
 	// The account list_accounts shows it may be named, but not one it hides,

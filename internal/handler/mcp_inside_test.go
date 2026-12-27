@@ -175,15 +175,6 @@ func TestMCPDeleteFolderNamesItsSubfoldersOnTheMailServer(t *testing.T) {
 	}
 }
 
-// Emptying Spam moves its mail to Trash, and the tool says so.
-func TestMCPEmptyFolderSaysWhatHappensToSpam(t *testing.T) {
-	_, _, call := mcpNamedSession(t, nil, MCPScopeMailOrganize)
-	_, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-trash", "folder": "Trash", "account": "owner@example.com"})
-	if !isErr || !strings.Contains(text, "Spam goes to Trash") {
-		t.Fatalf("empty_folder without confirm: %v %s", isErr, text)
-	}
-}
-
 // Outlook moves a folder outside Deleted Items there, permanent or not, and
 // one inside it away for good: only that one needs its subfolders named.
 func TestMCPDeleteFolderNamesSubfoldersOnlyWhenOutlookDeletesThem(t *testing.T) {

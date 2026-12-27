@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -369,6 +370,7 @@ type outlookAttachmentReader struct {
 	read        bool
 	mimeFiles   string
 	files       string
+	image       bool // The body shows an image that comes with it.
 	downloads   []string
 	listErr     bool
 	beforeReply func(string) error
@@ -423,7 +425,13 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 				"subject":"Reports","receivedDateTime":"2026-01-02T03:04:05Z","from":{"emailAddress":{"address":"alex@example.com"}},
 				"toRecipients":[{"emailAddress":{"address":"owner@example.com"}}]}],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/delta/%s"}`, f.read, f.files != "", next)
 		case "/v1.0/me/messages/m/$value":
-			fmt.Fprint(w, "Message-ID: <m@example.com>\r\nFrom: alex@example.com\r\nTo: owner@example.com\r\nSubject: Reports\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=report\r\n\r\n--report\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n")
+			fmt.Fprint(w, "Message-ID: <m@example.com>\r\nFrom: alex@example.com\r\nTo: owner@example.com\r\nSubject: Reports\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=report\r\n\r\n--report\r\n")
+			if f.image {
+				fmt.Fprint(w, "Content-Type: multipart/related; boundary=body\r\n\r\n--body\r\nContent-Type: text/html\r\n\r\n<p>See attached.</p><img src=\"cid:logo@example.com\">\r\n",
+					"--body\r\nContent-Type: image/png; name=logo.png\r\nContent-Disposition: inline; filename=logo.png\r\nContent-ID: <logo@example.com>\r\n\r\nPNG\r\n--body--\r\n")
+			} else {
+				fmt.Fprint(w, "Content-Type: text/plain\r\n\r\nSee attached.\r\n")
+			}
 			for _, file := range f.mimeFiles {
 				fmt.Fprintf(w, "--report\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n\r\nPDF %c\r\n", file)
 			}
@@ -437,6 +445,9 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 			for _, file := range f.files {
 				files = append(files, map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": string(file), "name": "report.pdf", "contentType": "application/pdf", "size": 5})
 			}
+			if f.image {
+				files = append(files, map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": "logo", "name": "logo.png", "contentType": "image/png", "size": 3, "isInline": true, "contentId": "logo@example.com"})
+			}
 			if err := json.NewEncoder(w).Encode(map[string]any{"value": files}); err != nil {
 				return nil, err
 			}
@@ -444,6 +455,8 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 			file := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1.0/me/messages/m/attachments/"), "/$value")
 			f.downloads = append(f.downloads, file)
 			fmt.Fprint(w, "PDF "+file)
+		case "/v1.0/me/messages/m/attachments/logo/$value":
+			fmt.Fprint(w, "PNG")
 		default:
 			if !strings.HasPrefix(r.URL.Path, "/v1.0/me/mailFolders/") {
 				t.Errorf("unexpected Graph request %s %s", r.Method, r.URL)
@@ -541,6 +554,41 @@ func TestOutlookMIMEAttachmentDownloadSurvivesReadSync(t *testing.T) {
 	download("read delta")
 	if len(f.downloads) > 1 {
 		t.Errorf("cached file downloaded again: %v", f.downloads)
+	}
+}
+
+// Outlook says a message has no attachments when its only files are images
+// shown in the body. A sync must leave those images in place.
+func TestOutlookBodyImagesSurviveReadSync(t *testing.T) {
+	for _, files := range []string{"", "a"} {
+		t.Run("files "+files, func(t *testing.T) {
+			f := newOutlookAttachmentReader(t)
+			f.image, f.mimeFiles, f.files = true, files, files
+			id := f.receive(t)
+			f.open(t, id, len(files))
+			image := func(stage string) {
+				t.Helper()
+				body := f.request("GET", fmt.Sprintf("/email/%d/body", id))
+				link := html.UnescapeString(regexp.MustCompile(`/api/message-file/inline/[^"]+`).FindString(body.Body.String()))
+				if link == "" {
+					t.Fatalf("%s: no image in the body %s", stage, body.Body)
+				}
+				if w := f.request("GET", link); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "PNG" {
+					t.Fatalf("%s: image = %d %q", stage, w.Code, w.Body)
+				}
+			}
+			image("opened")
+			f.markRead(t, id)
+			// Somebody also takes the file off the message in Outlook.
+			f.files = ""
+			f.sync(t, "next")
+			image("read delta")
+			f.open(t, id, 0)
+			var marked bool
+			if err := f.h.db.Read().QueryRow(`SELECT has_attachments FROM messages WHERE id = ?`, id).Scan(&marked); err != nil || marked {
+				t.Fatalf("marked as having attachments = %v, %v", marked, err)
+			}
+		})
 	}
 }
 
@@ -1026,5 +1074,132 @@ func TestOutlookGraphInlineContentMaterializesProviderAttachment(t *testing.T) {
 	}
 	if storedPath == "" {
 		t.Fatal("inline attachment storage path was not persisted")
+	}
+}
+
+// Mail sent to oneself is on Outlook twice, and Gofer shows its Sent copy
+// before Outlook names it. Deleting, moving or marking that copy as spam
+// reaches the message in Sent Items, and the received one stays in the Inbox.
+func TestOutlookChangesToAnUnnamedSentCopyLeaveTheInbox(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(h *Handler, messageID int64) error
+		folder string // where the Sent copy ends up on Outlook
+	}{
+		{"delete", func(h *Handler, id int64) error {
+			return h.db.PermanentlyDeleteMessageAndQueue(context.Background(), id, "acc_sent")
+		}, ""},
+		{"move", func(h *Handler, id int64) error {
+			return h.db.MoveMessageAndQueue(context.Background(), id, "acc_sent", "acc_trash")
+		}, "graph-trash"},
+		{"spam", func(h *Handler, id int64) error {
+			info, err := h.db.GetMessageMutationInfoForFolder(context.Background(), id, "acc_sent")
+			if err != nil {
+				return err
+			}
+			return h.reportOutlookMessageSpam(context.Background(), spamDispositionSpam, id, *info)
+		}, "junkemail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+			if err != nil {
+				t.Fatalf("storage.New() error = %v", err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.Write().ExecContext(ctx, `INSERT OR IGNORE INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`); err != nil {
+				t.Fatalf("insert user: %v", err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `
+				INSERT INTO accounts (id, user_id, provider, provider_account_id, email_address)
+				VALUES ('acc', 'default', ?, 'subject-id', 'user@example.com')`, providers.ProviderOutlook); err != nil {
+				t.Fatalf("insert account: %v", err)
+			}
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+				{ID: "acc_inbox", AccountID: "acc", RemoteID: "Inbox", ProviderRemoteID: "graph-inbox", Name: "Inbox", Role: "inbox", Selectable: true},
+				{ID: "acc_sent", AccountID: "acc", RemoteID: "Sent Items", ProviderRemoteID: "graph-sent", Name: "Sent Items", Role: "sent", Selectable: true},
+				{ID: "acc_trash", AccountID: "acc", RemoteID: "Deleted Items", ProviderRemoteID: "graph-trash", Name: "Deleted Items", Role: "trash", Selectable: true},
+			}); err != nil {
+				t.Fatalf("UpsertFolders() error = %v", err)
+			}
+			sentAt := time.Now()
+			if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: "acc", FolderID: "acc_sent", MessageID: "<self@example.com>", Subject: "Packing list", FromEmail: "user@example.com", DateSent: sentAt, IsRead: true}}); err != nil {
+				t.Fatalf("UpsertSyncMessages() error = %v", err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET remote_message_id = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			ids, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{AccountID: "acc", FolderID: "acc_inbox", ProviderMessageID: "graph-received", InternetMessageID: "<self@example.com>", Subject: "Packing list", FromEmail: "user@example.com", DateSent: sentAt}})
+			if err != nil {
+				t.Fatalf("UpsertProviderSyncMessages() error = %v", err)
+			}
+			expires := time.Now().Add(time.Hour)
+			manager := mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+			if err := manager.UpsertOAuthAccount(ctx, "acc", providers.OAuthMicrosoft, "subject-id", "graph-token", "refresh-token", "Bearer", &expires,
+				"https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite"); err != nil {
+				t.Fatalf("UpsertOAuthAccount() error = %v", err)
+			}
+
+			// Outlook as it is: each message is in one folder.
+			folderOf := map[string]string{"graph-received": "graph-inbox", "graph-sent-1": "graph-sent"}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id, action, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/me/messages/"), "/")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/me/messages":
+					top, _ := strconv.Atoi(r.URL.Query().Get("$top"))
+					found := []map[string]string{}
+					for _, id := range []string{"graph-received", "graph-sent-1"} {
+						if folderOf[id] != "" && len(found) < top {
+							found = append(found, map[string]string{"id": id, "internetMessageId": "<self@example.com>", "parentFolderId": folderOf[id]})
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"value": found})
+				case r.Method == http.MethodPost && action == "move":
+					var payload map[string]string
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					folderOf[id] = payload["destinationId"]
+					_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+				case r.Method == http.MethodDelete:
+					delete(folderOf, id)
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodPost && r.URL.Path == "/$batch":
+					var batch struct {
+						Requests []struct{ ID, Method, URL string }
+					}
+					_ = json.NewDecoder(r.Body).Decode(&batch)
+					responses := []map[string]any{}
+					for _, request := range batch.Requests {
+						if request.Method == http.MethodDelete {
+							delete(folderOf, strings.TrimPrefix(request.URL, "/me/messages/"))
+						}
+						responses = append(responses, map[string]any{"id": request.ID, "status": http.StatusNoContent})
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"responses": responses})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+				}
+			}))
+			defer server.Close()
+			previousGraphBase := outlookGraphBaseURL
+			outlookGraphBaseURL = server.URL
+			t.Cleanup(func() { outlookGraphBaseURL = previousGraphBase })
+
+			h := &Handler{db: db, mailboxAuth: manager}
+			if err := tc.change(h, ids["graph-received"]); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			h.runDueMessageMutations(ctx)
+
+			if folderOf["graph-received"] != "graph-inbox" {
+				t.Fatalf("the received copy is in %q on Outlook, want it left in the Inbox", folderOf["graph-received"])
+			}
+			if folderOf["graph-sent-1"] != tc.folder {
+				t.Fatalf("the Sent copy is in %q on Outlook, want %q", folderOf["graph-sent-1"], tc.folder)
+			}
+			var received string
+			if err := db.Read().QueryRow(`SELECT remote_message_id FROM message_folder_state WHERE folder_id = 'acc_inbox' AND is_deleted = 0`).Scan(&received); err != nil || received != "graph-received" {
+				t.Fatalf("id of the Inbox copy = %q, %v; want graph-received", received, err)
+			}
+		})
 	}
 }

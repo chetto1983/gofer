@@ -115,9 +115,8 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 // shared mailbox's tools take its address, and its From address; the send
 // tools take the address they send from, recipients (a reply, the ones it
 // answers) and, to forward, the message's subject; mark_messages takes a
-// change, and delete_messages_for_good the message's subject; add_account
-// takes a login it does not test; the deletions take the name of what they
-// delete.
+// change; add_account takes a login it does not test; the deletions take the
+// name of what they delete.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
 	case "set_shared_mailbox_enabled", "rename_shared_mailbox":
@@ -132,8 +131,6 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 		return map[string]any{"from": settings["address"], "recipients": []string{"alex@example.com"}}
 	case "mark_messages":
 		return map[string]any{"read": true}
-	case "delete_messages_for_good":
-		return map[string]any{"subjects": []string{"Lunch on Friday?"}}
 	case "delete_folder", "empty_folder", "mark_folder_read":
 		return map[string]any{"folder": "Inbox", "account": settings["address"]}
 	case "remove_account":
@@ -163,7 +160,7 @@ var mcpSeededNotFound = map[string]bool{"rename_tag": true, "delete_tag": true}
 // asks for server settings the seeded call does not give, so it stops
 // before its route.
 var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_message": true, "forward_message": true,
-	"save_draft": true, "mark_messages": true, "delete_messages_for_good": true, "add_account": true,
+	"save_draft": true, "mark_messages": true, "add_account": true,
 	// A call the name check refused would reach no route.
 	"delete_folder": true, "empty_folder": true, "mark_folder_read": true, "discard_draft": true,
 	"delete_identity": true, "delete_signature": true, "remove_account": true}

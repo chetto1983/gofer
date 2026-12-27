@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -888,6 +889,49 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 	}
 	if hasAttachmentFlag(t, db, msgID) || searchMatches(t, db, "attachment_names:new OR attachment_names:logo") != 0 {
 		t.Fatal("the inline image should leave no attachment flag or indexed filename")
+	}
+}
+
+func TestRemoveAttachedFilesKeepsWhatTheBodyShows(t *testing.T) {
+	db, ids := seedGmailMessages(t, "message")
+	id := ids["message"]
+	image := AttachmentRow{Filename: "logo.png", ContentType: "image/png", ContentID: "logo@example.com", Inline: true}
+	invitation := AttachmentRow{Filename: "invite.ics", ContentType: "text/calendar"}
+	attached := AttachmentRow{Filename: "team.ics", ContentType: "text/calendar", ProviderRemoteID: "team"}
+	report := AttachmentRow{Filename: "report.pdf", ContentType: "application/pdf"}
+	for _, test := range []struct {
+		name         string
+		stored, kept []AttachmentRow
+		marked       bool
+	}{
+		{"image and files", []AttachmentRow{image, report, attached}, []AttachmentRow{image}, false},
+		{"invitation", []AttachmentRow{image, invitation, report}, []AttachmentRow{image, invitation}, true},
+		{"files only", []AttachmentRow{report, attached}, nil, false},
+	} {
+		if err := db.ReplaceAttachmentsInternal(t.Context(), id, test.stored); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RemoveAttachedFiles(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		left, err := db.GetAttachmentsInternal(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want []string
+		for _, a := range left {
+			got = append(got, a.Filename)
+		}
+		for _, a := range test.kept {
+			want = append(want, a.Filename)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: kept %q, want %q", test.name, got, want)
+		}
+		var marked bool
+		if err := db.Read().QueryRow(`SELECT has_attachments FROM messages WHERE id = ?`, id).Scan(&marked); err != nil || marked != test.marked {
+			t.Errorf("%s: marked as having attachments = %v, %v", test.name, marked, err)
+		}
 	}
 }
 
@@ -2551,6 +2595,101 @@ func TestResetFolderUIDStateStartsANewUIDGeneration(t *testing.T) {
 	}
 	if inboxStates != 0 || inboxThreads != 0 || inboxOnlyMessages != 0 || sharedMessages != 1 || archiveStates != 1 {
 		t.Fatalf("reset contents = inbox states:%d threads:%d orphan:%d shared:%d archive states:%d", inboxStates, inboxThreads, inboxOnlyMessages, sharedMessages, archiveStates)
+	}
+}
+
+// A server that renumbers Drafts must not take a message away from a send
+// that isn't finished: the message stays in Scheduled, where the send can be
+// canceled, and gets its new UID when the folder is fetched again.
+func TestResetFolderUIDStateKeepsMessagesWithUnfinishedSends(t *testing.T) {
+	listed := func(t *testing.T, db *DB, folderID string, want ...int64) {
+		t.Helper()
+		page, err := db.GetEmailsRangeForUser(t.Context(), "default", folderID, 0, 10)
+		if err != nil {
+			t.Fatalf("list %s: %v", folderID, err)
+		}
+		var got []int64
+		for _, email := range page.Emails {
+			id, _ := strconv.ParseInt(email.ID, 10, 64)
+			got = append(got, id)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s lists messages %v, want %v", folderID, got, want)
+		}
+	}
+
+	for _, status := range []string{OutgoingSendPending, OutgoingSendSending, OutgoingSendFailed, OutgoingSendAmbiguous} {
+		t.Run(status, func(t *testing.T) {
+			ctx := t.Context()
+			db, msgID, due := seedScheduledSendTest(t, "imap", status)
+			if _, err := db.Write().ExecContext(ctx, `UPDATE folders SET uid_validity = 100 WHERE id = 'drafts'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET remote_uid = 7 WHERE message_id = ?`, msgID); err != nil {
+				t.Fatal(err)
+			}
+			plainID, err := db.SaveDraftMessage(ctx, DraftMessageInput{
+				AccountID: "acc", FolderID: "drafts", InternetMessageID: "<plain@example.com>",
+				Subject: "Shopping list", FromEmail: "user@example.com",
+			})
+			if err != nil {
+				t.Fatalf("SaveDraftMessage() error = %v", err)
+			}
+			listed(t, db, "drafts", plainID, msgID)
+
+			if err := db.ResetFolderUIDState(ctx, "drafts", 200); err != nil {
+				t.Fatalf("ResetFolderUIDState() error = %v", err)
+			}
+			if got := outgoingStatus(t, db, msgID); got != status {
+				t.Fatalf("send status = %q, want %q", got, status)
+			}
+			var uid sql.NullInt64
+			if err := db.Read().QueryRowContext(ctx, `SELECT remote_uid FROM message_folder_state WHERE message_id = ? AND folder_id = 'drafts'`, msgID).Scan(&uid); err != nil {
+				t.Fatalf("find the kept draft: %v", err)
+			}
+			if uid.Valid {
+				t.Fatalf("kept draft still has UID %d of the old numbering", uid.Int64)
+			}
+			// The draft without a send is fetched again, like any other message.
+			listed(t, db, "drafts", msgID)
+
+			if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
+				AccountID: "acc", FolderID: "drafts", RemoteUID: 1, MessageID: "<draft@example.com>",
+				Subject: "Lunch on Friday?", FromEmail: "user@example.com", DateSent: time.Now(), IsRead: true, IsDraft: true,
+			}}); err != nil {
+				t.Fatalf("UpsertSyncMessages() error = %v", err)
+			}
+			listed(t, db, "drafts", msgID)
+			if err := db.Read().QueryRowContext(ctx, `SELECT remote_uid FROM message_folder_state WHERE message_id = ? AND folder_id = 'drafts'`, msgID).Scan(&uid); err != nil || uid.Int64 != 1 {
+				t.Fatalf("UID after the sync = %v, %v, want 1", uid, err)
+			}
+
+			if status != OutgoingSendPending {
+				return
+			}
+			listed(t, db, "scheduled", msgID)
+			send, err := db.GetOutgoingSendByMessageID(ctx, msgID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.CancelOutgoingSend(ctx, "default", send.ID); err != nil {
+				t.Fatalf("CancelOutgoingSend() error = %v", err)
+			}
+			if claimed, err := db.ClaimDueOutgoingSends(ctx, due.Add(time.Second), 10); err != nil || len(claimed) != 0 {
+				t.Fatalf("claimed = %d, %v, want nothing to send", len(claimed), err)
+			}
+		})
+	}
+
+	// Once a send is over, its draft goes like any other.
+	for _, status := range []string{OutgoingSendSent, OutgoingSendCanceled} {
+		t.Run(status, func(t *testing.T) {
+			db, _, _ := seedScheduledSendTest(t, "imap", status)
+			if err := db.ResetFolderUIDState(t.Context(), "drafts", 200); err != nil {
+				t.Fatalf("ResetFolderUIDState() error = %v", err)
+			}
+			listed(t, db, "drafts")
+		})
 	}
 }
 

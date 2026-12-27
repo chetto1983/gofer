@@ -209,6 +209,43 @@ func (h *Handler) mcpFolderAccount(ctx context.Context, userID, folderID string)
 	return accountID, nil
 }
 
+// mcpUsedSignatures are the signatures, by ID, that the mailboxes of a limited
+// token use: those of their From addresses and, with an account's own mailbox,
+// the account's for new messages, replies and forwards. It is nil for a token
+// that reaches every mailbox.
+func (h *Handler) mcpUsedSignatures(ctx context.Context, userID string) (map[string]bool, error) {
+	policy := mcpPolicy(ctx)
+	if !policy.Limited() {
+		return nil, nil
+	}
+	accounts, err := h.mcpAccounts(ctx, userID, "")
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		for _, a := range accounts {
+			for _, i := range a.Identities {
+				if policy.Allows(mcpIdentityMailboxKey(a.ID, i)) {
+					used[i.SignatureID] = true
+				}
+			}
+			if !policy.Allows(mcpOwnMailboxKey(a.ID)) {
+				continue
+			}
+			settings, err := db.GetAccountSignatureSettings(ctx, userID, a.ID)
+			if err != nil {
+				return fmt.Errorf("load an account's signatures: %w", err)
+			}
+			used[settings.NewSignatureID] = true
+			used[settings.ReplySignatureID] = true
+			used[settings.ForwardSignatureID] = true
+		}
+		return nil
+	})
+	return used, err
+}
+
 // mcpSettings are the caller's settings, as get_settings shows them.
 func (h *Handler) mcpSettings(ctx context.Context, userID string) (out mcpSettingsOut, err error) {
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
@@ -288,7 +325,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
-		Description: "Delete a folder and its subfolders: to Trash with their mail, or for good with permanent. When they go for good, name every one in subfolders. Needs confirm: true."},
+		Description: "Delete a folder and its subfolders: to Trash with their mail, or for good with permanent. When they go for good, name every one in subfolders. It also calls off sends still waiting on that mail, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
@@ -326,7 +363,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
-		Description: "Empty a Trash or Spam folder: a Trash's messages are deleted for good, a Spam folder's are moved to Trash. Needs confirm: true."},
+		Description: "Delete every message in a Trash folder for good, or move every message in a Spam folder to Trash. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -335,8 +372,11 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if _, err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
+			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
 			if !in.Confirm {
-				return nil, mcpChangeOut{}, errors.New("emptying a Trash deletes its mail for good, and a Spam goes to Trash: ask the user, then call again with confirm: true")
+				return nil, mcpChangeOut{}, errors.New("emptying Trash deletes its mail for good, and emptying Spam moves its mail to Trash: ask the user, then call again with confirm: true")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/empty", PathValues: map[string]string{"id": in.FolderID}})
 			return nil, result(out), err
@@ -351,6 +391,9 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			if _, err := h.mcpCheckFolderName(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
@@ -441,9 +484,6 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			accounts, err := h.mcpAccounts(ctx, userID, "")
 			out := mcpTagsOut{Tags: []mcpTag{}}
 			for _, a := range accounts {
-				if !mcpPolicy(ctx).AllowsAccount(a.ID) {
-					continue
-				}
 				for _, l := range a.Labels {
 					out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
 				}
@@ -586,9 +626,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 
 	// Signatures.
 	mcp.AddTool(server, &mcp.Tool{Name: "list_signatures", Title: "List signatures", Annotations: reads,
-		Description: "The user's signatures."},
+		Description: "The user's signatures. A token limited to some mailboxes gets the ones those mailboxes use."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ mcpListAccountsIn) (*mcp.CallToolResult, mcpSignaturesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailRead)
+			if err != nil {
+				return nil, mcpSignaturesOut{}, err
+			}
+			used, err := h.mcpUsedSignatures(ctx, userID)
 			if err != nil {
 				return nil, mcpSignaturesOut{}, err
 			}
@@ -600,6 +644,9 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			})
 			out := mcpSignaturesOut{Signatures: []mcpSignature{}}
 			for _, s := range signatures {
+				if mcpPolicy(ctx).Limited() && !used[s.ID] {
+					continue
+				}
 				out.Signatures = append(out.Signatures, mcpSignature{ID: s.ID, Name: s.Name, TextBody: s.TextBody, HTMLBody: s.HTMLBody})
 			}
 			return nil, out, err

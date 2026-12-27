@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -349,9 +351,9 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 	})
 	t.Run("a mailbox out of reach", func(t *testing.T) {
 		db, o, call := mcpNamedSession(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailOrganize, MCPScopeMailSend)
-		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "not allowed", "Inbox")
-		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "not allowed", "Trash")
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "not allowed", "Monday")
+		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "this token may reach", "Inbox")
+		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "this token may reach", "Trash")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "this token may reach", "Monday")
 		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x"}, "internet_message_id", "Monday")
 	})
 }
@@ -420,4 +422,30 @@ func TestMCPTagIsNamedWithItsAccount(t *testing.T) {
 	if _, isErr, text := call("delete_tag", map[string]any{"tag_id": o.tagID, "name": "Invoices 2025", "account": "me@gmail.example", "confirm": true}); isErr {
 		t.Fatalf("by its own account: %s", text)
 	}
+}
+
+// mcpSaveSubject puts a synced message with subject in folderID, as a
+// provider's sync does, and returns its ID.
+func mcpSaveSubject(t *testing.T, db *storage.DB, folderID, subject string) string {
+	t.Helper()
+	ctx := t.Context()
+	var n int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	internetID := fmt.Sprintf("<subject-%d@example.com>", n)
+	if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: "victim-account", FolderID: folderID, RemoteUID: uint32(100 + n),
+		MessageID: internetID, Subject: "Placeholder", FromEmail: "alex@example.com", DateSent: time.Date(2026, 11, 27, 9, 30, n%60, 0, time.UTC)}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", internetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Set apart from the sync, which stores an empty subject by its
+	// provider's habit.
+	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET subject = ? WHERE id = ?`, subject, id); err != nil {
+		t.Fatal(err)
+	}
+	return strconv.FormatInt(id, 10)
 }

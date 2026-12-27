@@ -2,11 +2,13 @@ package server
 
 import (
 	"encoding/base64"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -202,6 +204,23 @@ func TestEdgeAssertionSatisfiesStepUp(t *testing.T) {
 	}
 }
 
+var leavingPagePattern = regexp.MustCompile(`<meta http-equiv="refresh" content="0;url=([^"]*)">`)
+
+// leavingAddress is where the page a form that leaves Gofer answers with sends
+// the browser.
+func leavingAddress(t *testing.T, response *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+	refresh := leavingPagePattern.FindStringSubmatch(response.Body.String())
+	if response.Code != http.StatusOK || refresh == nil {
+		t.Fatalf("the form leads nowhere outside: %d %q %s", response.Code, response.Header().Get("Location"), response.Body.String())
+	}
+	address, err := url.Parse(html.UnescapeString(refresh[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return address
+}
+
 // TestGoogleStateUsesRequestPublicURL: Gmail's relay sends the browser back
 // to the address it started from.
 func TestGoogleStateUsesRequestPublicURL(t *testing.T) {
@@ -221,9 +240,9 @@ func TestGoogleStateUsesRequestPublicURL(t *testing.T) {
 		form := url.Values{"provider": {"gmail"}, "email_address": {"alex@mail.test"}, auth.CSRFFormFieldName: {csrfFor(t, app, cookie.Value, action)}}
 		response := edgeRequest{method: http.MethodPost, host: host, path: "/MailClient" + action, assertion: alex,
 			cookie: cookie.Value, origin: "https://" + host, body: form.Encode()}.send(served)
-		location, err := url.Parse(response.Header().Get("Location"))
-		if response.Code != http.StatusSeeOther || err != nil || location.Host != "accounts.google.com" {
-			t.Fatalf("%s: authorize = %d %q", host, response.Code, response.Header().Get("Location"))
+		location := leavingAddress(t, response)
+		if location.Host != "accounts.google.com" {
+			t.Fatalf("%s: authorize leads to %s", host, location)
 		}
 		_, encoded, _ := strings.Cut(location.Query().Get("state"), ".")
 		callback, err := base64.RawURLEncoding.DecodeString(encoded)

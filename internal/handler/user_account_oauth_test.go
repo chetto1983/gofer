@@ -170,12 +170,13 @@ func (f *userOAuthFixture) startForm(t *testing.T, owner, provider, action, acco
 // startedState is the flow state a sign-in start redirected with.
 func startedState(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
-	if rec.Code != 303 {
-		t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
-	}
-	location, err := url.Parse(rec.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
+	// Signing in with a device code starts on a page of Gofer's own.
+	location := outsideAddress(t, rec)
+	if location == nil {
+		var err error
+		if location, err = url.Parse(rec.Header().Get("Location")); err != nil || rec.Code != 303 {
+			t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+		}
 	}
 	return location.Query().Get("state")
 }
@@ -312,7 +313,7 @@ func TestUserOAuthRejectsStateAndIdentityConfusion(t *testing.T) {
 	}
 	// With two accounts at one address, a reconnect form that names only the
 	// address can't tell them apart and is refused.
-	if rec := f.postStart(t, "alice", "gmail", "reconnect", ""); rec.Code == 303 {
+	if rec := f.postStart(t, "alice", "gmail", "reconnect", ""); outsideAddress(t, rec) != nil {
 		t.Fatal("reconnect by a shared address picked an account")
 	}
 	state = f.startReconnect(t, "alice", "gmail", id)
@@ -425,9 +426,7 @@ func TestUserOAuthRoutesUseScopedCredentials(t *testing.T) {
 	form := url.Values{"provider": {"gmail"}, "email_address": {"shared@mail.test"}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
 	rec := httptest.NewRecorder()
 	base.auth.Middleware(mux).ServeHTTP(rec, f.request("alice", "POST", path, form.Encode()))
-	if rec.Code != 303 {
-		t.Fatalf("registered authorization: %d %s", rec.Code, rec.Body.String())
-	}
+	mustOutsideAddress(t, rec)
 	for _, path := range []string{"/auth/google/mailbox/callback", "/auth/microsoft/mailbox/callback"} {
 		rec = httptest.NewRecorder()
 		base.auth.Middleware(mux).ServeHTTP(rec, f.request("alice", "GET", path+"?state=invalid", ""))
@@ -681,11 +680,7 @@ func TestUserOAuthKeepsTheWizardsSenderName(t *testing.T) {
 					"sender_name_choice": {"1"}, "sender_name": {senderName}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
 				rec := httptest.NewRecorder()
 				f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request("alice", "POST", path, form.Encode()))
-				location, err := url.Parse(rec.Header().Get("Location"))
-				if rec.Code != 303 || err != nil {
-					t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
-				}
-				return location.Query().Get("state")
+				return mustOutsideAddress(t, rec).Query().Get("state")
 			}
 			assertOAuthSuccess(t, f.callback("alice", provider, start("add", "Alex Rivera"), "alice-grant"))
 			accounts := f.accounts(t, "alice")

@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -66,11 +67,22 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 172
+const CurrentSchemaVersion = 173
 
 func New(dbPath string) (*DB, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		return nil, fmt.Errorf("create db directory: %w", err)
+	}
+	// SQLite would make a new database readable by every user of the machine.
+	// Its -wal and -shm files take their permissions from the database. One
+	// that exists isn't opened here: closing it again would release the locks
+	// SQLite holds on it in this process.
+	file, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		err = file.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("create database: %w", err)
 	}
 
 	watch := watchContactChanges(dbPath)
@@ -1391,6 +1403,11 @@ func (db *DB) migrate() error {
 	// it does nothing (forkRepairVersion).
 	if err := repairForkSchema(db.write); err != nil {
 		return err
+	}
+	if currentVersion <= 172 {
+		if err := migrateV172ToV173(db.write); err != nil {
+			return fmt.Errorf("migrate v172 to v173: %w", err)
+		}
 	}
 
 	if _, err := db.write.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {

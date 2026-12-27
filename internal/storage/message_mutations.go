@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -19,10 +18,6 @@ const (
 	MessageMutationMove    = "move"
 	MessageMutationDelete  = "delete"
 )
-
-// ErrMessageElsewhere is a change to a message that is not where the change
-// takes it from: it was moved or deleted since it was looked up.
-var ErrMessageElsewhere = errors.New("message is not in the folder any more")
 
 const (
 	MessageMutationProviderGmail   = "gmail"
@@ -40,6 +35,97 @@ const (
 	MessageMutationFailed     = "failed"
 	MessageMutationApplied    = "applied"
 )
+
+// DeletedSendOutcome says what deleting messages did to sends that were
+// still waiting on them. The JSON names are the ones the page and MCP read.
+type DeletedSendOutcome struct {
+	// Canceled sends will not go out.
+	Canceled int `json:"sends_canceled"`
+	// Sending sends were already under way, so the delete went through but
+	// could not call them back.
+	Sending int `json:"sends_sending"`
+	// Uncertain sends won't be tried again, but an earlier try was cut off,
+	// so the message may already have gone out.
+	Uncertain int `json:"sends_uncertain"`
+}
+
+// Add folds another outcome into this one.
+func (o *DeletedSendOutcome) Add(other DeletedSendOutcome) {
+	o.Canceled += other.Canceled
+	o.Sending += other.Sending
+	o.Uncertain += other.Uncertain
+}
+
+// cancelOutgoingSendsTx calls off the waiting sends of the given messages,
+// as discarding their drafts does: a send that is pending, failed or
+// ambiguous is canceled and its payload dropped, in the caller's
+// transaction. A send already under way is left alone and counted, so the
+// caller can say so.
+func cancelOutgoingSendsTx(ctx context.Context, tx *sql.Tx, messageIDs []int64) (DeletedSendOutcome, error) {
+	var outcome DeletedSendOutcome
+	for _, messageID := range messageIDs {
+		var status string
+		err := tx.QueryRowContext(ctx, `SELECT status FROM outgoing_sends WHERE message_id = ?`, messageID).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return outcome, fmt.Errorf("check send of message %d: %w", messageID, err)
+		}
+		switch status {
+		case OutgoingSendPending, OutgoingSendFailed:
+			outcome.Canceled++
+		case OutgoingSendAmbiguous:
+			outcome.Uncertain++
+		case OutgoingSendSending:
+			outcome.Sending++
+			continue
+		default:
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE outgoing_sends SET status = ?, locked_at = NULL, envelope_recipients = '[]', mime_data = NULL, message_json = '', updated_at = CURRENT_TIMESTAMP WHERE message_id = ?`,
+			OutgoingSendCanceled, messageID); err != nil {
+			return outcome, fmt.Errorf("cancel send of message %d: %w", messageID, err)
+		}
+	}
+	return outcome, nil
+}
+
+// cancelFolderSendsTx calls off the waiting sends of the messages that are
+// in the given folders and nowhere else, before those folders go into Trash
+// or are deleted for good. A message another folder also holds keeps its
+// send.
+func cancelFolderSendsTx(ctx context.Context, tx *sql.Tx, folderIDs []string) (DeletedSendOutcome, error) {
+	if len(folderIDs) == 0 {
+		return DeletedSendOutcome{}, nil
+	}
+	in := `(` + sqlPlaceholders(len(folderIDs)) + `)`
+	args := []any{OutgoingSendPending, OutgoingSendFailed, OutgoingSendAmbiguous, OutgoingSendSending}
+	args = append(append(args, stringsToAny(folderIDs)...), stringsToAny(folderIDs)...)
+	rows, err := tx.QueryContext(ctx, `SELECT send.message_id FROM outgoing_sends send
+		WHERE send.message_id IS NOT NULL AND send.status IN (?, ?, ?, ?)
+		  AND EXISTS (SELECT 1 FROM message_folder_state s
+			WHERE s.message_id = send.message_id AND s.is_deleted = 0 AND s.folder_id IN `+in+`)
+		  AND NOT EXISTS (SELECT 1 FROM message_folder_state s
+			WHERE s.message_id = send.message_id AND s.is_deleted = 0 AND s.folder_id NOT IN `+in+`)`, args...)
+	if err != nil {
+		return DeletedSendOutcome{}, fmt.Errorf("find sends in deleted folders: %w", err)
+	}
+	defer rows.Close()
+	var messageIDs []int64
+	for rows.Next() {
+		var messageID int64
+		if err := rows.Scan(&messageID); err != nil {
+			return DeletedSendOutcome{}, err
+		}
+		messageIDs = append(messageIDs, messageID)
+	}
+	if err := rows.Err(); err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	rows.Close()
+	return cancelOutgoingSendsTx(ctx, tx, messageIDs)
+}
 
 type MessageMutation struct {
 	ID                  string
@@ -64,44 +150,51 @@ func (db *DB) PermanentlyDeleteMessageAndQueue(ctx context.Context, messageID in
 }
 
 func (db *DB) PermanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs []int64, folderID string) error {
-	return db.permanentlyDeleteMessagesAndQueue(ctx, messageIDs, folderID, "")
+	_, err := db.permanentlyDeleteMessagesAndQueue(ctx, messageIDs, folderID, "")
+	return err
 }
 
 func (db *DB) PermanentlyDeleteMessageAndQueueForUser(ctx context.Context, messageID int64, folderID, userID string) error {
 	return db.PermanentlyDeleteMessagesAndQueueForUser(ctx, []int64{messageID}, folderID, userID)
 }
 
+// PermanentlyDeleteMessageAndQueueForUserOutcome deletes one message for
+// good and says what that did to a send still waiting on it.
+func (db *DB) PermanentlyDeleteMessageAndQueueForUserOutcome(ctx context.Context, messageID int64, folderID, userID string) (DeletedSendOutcome, error) {
+	return db.PermanentlyDeleteMessagesAndQueueForUserOutcome(ctx, []int64{messageID}, folderID, userID)
+}
+
 func (db *DB) PermanentlyDeleteMessagesAndQueueForUser(ctx context.Context, messageIDs []int64, folderID, userID string) error {
+	_, err := db.PermanentlyDeleteMessagesAndQueueForUserOutcome(ctx, messageIDs, folderID, userID)
+	return err
+}
+
+// PermanentlyDeleteMessagesAndQueueForUserOutcome deletes the messages for
+// good and says what that did to sends still waiting on them.
+func (db *DB) PermanentlyDeleteMessagesAndQueueForUserOutcome(ctx context.Context, messageIDs []int64, folderID, userID string) (DeletedSendOutcome, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return fmt.Errorf("message owner is required")
+		return DeletedSendOutcome{}, fmt.Errorf("message owner is required")
 	}
 	return db.permanentlyDeleteMessagesAndQueue(ctx, messageIDs, folderID, userID)
 }
 
-func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs []int64, folderID, userID string) error {
+func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs []int64, folderID, userID string) (DeletedSendOutcome, error) {
 	messageIDs = uniquePositiveInt64s(messageIDs)
 	folderID = strings.TrimSpace(folderID)
 	if len(messageIDs) == 0 {
-		return nil
+		return DeletedSendOutcome{}, nil
 	}
 	if folderID == "" {
-		return fmt.Errorf("delete source folder is required")
+		return DeletedSendOutcome{}, fmt.Errorf("delete source folder is required")
 	}
-	return db.permanentlyDeleteAndQueue(ctx, func(tx *sql.Tx, deleted *permanentDeletes) error {
-		return permanentlyDeleteMessagesTx(ctx, tx, messageIDs, folderID, userID, deleted)
-	})
-}
-
-// permanentDeletes is what the deletes of one transaction leave to do: the
-// folders to count again, and the messages of Local folders, which go for good
-// with their last folder.
-type permanentDeletes struct {
-	refreshFolders map[string]struct{}
-	localDeleted   []int64
-}
-
-func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []int64, folderID, userID string, deleted *permanentDeletes) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return DeletedSendOutcome{}, err
+	}
+	defer tx.Rollback()
+	refreshFolders := map[string]struct{}{}
+	var localDeleted []int64
 	for _, messageID := range messageIDs {
 		var accountID, provider string
 		var sourceUIDValidity int64
@@ -119,30 +212,30 @@ func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []i
 		}
 		if err := tx.QueryRowContext(ctx, query, args...).
 			Scan(&accountID, &provider, &sourceUIDValidity); err != nil {
-			return fmt.Errorf("load message %d for permanent delete: %w", messageID, err)
+			return DeletedSendOutcome{}, fmt.Errorf("load message %d for permanent delete: %w", messageID, err)
 		}
 		providerType := messageMutationProviderType(provider)
 		if providerType == MessageMutationProviderLocal {
 			// Gone at once: no server has to confirm it.
 			if _, err := tx.ExecContext(ctx, `DELETE FROM message_folder_state WHERE message_id = ? AND folder_id = ?`, messageID, folderID); err != nil {
-				return fmt.Errorf("delete local message %d: %w", messageID, err)
+				return DeletedSendOutcome{}, fmt.Errorf("delete local message %d: %w", messageID, err)
 			}
-			deleted.refreshFolders[folderID] = struct{}{}
-			deleted.localDeleted = append(deleted.localDeleted, messageID)
+			refreshFolders[folderID] = struct{}{}
+			localDeleted = append(localDeleted, messageID)
 			continue
 		}
 		// Each copy has its own delete; deleting the other copy of mail sent
 		// to oneself doesn't take this one over.
 		copyFolders, err := copyFoldersTx(ctx, tx, messageID, folderID, "")
 		if err != nil {
-			return err
+			return DeletedSendOutcome{}, err
 		}
 		copyList, copyArgs := folderListSQL(copyFolders)
 		var mutationID string
 		err = tx.QueryRowContext(ctx, `SELECT id FROM message_mutations WHERE message_id = ? AND kind = ? AND folder_id IN (`+copyList+`) ORDER BY created_at LIMIT 1`,
 			append([]any{messageID, MessageMutationDelete}, copyArgs...)...).Scan(&mutationID)
 		if err != nil && err != sql.ErrNoRows {
-			return err
+			return DeletedSendOutcome{}, err
 		}
 		if err == sql.ErrNoRows {
 			mutationID = uuid.NewString()
@@ -154,7 +247,7 @@ func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []i
 				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP, ?, ?, ?, ?)`,
 				append([]any{mutationID, accountID, messageID, folderID, providerType, MessageMutationDelete,
 					sourceUIDValidity, MessageMutationPending}, mailActionArgs(ctx)...)...); err != nil {
-				return fmt.Errorf("queue permanent delete for message %d: %w", messageID, err)
+				return DeletedSendOutcome{}, fmt.Errorf("queue permanent delete for message %d: %w", messageID, err)
 			}
 		} else if _, err := tx.ExecContext(ctx, `
 			UPDATE message_mutations
@@ -164,14 +257,14 @@ func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []i
 			    action_id = ?, action_kind = ?, action_source = ?, action_rule_id = ?
 			WHERE id = ?`, append(append([]any{accountID, folderID, providerType, sourceUIDValidity,
 			MessageMutationPending}, mailActionArgs(ctx)...), mutationID)...); err != nil {
-			return fmt.Errorf("update permanent delete for message %d: %w", messageID, err)
+			return DeletedSendOutcome{}, fmt.Errorf("update permanent delete for message %d: %w", messageID, err)
 		}
 
 		if providerType == MessageMutationProviderIMAP {
 			if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state SET is_deleted = 1, synced_at = CURRENT_TIMESTAMP WHERE message_id = ? AND folder_id = ?`, messageID, folderID); err != nil {
-				return err
+				return DeletedSendOutcome{}, err
 			}
-			deleted.refreshFolders[folderID] = struct{}{}
+			refreshFolders[folderID] = struct{}{}
 		} else {
 			// Deleting a copy leaves the message's other copies. Copies
 			// recorded in the same folder go with it.
@@ -179,50 +272,39 @@ func permanentlyDeleteMessagesTx(ctx context.Context, tx *sql.Tx, messageIDs []i
 				UNION SELECT remote_message_id FROM message_folder_copies WHERE message_id = ? AND folder_id = ?`
 			rows, err := tx.QueryContext(ctx, `SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0 AND `+providerCopyIDSQL("message_folder_state")+` IN (`+copyIDs+`)`, messageID, messageID, folderID, messageID, folderID)
 			if err != nil {
-				return err
+				return DeletedSendOutcome{}, err
 			}
 			for rows.Next() {
 				var affectedFolderID string
 				if err := rows.Scan(&affectedFolderID); err != nil {
 					rows.Close()
-					return err
+					return DeletedSendOutcome{}, err
 				}
-				deleted.refreshFolders[affectedFolderID] = struct{}{}
+				refreshFolders[affectedFolderID] = struct{}{}
 			}
 			if err := rows.Close(); err != nil {
-				return err
+				return DeletedSendOutcome{}, err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state SET is_deleted = 1, synced_at = CURRENT_TIMESTAMP WHERE message_id = ? AND `+providerCopyIDSQL("message_folder_state")+` IN (`+copyIDs+`)`, messageID, messageID, folderID, messageID, folderID); err != nil {
-				return err
+				return DeletedSendOutcome{}, err
 			}
 		}
 	}
-	return nil
-}
-
-// permanentlyDeleteAndQueue runs the deletes in one transaction: all of them
-// are made, or none.
-func (db *DB) permanentlyDeleteAndQueue(ctx context.Context, run func(*sql.Tx, *permanentDeletes) error) error {
-	tx, err := db.Write().BeginTx(ctx, nil)
+	outcome, err := cancelOutgoingSendsTx(ctx, tx, messageIDs)
 	if err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
-	defer tx.Rollback()
-	deleted := &permanentDeletes{refreshFolders: map[string]struct{}{}}
-	if err := run(tx, deleted); err != nil {
-		return err
-	}
-	if err := db.deleteFolderlessMessagesTx(ctx, tx, deleted.localDeleted); err != nil {
-		return err
+	if err := db.deleteFolderlessMessagesTx(ctx, tx, localDeleted); err != nil {
+		return DeletedSendOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
-	for affectedFolderID := range deleted.refreshFolders {
+	for affectedFolderID := range refreshFolders {
 		_, _ = db.RefreshFolderUnreadCount(ctx, affectedFolderID)
 		_ = db.RefreshFolderThreadState(ctx, affectedFolderID)
 	}
-	return nil
+	return outcome, nil
 }
 
 func (db *DB) MoveMessageAndQueue(ctx context.Context, messageID int64, sourceFolderID, destinationFolderID string) error {
@@ -230,85 +312,71 @@ func (db *DB) MoveMessageAndQueue(ctx context.Context, messageID int64, sourceFo
 }
 
 func (db *DB) MoveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID string) error {
-	return db.moveMessagesAndQueue(ctx, messageIDs, sourceFolderID, destinationFolderID, "")
+	_, err := db.moveMessagesAndQueue(ctx, messageIDs, sourceFolderID, destinationFolderID, "")
+	return err
 }
 
 func (db *DB) MoveMessageAndQueueForUser(ctx context.Context, messageID int64, sourceFolderID, destinationFolderID, userID string) error {
 	return db.MoveMessagesAndQueueForUser(ctx, []int64{messageID}, sourceFolderID, destinationFolderID, userID)
 }
 
+// MoveMessageAndQueueForUserOutcome moves one message and says what that
+// did to a send still waiting on it.
+func (db *DB) MoveMessageAndQueueForUserOutcome(ctx context.Context, messageID int64, sourceFolderID, destinationFolderID, userID string) (DeletedSendOutcome, error) {
+	return db.MoveMessagesAndQueueForUserOutcome(ctx, []int64{messageID}, sourceFolderID, destinationFolderID, userID)
+}
+
 func (db *DB) MoveMessagesAndQueueForUser(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) error {
+	_, err := db.MoveMessagesAndQueueForUserOutcome(ctx, messageIDs, sourceFolderID, destinationFolderID, userID)
+	return err
+}
+
+// MoveMessagesAndQueueForUserOutcome moves the messages and says what that
+// did to sends still waiting on them. Only a move into Trash calls a send
+// off; archiving and moving anywhere else keep it.
+func (db *DB) MoveMessagesAndQueueForUserOutcome(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (DeletedSendOutcome, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return fmt.Errorf("message owner is required")
+		return DeletedSendOutcome{}, fmt.Errorf("message owner is required")
 	}
 	return db.moveMessagesAndQueue(ctx, messageIDs, sourceFolderID, destinationFolderID, userID)
 }
 
-// MessageMove takes messages from one folder of an account to another.
-type MessageMove struct {
-	MessageIDs                          []int64
-	SourceFolderID, DestinationFolderID string
-}
-
-// MoveMessageGroupsAndQueueForUser makes every move or none. A message no
-// longer in its source folder is ErrMessageElsewhere.
-func (db *DB) MoveMessageGroupsAndQueueForUser(ctx context.Context, moves []MessageMove, userID string) error {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return fmt.Errorf("message owner is required")
+func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (DeletedSendOutcome, error) {
+	messageIDs = uniquePositiveInt64s(messageIDs)
+	sourceFolderID = strings.TrimSpace(sourceFolderID)
+	destinationFolderID = strings.TrimSpace(destinationFolderID)
+	if len(messageIDs) == 0 {
+		return DeletedSendOutcome{}, nil
 	}
-	return db.moveMessageGroupsAndQueue(ctx, moves, userID)
-}
-
-func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) error {
-	return db.moveMessageGroupsAndQueue(ctx, []MessageMove{{MessageIDs: messageIDs, SourceFolderID: sourceFolderID, DestinationFolderID: destinationFolderID}}, userID)
-}
-
-func (db *DB) moveMessageGroupsAndQueue(ctx context.Context, moves []MessageMove, userID string) error {
-	var groups []MessageMove
-	for _, move := range moves {
-		group := MessageMove{MessageIDs: uniquePositiveInt64s(move.MessageIDs), SourceFolderID: strings.TrimSpace(move.SourceFolderID), DestinationFolderID: strings.TrimSpace(move.DestinationFolderID)}
-		if len(group.MessageIDs) == 0 {
-			continue
-		}
-		if group.SourceFolderID == "" || group.DestinationFolderID == "" || group.SourceFolderID == group.DestinationFolderID {
-			return fmt.Errorf("different source and destination folders are required")
-		}
-		groups = append(groups, group)
-	}
-	if len(groups) == 0 {
-		return nil
+	if sourceFolderID == "" || destinationFolderID == "" || sourceFolderID == destinationFolderID {
+		return DeletedSendOutcome{}, fmt.Errorf("different source and destination folders are required")
 	}
 
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
 	defer tx.Rollback()
 
-	refreshFolders := map[string]struct{}{}
-	for _, group := range groups {
-		folders, err := moveMessagesAndQueueTx(ctx, tx, group.MessageIDs, group.SourceFolderID, group.DestinationFolderID, userID)
-		if err != nil {
-			return err
-		}
-		maps.Copy(refreshFolders, folders)
+	refreshFolders, outcome, err := moveMessagesAndQueueTx(ctx, tx, messageIDs, sourceFolderID, destinationFolderID, userID)
+	if err != nil {
+		return DeletedSendOutcome{}, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return err
+		return DeletedSendOutcome{}, err
 	}
 	for folderID := range refreshFolders {
 		_, _ = db.RefreshFolderUnreadCount(ctx, folderID)
 		_ = db.RefreshFolderThreadState(ctx, folderID)
 	}
-	return nil
+	return outcome, nil
 }
 
-func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (map[string]struct{}, error) {
-	var destinationAccountID, destinationRemoteID string
-	destinationQuery := `SELECT f.account_id, COALESCE(f.remote_id, '') FROM folders f`
+func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (map[string]struct{}, DeletedSendOutcome, error) {
+	var destinationAccountID, destinationRemoteID, destinationRole string
+	destinationQuery := "SELECT f.account_id, COALESCE(f.remote_id, ''), CASE WHEN f.shared_mailbox != '' AND f.shared_role != '' THEN f.shared_role ELSE COALESCE(f.role, '') END FROM folders f"
 	destinationArgs := []any{destinationFolderID}
 	if userID != "" {
 		destinationQuery += ` JOIN accounts a ON a.id = f.account_id`
@@ -318,11 +386,11 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		destinationQuery += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
 		destinationArgs = append(destinationArgs, userID)
 	}
-	if err := tx.QueryRowContext(ctx, destinationQuery, destinationArgs...).Scan(&destinationAccountID, &destinationRemoteID); err != nil {
-		return nil, fmt.Errorf("load destination folder: %w", err)
+	if err := tx.QueryRowContext(ctx, destinationQuery, destinationArgs...).Scan(&destinationAccountID, &destinationRemoteID, &destinationRole); err != nil {
+		return nil, DeletedSendOutcome{}, fmt.Errorf("load destination folder: %w", err)
 	}
 	if strings.TrimSpace(destinationRemoteID) == "" {
-		return nil, fmt.Errorf("destination folder has no remote identity")
+		return nil, DeletedSendOutcome{}, fmt.Errorf("destination folder has no remote identity")
 	}
 
 	refreshFolders := map[string]struct{}{sourceFolderID: {}, destinationFolderID: {}}
@@ -342,19 +410,16 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		}
 		if err := tx.QueryRowContext(ctx, messageQuery, messageArgs...).
 			Scan(&accountID, &provider, &isRead, &isStarred); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				err = fmt.Errorf("%w: %w", ErrMessageElsewhere, err)
-			}
-			return nil, fmt.Errorf("load message %d in source folder: %w", messageID, err)
+			return nil, DeletedSendOutcome{}, fmt.Errorf("load message %d in source folder: %w", messageID, err)
 		}
 		if accountID != destinationAccountID {
-			return nil, fmt.Errorf("message %d and destination folder belong to different accounts", messageID)
+			return nil, DeletedSendOutcome{}, fmt.Errorf("message %d and destination folder belong to different accounts", messageID)
 		}
 
 		providerType := messageMutationProviderType(provider)
 		if providerType == MessageMutationProviderLocal {
 			if err := moveLocalMessageTx(ctx, tx, messageID, sourceFolderID, destinationFolderID, isRead, isStarred); err != nil {
-				return nil, err
+				return nil, DeletedSendOutcome{}, err
 			}
 			continue
 		}
@@ -368,7 +433,7 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 			ORDER BY created_at LIMIT 1`, messageID, MessageMutationMove, sourceFolderID, sourceFolderID).
 			Scan(&mutationID, &remoteFolderID, &status)
 		if err != nil && err != sql.ErrNoRows {
-			return nil, err
+			return nil, DeletedSendOutcome{}, err
 		}
 		if err == sql.ErrNoRows {
 			mutationID = uuid.NewString()
@@ -381,11 +446,11 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, '', NULL, CURRENT_TIMESTAMP, ?, ?, ?, ?)`,
 				append([]any{mutationID, accountID, messageID, remoteFolderID, providerType, MessageMutationMove,
 					destinationFolderID, MessageMutationPending}, mailActionArgs(ctx)...)...); err != nil {
-				return nil, fmt.Errorf("queue move for message %d: %w", messageID, err)
+				return nil, DeletedSendOutcome{}, fmt.Errorf("queue move for message %d: %w", messageID, err)
 			}
 		} else if remoteFolderID == destinationFolderID && status != MessageMutationProcessing {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM message_mutations WHERE id = ?`, mutationID); err != nil {
-				return nil, err
+				return nil, DeletedSendOutcome{}, err
 			}
 		} else {
 			if _, err := tx.ExecContext(ctx, `
@@ -395,14 +460,14 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				    next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
 				    action_id = ?, action_kind = ?, action_source = ?, action_rule_id = ?
 				WHERE id = ?`, append(append([]any{accountID, providerType, destinationFolderID, MessageMutationPending}, mailActionArgs(ctx)...), mutationID)...); err != nil {
-				return nil, fmt.Errorf("update queued move for message %d: %w", messageID, err)
+				return nil, DeletedSendOutcome{}, fmt.Errorf("update queued move for message %d: %w", messageID, err)
 			}
 		}
 
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE message_folder_state SET is_deleted = 1, synced_at = CURRENT_TIMESTAMP
 			WHERE message_id = ? AND folder_id = ?`, messageID, sourceFolderID); err != nil {
-			return nil, fmt.Errorf("hide source folder for message %d: %w", messageID, err)
+			return nil, DeletedSendOutcome{}, fmt.Errorf("hide source folder for message %d: %w", messageID, err)
 		}
 		preserveRemoteUID := remoteFolderID == destinationFolderID
 		if _, err := tx.ExecContext(ctx, `
@@ -419,11 +484,11 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				synced_at = CURRENT_TIMESTAMP,
 				remote_message_id = COALESCE(excluded.remote_message_id, message_folder_state.remote_message_id)`,
 			messageID, destinationFolderID, isRead, isStarred, messageID, sourceFolderID, boolInt(preserveRemoteUID), boolInt(preserveRemoteUID)); err != nil {
-			return nil, fmt.Errorf("show destination folder for message %d: %w", messageID, err)
+			return nil, DeletedSendOutcome{}, fmt.Errorf("show destination folder for message %d: %w", messageID, err)
 		}
 		// The move takes the source's further copies along.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM message_folder_copies WHERE message_id = ? AND folder_id = ?`, messageID, destinationFolderID); err != nil {
-			return nil, err
+			return nil, DeletedSendOutcome{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO message_folder_copies (message_id, folder_id, remote_message_id)
@@ -431,10 +496,21 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 			WHERE message_id = ? AND folder_id = ? AND remote_message_id != COALESCE((
 				SELECT remote_message_id FROM message_folder_state WHERE message_id = ? AND folder_id = ?), '')`,
 			destinationFolderID, messageID, sourceFolderID, messageID, destinationFolderID); err != nil {
-			return nil, fmt.Errorf("carry folder copies for message %d: %w", messageID, err)
+			return nil, DeletedSendOutcome{}, fmt.Errorf("carry folder copies for message %d: %w", messageID, err)
 		}
 	}
-	return refreshFolders, nil
+	// Moving into Trash is a delete by another name, so it calls off a send
+	// still waiting on the message, in this same transaction. Archiving and
+	// moving anywhere else keep the send.
+	var outcome DeletedSendOutcome
+	if destinationRole == "trash" {
+		var err error
+		outcome, err = cancelOutgoingSendsTx(ctx, tx, messageIDs)
+		if err != nil {
+			return nil, DeletedSendOutcome{}, err
+		}
+	}
+	return refreshFolders, outcome, nil
 }
 
 func (db *DB) SetMessageReadAndQueue(ctx context.Context, messageID int64, read bool) error {
@@ -1022,8 +1098,18 @@ func (db *DB) GetMessageMutationInternal(ctx context.Context, id string) (Messag
 
 // GetMessageMutationInfoForReplay resolves the current remote identity and
 // keeps a scoped JMAP color edit tied to its queued Email ID even if the
-// folder now displays another copy.
+// folder now displays another copy. A change queued for one folder is for the
+// copy there (ForFolderCopy).
 func (db *DB) GetMessageMutationInfoForReplay(ctx context.Context, mutation MessageMutation) (*MessageMutationInfo, error) {
+	info, err := db.messageMutationInfoForReplay(ctx, mutation)
+	if info != nil && mutation.FolderID != "" && mutation.TargetFlagCopy == "" {
+		own := info.ForFolderCopy()
+		info = &own
+	}
+	return info, err
+}
+
+func (db *DB) messageMutationInfoForReplay(ctx context.Context, mutation MessageMutation) (*MessageMutationInfo, error) {
 	switch {
 	case mutation.Kind == MessageMutationMove || mutation.Kind == MessageMutationDelete:
 		return db.GetMessageMutationInfoIncludingDeletedInFolder(ctx, mutation.MessageID, mutation.FolderID)

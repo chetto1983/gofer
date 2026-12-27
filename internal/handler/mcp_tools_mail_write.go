@@ -23,7 +23,13 @@ import (
 
 type mcpMessagesIn struct {
 	MessageIDs []string `json:"message_ids" jsonschema:"message IDs from list_messages or search_messages"`
-	Thread     bool     `json:"thread,omitempty" jsonschema:"act on each message's conversation too: mark_messages on all of it, the other tools on its messages in the same folder"`
+	Thread     bool     `json:"thread,omitempty" jsonschema:"act on each message's whole conversation"`
+}
+
+type mcpDeleteIn struct {
+	mcpMessagesIn
+	Permanent bool `json:"permanent,omitempty" jsonschema:"delete for good instead of moving to Trash; needs confirm"`
+	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true to delete for good, with permanent or for messages already in Trash: it cannot be undone"`
 }
 
 type mcpMarkIn struct {
@@ -147,15 +153,35 @@ func mcpTargets(in mcpMessagesIn) ([]messageBulkTarget, error) {
 	return targets, nil
 }
 
+// mcpMessagesInTrash names the targets that deleting would remove for good
+// rather than move to Trash: those, or a part of whose conversation, are
+// already in a Trash. They are found as the delete action finds them.
+func (h *Handler) mcpMessagesInTrash(ctx context.Context, targets []messageBulkTarget) ([]string, error) {
+	var resolved []ownedMessageTarget
+	err := h.withMCPMessages(ctx, func(local *Handler) error {
+		var err error
+		resolved, err = local.resolveOwnedMessageTargets(ctx, messageBulkTargets(messageBulkRequest{Targets: targets}), "", false)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	named := map[string]bool{}
+	for _, target := range resolved {
+		if len(target.Infos) > 0 && target.Infos[0].FolderRole == "trash" && !named[target.Target.ID] {
+			named[target.Target.ID] = true
+			ids = append(ids, target.Target.ID)
+		}
+	}
+	return ids, nil
+}
+
 // mcpChange runs one of the message actions of the web app's selection bar.
 func (h *Handler) mcpChange(ctx context.Context, path string, payload messageBulkRequest) (mcpChangeOut, error) {
 	resp, err := h.mcpInvoke(ctx, mcpRequest{Path: path, JSON: payload})
 	if err != nil {
 		return mcpChangeOut{}, err
-	}
-	var refused deleteRefused
-	if resp.Status == http.StatusConflict && resp.Decode(&refused) == nil {
-		return mcpChangeOut{}, refused.err()
 	}
 	if err := resp.Err(); err != nil {
 		return mcpChangeOut{}, err
@@ -214,7 +240,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "move_messages", Title: "Move messages", Annotations: organize,
-		Description: "Move messages to another folder, of the same account or another one. A message waiting to be sent is not moved to Trash: discard_draft cancels it."},
+		Description: "Move messages to another folder, of the same account or another one. Moving to Trash calls off a send still waiting on the message; archiving and moving anywhere else keep it. The result says how many sends were canceled (sends_canceled), were already being sent (sends_sending), or were canceled but may have gone out earlier (sends_uncertain)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMoveIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -233,12 +259,12 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err := h.mcpCheckFolder(ctx, userID, strings.TrimSpace(in.FolderID)); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			out, err := h.mcpChange(ctx, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID), RefuseWaiting: true})
+			out, err := h.mcpChange(ctx, "/api/messages/move", messageBulkRequest{Targets: targets, FolderID: strings.TrimSpace(in.FolderID)})
 			return nil, out, err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "archive_messages", Title: "Archive messages", Annotations: organize,
-		Description: "Move messages to their account's Archive (or a shared mailbox's own), or back to the inbox with unarchive."},
+		Description: "Move messages to their account's Archive (or a shared mailbox's own), or back to the inbox with unarchive. A send still waiting on the message is kept."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpArchiveIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -259,7 +285,35 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	h.addMCPMailDeleteTools(server, organize, destructive)
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Delete messages", Annotations: destructive,
+		Description: "Move messages to Trash. Deleting also calls off a send still waiting on the message, and the result says how many sends were canceled (sends_canceled), were already being sent and could not be called back (sends_sending), or were canceled but may have gone out earlier (sends_uncertain). Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			targets, err := mcpTargets(in.mcpMessagesIn)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if in.Permanent && !in.Confirm {
+				return nil, mcpChangeOut{}, errors.New("deleting for good cannot be undone: ask the user, then call again with confirm: true")
+			}
+			if !in.Confirm {
+				inTrash, err := h.mcpMessagesInTrash(ctx, targets)
+				if err != nil {
+					return nil, mcpChangeOut{}, err
+				}
+				if len(inTrash) > 0 {
+					return nil, mcpChangeOut{}, fmt.Errorf("messages %s are already in Trash, so deleting them is for good and cannot be undone: ask the user, then call again with confirm: true", strings.Join(inTrash, ", "))
+				}
+			}
+			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
+			return nil, out, err
+		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "mark_spam", Title: "Mark as spam", Annotations: organize,
 		Description: "Move messages to Spam and tell the server they are spam, or with not_spam move them back to the inbox."},
@@ -483,8 +537,8 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if err != nil {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
-				if err := mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom); err != nil {
-					return nil, mcpChangeOut{}, err
+				if mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom) != nil {
+					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
 			}
 			if in.Cancel {

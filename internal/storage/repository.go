@@ -1066,6 +1066,8 @@ type SyncMessage struct {
 	// Arrived marks mail that just came in, as opposed to mail a first or
 	// catch-up sync finds. Mail rules act on it.
 	Arrived bool
+	// OriginalMessageID is the submitted ID when the server renamed the copy.
+	OriginalMessageID string
 }
 
 type ProviderSyncMessage struct {
@@ -1735,6 +1737,13 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 			var saved string
 			err := tx.QueryRowContext(ctx, `SELECT internet_message_id FROM messages WHERE account_id = ? AND internet_message_id = ?`,
 				m.AccountID, "<"+m.MessageID+">").Scan(&saved)
+			if errors.Is(err, sql.ErrNoRows) && m.IsDraft {
+				// ResetFolderUIDState drops the message but not the record of
+				// the draft's upload. An editor still open on the draft saves
+				// and discards it under that name.
+				err = tx.QueryRowContext(ctx, `SELECT draft_key FROM imap_draft_states WHERE account_id = ? AND draft_key = ?`,
+					m.AccountID, "<"+m.MessageID+">").Scan(&saved)
+			}
 			if err == nil {
 				m.MessageID = saved
 			} else if !errors.Is(err, sql.ErrNoRows) {
@@ -1746,6 +1755,17 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 		// Drafts are left out, and so is the copy Gofer saves of mail it
 		// sends, which has no UID and a Message-ID Gofer made.
 		if !m.IsDraft && m.RemoteUID != 0 {
+			// Keep the submitted ID for the send worker and the server's
+			// normalized ID for replies that refer to the renamed copy.
+			if m.OriginalMessageID != "" {
+				saved, err := renamedIMAPSentCopyTx(ctx, tx, m)
+				if err != nil {
+					return err
+				}
+				if saved != "" {
+					m.MessageID = saved
+				}
+			}
 			stored, err := imapCopyStoredTx(ctx, tx, m.AccountID, m.MessageID, m.FolderID, m.RemoteUID)
 			if err != nil {
 				return err
@@ -2959,6 +2979,41 @@ func (db *DB) ResolveLabelAliasProviderID(ctx context.Context, accountID, provid
 		return "", false, err
 	}
 	return providerID, found, nil
+}
+
+// GetKeywordLabelAliases returns the keywords an IMAP or JMAP account stores
+// its named labels under, by lowercase name. It only reads: the default names
+// are included even when the account doesn't have them saved yet.
+func (db *DB) GetKeywordLabelAliases(ctx context.Context, accountID string) (map[string]string, error) {
+	rows, err := db.Read().QueryContext(ctx, `
+		SELECT display_name, provider_id
+		FROM label_aliases
+		WHERE account_id = ? AND provider_type = ?
+		ORDER BY CASE source WHEN 'user' THEN 0 WHEN 'default' THEN 1 ELSE 2 END, provider_id`, accountID, LabelProviderKeyword)
+	if err != nil {
+		return nil, fmt.Errorf("query label aliases: %w", err)
+	}
+	defer rows.Close()
+	aliases := make(map[string]string)
+	add := func(name, keyword string) {
+		if key := strings.ToLower(strings.TrimSpace(name)); aliases[key] == "" {
+			aliases[key] = keyword
+		}
+	}
+	for rows.Next() {
+		var name, keyword string
+		if err := rows.Scan(&name, &keyword); err != nil {
+			return nil, fmt.Errorf("scan label alias: %w", err)
+		}
+		add(name, keyword)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate label aliases: %w", err)
+	}
+	for _, alias := range defaultKeywordAliases {
+		add(alias.DisplayName, alias.ProviderID)
+	}
+	return aliases, nil
 }
 
 func (db *DB) resolveLabelAliasProviderIDTx(ctx context.Context, tx *sql.Tx, accountID, providerType, displayName string) (string, bool, error) {
@@ -5136,14 +5191,19 @@ func (db *DB) GetFolderHighestUID(ctx context.Context, folderID string) (uint32,
 	return uid, err
 }
 
-// GetAccountNames returns the user's accounts with only their ID, address and
-// display name, without folders or sync settings: enough to label the rows of
-// a mail list.
+// GetAccountNames returns active accounts and just the shared folders
+// needed to label mail rows. The folders are flat, without the sidebar's
+// hierarchy, unread counts or appearance settings.
 func (db *DB) GetAccountNames(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
-		`SELECT id, provider, email_address, display_name FROM accounts
-		 WHERE user_id = ? AND COALESCE(is_deleting, 0) = 0
-		 ORDER BY id`, userID)
+		`SELECT a.id, a.provider, a.email_address, a.display_name,
+		        COALESCE(f.id, ''), COALESCE(f.shared_mailbox, ''), `+sharedMailboxNameSQL("f")+`
+		 FROM accounts a
+		 LEFT JOIN folders f ON f.account_id = a.id AND f.shared_mailbox != ''
+		   AND f.discovery_state = 'active' AND f.selectable = 1
+		   AND f.shared_role NOT IN ('root', 'namespace') AND `+sharedMailboxOnSQL("f")+`
+		 WHERE a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
+		 ORDER BY a.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query account names: %w", err)
 	}
@@ -5151,11 +5211,18 @@ func (db *DB) GetAccountNames(ctx context.Context, userID string) ([]models.Acco
 	var accounts []models.Account
 	for rows.Next() {
 		var a models.Account
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name); err != nil {
+		var folder models.Folder
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &folder.ID, &folder.SharedMailbox, &folder.SharedMailboxName); err != nil {
 			return nil, fmt.Errorf("scan account name: %w", err)
 		}
-		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
-		accounts = append(accounts, a)
+		if len(accounts) == 0 || accounts[len(accounts)-1].ID != a.ID {
+			a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
+			accounts = append(accounts, a)
+		}
+		if folder.ID != "" {
+			account := &accounts[len(accounts)-1]
+			account.Folders = append(account.Folders, folder)
+		}
 	}
 	return accounts, rows.Err()
 }
@@ -5174,7 +5241,7 @@ const DAVAccountColumns = `CASE WHEN a.provider != 'dav' THEN ''
 func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, COALESCE(a.is_deleting, 0), COALESCE(a.email_sync_enabled, 1),
-		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0),
+		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0), COALESCE(a.sync_paused, 0),
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN COALESCE(acc.enabled, 1) ELSE COALESCE(acc.enabled, 0) END AS contact_sync_enabled,
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN a.provider ELSE COALESCE(acc.provider, '') END AS contact_sync_provider,
 		        CASE WHEN EXISTS (
@@ -5198,7 +5265,7 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 		var a models.Account
 		var isDeleting, emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
 		var imapHost, authMethod, smtpHost string
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &smtpHost, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &a.SyncPaused, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &smtpHost, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
 			return nil, fmt.Errorf("scan account: %w", err)
 		}
 		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
@@ -5252,7 +5319,7 @@ func (db *DB) GetAccounts(ctx context.Context, userID string) ([]models.Account,
 func (db *DB) GetAccountsIncludingDeleting(ctx context.Context, userID string) ([]models.Account, error) {
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT a.id, a.provider, a.email_address, a.display_name, a.sender_name, a.default_identity_id, a.color, a.initials, COALESCE(a.is_deleting, 0), COALESCE(a.email_sync_enabled, 1),
-		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0),
+		        COALESCE(a.email_sync_error, ''), COALESCE(a.email_sync_error_at, ''), COALESCE(a.hidden, 0), COALESCE(a.sync_paused, 0),
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN COALESCE(acc.enabled, 1) ELSE COALESCE(acc.enabled, 0) END AS contact_sync_enabled,
 		        CASE WHEN a.provider IN ('gmail', 'outlook') THEN a.provider ELSE COALESCE(acc.provider, '') END AS contact_sync_provider,
 		        CASE WHEN EXISTS (
@@ -5276,7 +5343,7 @@ func (db *DB) GetAccountsIncludingDeleting(ctx context.Context, userID string) (
 		var a models.Account
 		var isDeleting, emailSyncEnabled, contactSyncEnabled, calendarSyncEnabled int
 		var imapHost, authMethod string
-		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
+		if err := rows.Scan(&a.ID, &a.Provider, &a.Email, &a.Name, &a.SenderName, &a.DefaultIdentityID, &a.Color, &a.Initials, &isDeleting, &emailSyncEnabled, &a.EmailSyncError, &a.EmailSyncErrorAt, &a.Hidden, &a.SyncPaused, &contactSyncEnabled, &a.ContactSyncProvider, &calendarSyncEnabled, &imapHost, &authMethod, &a.DAVService, &a.DAVLogin, &a.DAVServer); err != nil {
 			return nil, fmt.Errorf("scan account: %w", err)
 		}
 		a.Name = i18n.AccountName(ctx, a.Provider, a.Name)
@@ -6083,16 +6150,14 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT is_read FROM message_folder_state WHERE message_id = m.id LIMIT 1), 1),
 		        COALESCE((SELECT is_starred FROM message_folder_state WHERE message_id = m.id LIMIT 1), 0),
 		        COALESCE((SELECT MAX(is_draft) FROM message_folder_state WHERE message_id = m.id AND is_deleted = 0), 0),
-		        COALESCE((SELECT f.name FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        COALESCE((SELECT mfs.folder_id FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
-		        COALESCE((SELECT ` + effectiveFolderRoleSQL("f") + ` FROM message_folder_state mfs JOIN folders f ON mfs.folder_id = f.id WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), ''),
+		        CASE WHEN ` + sharedMailboxOnSQL("place") + ` THEN place.name ELSE '' END,
+		        place.id, ` + effectiveFolderRoleSQL("place") + `, place.shared_mailbox != '',
 		        m.internet_message_id, m."references", m.body_text_path,
 		        COALESCE((SELECT ` + flagColorSQL("mfs", "a.provider") + ` FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), 0)
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
-		 WHERE m.account_id = ? AND m.thread_id = ?
-		   -- As the conversation is counted: messages some folder still lists.
-		   AND EXISTS(SELECT 1 FROM message_folder_state listed WHERE listed.message_id = m.id AND listed.is_deleted = 0)`
+		 JOIN folders place ON place.id = ` + threadItemFolderSQL("m") + `
+		 WHERE m.account_id = ? AND m.thread_id = ?`
 	args := []any{accountID, threadID}
 	if userID != "" {
 		query += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
@@ -6122,7 +6187,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 			bodyTextPath  sql.NullString
 		)
 		if err := rows.Scan(&item.ID, &item.AccountID, &item.AccountColor, &item.Subject, &fromName, &fromEmail, &item.Preview,
-			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole,
+			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole, &item.InSharedMailbox,
 			&internetMsgID, &refs, &bodyTextPath, &item.FlagColor); err != nil {
 			return nil, err
 		}
@@ -6571,7 +6636,8 @@ func (db *DB) listEmailsUnfilteredFrom(ctx context.Context, fromWhere string, ar
 		SELECT b.id, b.account_id, b.account_color, b.subject, b.from_name, b.from_email,
 		       b.date_received, b.snippet, b.has_attachments, b.body_text_path, b.body_html_path,
 		       g.thread_has_attachments, b.folder_id, g.thread_is_read, g.thread_is_starred,
-		       b.thread_id, ` + listThreadCountSQL(filters, "b", "g.thread_count") + `
+		       b.thread_id, ` + listThreadCountSQL(filters, "b", "g.thread_count") + `,
+		       ` + mailboxColumnsSQL(filters.ByMessage, "b.account_id", "b.thread_id", "b.folder_id") + `
 		FROM grouped g
 		JOIN base b ON b.thread_key = g.thread_key AND b.row_key = g.row_key
 		ORDER BY b.date_received DESC, b.id DESC
@@ -6690,7 +6756,8 @@ func (db *DB) listFilteredRows(ctx context.Context, userID, folderID string, off
 		return nil, err
 	}
 	query := visible + `SELECT id, account_id, account_color, subject, from_name, from_email, date_received, snippet, has_attachments, body_text_path, body_html_path,
-			       thread_has_attachments, folder_id, thread_is_read, thread_is_starred, thread_id, thread_count
+			       thread_has_attachments, folder_id, thread_is_read, thread_is_starred, thread_id, thread_count,
+			       ` + mailboxColumnsSQL(filters.ByMessage, "visible.account_id", "visible.thread_id", "visible.folder_id") + `
 			FROM visible WHERE rn = 1` + filterSQL.outerClause + `
 			ORDER BY ` + emailOrderSQL(filters) + `
 			LIMIT ? OFFSET ?`
@@ -6750,7 +6817,7 @@ func (db *DB) scanEmailRows(ctx context.Context, rows *sql.Rows) ([]models.Email
 		if err := rows.Scan(&r.msgID, &accountID, &accountColor, &subject, &fromName, &fromEmail,
 			&dateReceived, &snippet, &hasAttach, &textPath, &htmlPath,
 			&threadHasAttach, &r.email.FolderID, &isRead, &isStarred,
-			&threadID, &threadCount); err != nil {
+			&threadID, &threadCount, &r.email.MultipleMailboxes, &r.email.InSharedMailbox); err != nil {
 			return nil, fmt.Errorf("scan email: %w", err)
 		}
 
@@ -7742,6 +7809,21 @@ func (db *DB) insertAttachments(ctx context.Context, messageID int64, atts []Att
 	defer stmt.Close()
 
 	for _, a := range atts {
+		if a.StoragePath != "" {
+			// A message whose text isn't saved is stored each time it is
+			// opened. Its files keep one row, with the same download link, and
+			// lose the ones earlier openings added.
+			var kept sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT MIN(id) FROM attachments WHERE message_id = ? AND storage_path = ?`, messageID, a.StoragePath).Scan(&kept); err != nil {
+				return fmt.Errorf("find stored attachment: %w", err)
+			}
+			if kept.Valid {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ? AND storage_path = ? AND id != ?`, messageID, a.StoragePath, kept.Int64); err != nil {
+					return fmt.Errorf("remove repeated attachment: %w", err)
+				}
+				continue
+			}
+		}
 		var inline int
 		if a.Inline {
 			inline = 1
@@ -7848,6 +7930,47 @@ func (db *DB) ReplaceAttachmentsInternal(ctx context.Context, messageID int64, a
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(atts), messageID); err != nil {
+		return fmt.Errorf("update has_attachments: %w", err)
+	}
+	if err := db.reindexMessagesSearchTx(ctx, tx, []int64{messageID}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RemoveAttachedFiles removes a message's attachments once Outlook reports
+// none. Outlook doesn't count what belongs to the body: images and other files
+// shown in it, and an invitation sent as another version of the text. Opening
+// the message stores those, and they stay for as long as the body does.
+func (db *DB) RemoveAttachedFiles(ctx context.Context, messageID int64) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	// An invitation in the body has no ID at Outlook. One with an ID was
+	// attached as a file.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE message_id = ? AND inline = 0
+		AND (content_type != 'text/calendar' OR provider_remote_id != '')`, messageID); err != nil {
+		return fmt.Errorf("delete attached files: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT filename, content_type, inline FROM attachments WHERE message_id = ?`, messageID)
+	if err != nil {
+		return fmt.Errorf("query files in the body: %w", err)
+	}
+	defer rows.Close()
+	var kept []AttachmentRow
+	for rows.Next() {
+		var a AttachmentRow
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.Inline); err != nil {
+			return fmt.Errorf("scan file in the body: %w", err)
+		}
+		kept = append(kept, a)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read files in the body: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET has_attachments = ? WHERE id = ?`, showsAttachments(kept), messageID); err != nil {
 		return fmt.Errorf("update has_attachments: %w", err)
 	}
 	if err := db.reindexMessagesSearchTx(ctx, tx, []int64{messageID}); err != nil {
@@ -8059,8 +8182,15 @@ type MessageMutationInfo struct {
 	RemoteUID       uint32
 	// FolderRole is the folder's role as it acts: a shared mailbox's
 	// folder has its role in that mailbox, so its Trash is Trash.
-	FolderRole      string
+	FolderRole string
+	// RemoteMessageID is the provider id of the message's copy in the
+	// folder or, while the provider has not named that copy, of another copy
+	// with the same content. A change to the folder's copy alone goes by
+	// CopyID instead, or it would reach the other copy.
 	RemoteMessageID string
+	// CopyID is the provider id of the copy in the folder, or "" while the
+	// provider has not named it, as with the Sent copy of mail just sent.
+	CopyID string
 	// FolderCopyIDs are further provider copies of the message in the same
 	// folder, which a change made there reaches too.
 	FolderCopyIDs []string
@@ -8073,6 +8203,21 @@ type MessageMutationInfo struct {
 	IsRead            bool
 	IsStarred         bool
 	FlagColor         keywords.FlagColor
+}
+
+// ForFolderCopy returns info for a change to the copy in its folder alone,
+// such as a delete or a move. While the provider has not named that copy,
+// RemoteMessageID is empty and the id it had, another copy's, is among
+// OtherCopyIDs, so the change waits or looks the copy up and never reaches
+// the other one. A Gmail message in several folders is one message with one
+// id, so there the id is kept.
+func (info MessageMutationInfo) ForFolderCopy() MessageMutationInfo {
+	if info.CopyID != "" || info.RemoteMessageID == "" || info.AccountProvider == MessageMutationProviderGmail {
+		return info
+	}
+	info.OtherCopyIDs = append([]string{info.RemoteMessageID}, info.OtherCopyIDs...)
+	info.RemoteMessageID = ""
+	return info
 }
 
 type ThreadMessageMutationInfo struct {
@@ -8178,7 +8323,7 @@ func (db *DB) getMessageMutationInfo(ctx context.Context, messageID int64, folde
 	var isRead, isStarred int
 
 	query := `SELECT m.account_id, a.provider, mfs.folder_id, f.remote_id, mfs.remote_uid, ` + effectiveFolderRoleSQL("f") + `,
-	                 ` + stateOrAnyProviderCopyIDSQL("mfs", "m") + `, m.internet_message_id, m.thread_id, m.provider_thread_id,
+	                 ` + stateOrAnyProviderCopyIDSQL("mfs", "m") + `, ` + providerCopyIDSQL("mfs") + `, m.internet_message_id, m.thread_id, m.provider_thread_id,
 	                 mfs.is_read, mfs.is_starred, ` + flagColorSQL("mfs", "a.provider") + `
 			  FROM messages m
 			  JOIN accounts a ON m.account_id = a.id
@@ -8205,7 +8350,7 @@ func (db *DB) getMessageMutationInfo(ctx context.Context, messageID int64, folde
 	err := db.Read().QueryRowContext(ctx,
 		query, args...,
 	).Scan(&info.AccountID, &info.AccountProvider, &info.FolderID, &info.FolderRemoteID, &remoteUID, &role,
-		&remoteMessageID, &internetMessageID, &threadID, &providerThreadID, &isRead, &isStarred, &info.FlagColor)
+		&remoteMessageID, &info.CopyID, &internetMessageID, &threadID, &providerThreadID, &isRead, &isStarred, &info.FlagColor)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -8306,7 +8451,7 @@ func (db *DB) getThreadMutationInfos(ctx context.Context, accountID, threadID, f
 	}
 
 	query := `SELECT m.id, m.account_id, a.provider, mfs.folder_id, f.remote_id, mfs.remote_uid, ` + effectiveFolderRoleSQL("f") + `,
-	                 ` + stateOrAnyProviderCopyIDSQL("mfs", "m") + `, m.internet_message_id, m.provider_thread_id,
+	                 ` + stateOrAnyProviderCopyIDSQL("mfs", "m") + `, ` + providerCopyIDSQL("mfs") + `, m.internet_message_id, m.provider_thread_id,
 	                 mfs.is_read, mfs.is_starred, ` + flagColorSQL("mfs", "a.provider") + `
 			 FROM messages m
 			 JOIN accounts a ON m.account_id = a.id
@@ -8336,7 +8481,7 @@ func (db *DB) getThreadMutationInfos(ctx context.Context, accountID, threadID, f
 		var remoteUID sql.NullInt64
 		var remoteMessageID, internetMessageID, providerThreadID sql.NullString
 		var isRead, isStarred int
-		if err := rows.Scan(&info.MessageID, &info.AccountID, &info.AccountProvider, &info.FolderID, &info.FolderRemoteID, &remoteUID, &info.FolderRole, &remoteMessageID, &internetMessageID, &providerThreadID, &isRead, &isStarred, &info.FlagColor); err != nil {
+		if err := rows.Scan(&info.MessageID, &info.AccountID, &info.AccountProvider, &info.FolderID, &info.FolderRemoteID, &remoteUID, &info.FolderRole, &remoteMessageID, &info.CopyID, &internetMessageID, &providerThreadID, &isRead, &isStarred, &info.FlagColor); err != nil {
 			return nil, err
 		}
 		if remoteUID.Valid {
@@ -8374,6 +8519,15 @@ func (db *DB) SetMessageProviderMessageID(ctx context.Context, messageID int64, 
 			SELECT COUNT(DISTINCT copies.remote_message_id) FROM message_folder_state copies
 			WHERE copies.message_id = message_folder_state.message_id AND COALESCE(copies.remote_message_id, '') != ''
 		) = 1)`, providerMessageID, messageID)
+	return err
+}
+
+// SetFolderCopyProviderID records the provider id found for the copy of a
+// message in one folder. Its copies in other folders keep theirs, and so does
+// this one when it already has an id.
+func (db *DB) SetFolderCopyProviderID(ctx context.Context, messageID int64, folderID, providerMessageID string) error {
+	_, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET remote_message_id = ? WHERE message_id = ? AND folder_id = ? AND COALESCE(remote_message_id, '') = ''`,
+		strings.TrimSpace(providerMessageID), messageID, folderID)
 	return err
 }
 
@@ -8918,8 +9072,19 @@ func (db *DB) SetUISettings(ctx context.Context, userID string, settings map[str
 	return db.SetSetting(ctx, userID, "ui_settings", string(val))
 }
 
+// MaxUISettingsBytes is the most one person's UI settings may take, as stored.
+// It leaves plenty of room for a full list of Custom themes and columns and
+// collapsed folders of their own for many hundreds of folders.
+const MaxUISettingsBytes = 1 << 20
+
+// ErrUISettingsTooLarge is a change that would take someone's UI settings over
+// MaxUISettingsBytes. Every page loads them, so they can't grow without end.
+var ErrUISettingsTooLarge = errors.New("the settings are too large to save")
+
 // MergeUISettings serializes partial updates in the writer transaction so
 // simultaneous requests cannot overwrite each other's unrelated preferences.
+// One that would make the settings too large is ErrUISettingsTooLarge and
+// changes nothing.
 func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[string]string) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -8961,6 +9126,10 @@ func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[st
 	payload, err := json.Marshal(current)
 	if err != nil {
 		return err
+	}
+	// Settings already over the limit can still be made smaller.
+	if len(payload) > MaxUISettingsBytes && len(payload) >= len(value) {
+		return ErrUISettingsTooLarge
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO app_settings (key, user_id, value, updated_at) VALUES ('ui_settings', ?, ?, CURRENT_TIMESTAMP)`, userID, string(payload)); err != nil {
 		return err
@@ -9315,6 +9484,7 @@ func defaultUISettings() map[string]string {
 		"subject_threading_late_replies":    "true",
 		"thread_order":                      "newest",
 		"email_body_style":                  "theme",
+		"remote_images":                     "ask",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
 		"translation_target_language":       "auto",
@@ -9330,7 +9500,7 @@ func defaultUISettings() map[string]string {
 		"mail_card_account_marker":          "true",
 		"mail_card_actions_on_hover":        "true",
 		"mail_table_columns":                "accountMarker,starred,flagColor,attachment,thread,from,to,subject,date",
-		"mail_table_column_widths":          "0.8,0.8,0.8,0.8,1,3,3,5,2",
+		"mail_table_column_widths":          "0.8,2,0.8,0.8,0.8,1,3,3,5,2",
 		"sidebar_account_collapsed":         "{}",
 		"sidebar_folder_collapsed":          "{}",
 		"sidebar_tag_group_collapsed":       "{}",
@@ -9508,6 +9678,27 @@ func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedU
 	return int(removed), nil
 }
 
+// keptOnUIDResetSQL matches the rows of message_folder_state that stay when
+// the server renumbers their folder: a move into the folder or a permanent
+// delete that still has to reach the server, and a message whose send isn't
+// finished. Dropping that last one would take the message away from its send,
+// which would then go out at its time without showing in Scheduled, where it
+// can be canceled.
+const keptOnUIDResetSQL = `(EXISTS (
+			SELECT 1 FROM message_mutations mm
+			WHERE mm.message_id = message_folder_state.message_id
+			  AND ((mm.kind = 'move' AND mm.destination_folder_id = message_folder_state.folder_id)
+			    OR (mm.kind = 'delete' AND mm.folder_id = message_folder_state.folder_id))
+		) OR (message_folder_state.is_deleted = 0 AND EXISTS (
+			SELECT 1 FROM outgoing_sends os
+			WHERE os.message_id = message_folder_state.message_id
+			  AND os.status IN ('pending', 'sending', 'failed', 'ambiguous')
+		)))`
+
+// ResetFolderUIDState starts a folder over after its UIDVALIDITY changed: the
+// UIDs stored for it no longer name the same messages, so its messages are
+// dropped and the next sync fetches them again. The rows keptOnUIDResetSQL
+// describes stay without a UID, and that sync gives them their new one.
 func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValidity uint32) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9525,35 +9716,34 @@ func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValid
 
 	_, err = tx.ExecContext(ctx, `
 		DELETE FROM message_folder_state
-		WHERE folder_id = ?
-		  AND NOT EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		  )`, folderID, folderID, folderID)
+		WHERE folder_id = ? AND NOT `+keptOnUIDResetSQL, folderID)
 	if err != nil {
 		return fmt.Errorf("delete states: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE message_folder_state SET remote_uid = NULL, remote_keywords = NULL, synced_at = CURRENT_TIMESTAMP
-		WHERE folder_id = ? AND EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		)`, folderID, folderID, folderID); err != nil {
-		return fmt.Errorf("reset pending location mutation UIDs: %w", err)
+		WHERE folder_id = ?`, folderID); err != nil {
+		return fmt.Errorf("reset kept message UIDs: %w", err)
 	}
 
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM folder_thread_state WHERE folder_id = ?`, folderID)
-	if err != nil {
-		return fmt.Errorf("delete thread states: %w", err)
+	// A draft saved in Gofer keeps its server copy's UID apart from the
+	// folder. Forgetting it here lets the next save or discard remove the copy
+	// under the UID the sync finds.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE imap_draft_states SET remote_uid = 0, uid_validity = 0, updated_at = CURRENT_TIMESTAMP
+		WHERE folder_id = ? AND uid_validity != ?`, folderID, uidValidity); err != nil {
+		return fmt.Errorf("reset draft copy UIDs: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,
 		`DELETE FROM messages WHERE id NOT IN (SELECT message_id FROM message_folder_state)`)
 	if err != nil {
 		return fmt.Errorf("cleanup orphaned: %w", err)
+	}
+
+	// The kept messages stay in the folder's list.
+	if err := rebuildFolderThreadStateTx(ctx, tx, folderID); err != nil {
+		return fmt.Errorf("rebuild thread states: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,
@@ -9729,6 +9919,63 @@ func (db *DB) GetMessageAllFolderStates(ctx context.Context, messageID int64) ([
 	return results, nil
 }
 
+// RemoteImagesSetting is the setting that says whether a message's remote
+// content shows without asking: RemoteImagesAlways, or anything else to ask
+// first.
+const (
+	RemoteImagesSetting = "remote_images"
+	RemoteImagesAsk     = "ask"
+	RemoteImagesAlways  = "always"
+)
+
+// ShowsRemoteContentForUser reports whether a message's remote content shows
+// without asking. What the user chose for the message comes first, then for
+// its sender, and then the setting for all mail. The setting leaves out mail
+// in Spam, and mail that names no sender, who couldn't be blocked again.
+func (db *DB) ShowsRemoteContentForUser(ctx context.Context, messageID int64, userID string) bool {
+	if db.IsRemoteContentAllowedForMessageForUser(ctx, messageID, userID) {
+		return true
+	}
+	sender, err := db.GetMessageSenderEmailForUser(ctx, messageID, userID)
+	if err != nil || strings.TrimSpace(sender) == "" {
+		return false
+	}
+	if db.IsRemoteContentAllowedForSenderForUser(ctx, sender, userID) {
+		return true
+	}
+	if db.getStoredUISettings(ctx, userID)[RemoteImagesSetting] != RemoteImagesAlways {
+		return false
+	}
+	if choice, err := db.remoteContentSenderChoice(ctx, sender, userID); err != nil || choice != "" {
+		return false
+	}
+	var inSpam int
+	err = db.Read().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM message_folder_state mfs
+			JOIN folders f ON f.id = mfs.folder_id
+			WHERE mfs.message_id = ? AND COALESCE(mfs.is_deleted, 0) = 0 AND f.role IN ('spam', 'junk')
+		)`, messageID).Scan(&inSpam)
+	return err == nil && inSpam == 0
+}
+
+// remoteContentSenderChoice is RemoteContentSenderAllowed,
+// RemoteContentSenderBlocked, or "" for a sender without a choice.
+func (db *DB) remoteContentSenderChoice(ctx context.Context, email, userID string) (string, error) {
+	var choice string
+	err := db.Read().QueryRowContext(ctx,
+		`SELECT value FROM app_settings WHERE user_id = ? AND key = ?`,
+		userID, remoteContentSenderSettingKey(email),
+	).Scan(&choice)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return choice, err
+}
+
+// IsRemoteContentAllowedForSenderForUser reports whether the user chose to
+// always show the remote content of this sender's mail.
 func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email, userID string) bool {
 	email = strings.ToLower(strings.TrimSpace(email))
 	userID = strings.TrimSpace(userID)
@@ -9736,23 +9983,16 @@ func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email,
 		return false
 	}
 
-	var allowed int
-	err := db.Read().QueryRowContext(ctx,
-		`SELECT EXISTS(
-			SELECT 1
-			FROM app_settings
-			WHERE user_id = ? AND key = ? AND value = '1'
-		)`,
-		userID, remoteContentSenderSettingKey(email),
-	).Scan(&allowed)
-	if err == nil && allowed == 1 {
-		return true
+	choice, err := db.remoteContentSenderChoice(ctx, email, userID)
+	if err == nil && choice != "" {
+		return choice == RemoteContentSenderAllowed
 	}
 
 	// Legacy sender approvals predate user ownership. Preserve them only while
 	// the installation has a single account owner, and only for the owner with
 	// an approved message from this sender. Multi-user installations must
 	// re-approve the sender to create the per-user marker above.
+	var allowed int
 	err = db.Read().QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1
@@ -9777,7 +10017,7 @@ func (db *DB) IsRemoteContentAllowedForSenderForUser(ctx context.Context, email,
 
 func remoteContentSenderSettingKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return "remote_content_sender_allow_" + hex.EncodeToString(sum[:])
+	return RemoteContentSenderSettingPrefix + hex.EncodeToString(sum[:])
 }
 
 func (db *DB) IsRemoteContentAllowedForMessageForUser(ctx context.Context, messageID int64, userID string) bool {
@@ -9881,6 +10121,62 @@ func (db *DB) AllowRemoteContentForSenderFromMessageForUser(ctx context.Context,
 				value = excluded.value,
 				updated_at = CURRENT_TIMESTAMP`,
 			userID, remoteContentSenderSettingKey(senderEmail),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// BlockRemoteContentForSenderFromMessageForUser makes the mail of a message's
+// sender ask before it shows remote content, also with the setting that shows
+// it for all mail. It takes back what the user allowed before, for the sender
+// and for any of their messages. An unknown message is sql.ErrNoRows.
+func (db *DB) BlockRemoteContentForSenderFromMessageForUser(ctx context.Context, messageID int64, userID string) error {
+	userID = strings.TrimSpace(userID)
+	if messageID <= 0 || userID == "" {
+		return sql.ErrNoRows
+	}
+
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var senderEmail string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT LOWER(TRIM(COALESCE(m.from_email, '')))
+		FROM messages m
+		JOIN accounts a ON a.id = m.account_id
+		WHERE m.id = ? AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`,
+		messageID, userID,
+	).Scan(&senderEmail); err != nil {
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM remote_content_messages WHERE message_id = ?`, messageID); err != nil {
+		return err
+	}
+	if senderEmail != "" {
+		// The few allowed messages are read first, not all of the mail.
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM remote_content_messages WHERE message_id IN (
+				SELECT rcm.message_id
+				FROM remote_content_messages rcm
+				CROSS JOIN messages m ON m.id = rcm.message_id
+				JOIN accounts a ON a.id = m.account_id
+				WHERE a.user_id = ? AND LOWER(TRIM(COALESCE(m.from_email, ''))) = ?
+			)`, userID, senderEmail); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO app_settings (user_id, key, value, updated_at)
+			VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+			ON CONFLICT(user_id, key) DO UPDATE SET
+				value = excluded.value,
+				updated_at = CURRENT_TIMESTAMP`,
+			userID, remoteContentSenderSettingKey(senderEmail), RemoteContentSenderBlocked,
 		); err != nil {
 			return err
 		}

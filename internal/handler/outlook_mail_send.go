@@ -25,34 +25,37 @@ type outlookGraphDraftResponse struct {
 	InternetMessageID string `json:"internetMessageId"`
 }
 
-func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) error {
+// saveOutlookGraphDraft saves a draft to Outlook in place of the copy saved
+// before, and records and returns the new copy's ID.
+func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, localMessageID int64, msg *message.OutgoingMessage) (string, error) {
 	if h.mailCredentials() == nil {
-		return fmt.Errorf("microsoft oauth not configured")
+		return "", fmt.Errorf("microsoft oauth not configured")
 	}
 	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID); err == nil && existing != nil {
 		if providerID := strings.TrimSpace(existing.ProviderMessageID); providerID != "" {
 			if err := h.deleteOutlookGraphMessage(ctx, token, providerID); err != nil && !outlookAPIStatus(err, http.StatusNotFound) {
-				return err
+				return "", err
 			}
 		}
 	}
 
 	raw, err := message.BuildMIMEMessageForGraph(msg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var created outlookGraphDraftResponse
 	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+"/me/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
-		return err
+		return "", err
 	}
-	if strings.TrimSpace(created.ID) == "" {
-		return fmt.Errorf("graph draft response missing id")
+	providerID := strings.TrimSpace(created.ID)
+	if providerID == "" {
+		return "", fmt.Errorf("graph draft response missing id")
 	}
-	return h.db.SetMessageProviderMessageID(ctx, localMessageID, strings.TrimSpace(created.ID))
+	return providerID, h.db.SetMessageProviderMessageID(ctx, localMessageID, providerID)
 }
 
 func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.AccountConfig, msg *message.OutgoingMessage, draftID string) (bool, string, string) {
@@ -106,27 +109,27 @@ func (h *Handler) sendOutlookGraphRaw(ctx context.Context, cfg *models.AccountCo
 	return token, nil
 }
 
+// cacheOutlookSentMessageID ties the Sent copy of a message just sent to the
+// one Outlook filed. When Outlook only shows the received copy of mail sent
+// to oneself yet, the next sync of Sent does it instead.
 func (h *Handler) cacheOutlookSentMessageID(ctx context.Context, accountID string, msg *message.OutgoingMessage, token string) {
+	sentFolderID, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
+	if err != nil || sentFolderID == "" {
+		return
+	}
 	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
 	if err != nil || localID == 0 {
 		return
 	}
-	info := storageMessageMutationInfo(accountID, msg.MessageID)
-	providerID, err := h.resolveOutlookMessageID(ctx, token, localID, info)
-	if err != nil {
-		log.Printf("outlook sent reconcile account=%s message=%d: %v", accountID, localID, err)
-		return
-	}
-	if providerID != "" {
-		_ = h.db.SetMessageProviderMessageID(ctx, localID, providerID)
-	}
-}
-
-func storageMessageMutationInfo(accountID, internetMessageID string) storage.MessageMutationInfo {
-	return storage.MessageMutationInfo{
+	info := storage.MessageMutationInfo{
 		AccountID:         accountID,
 		AccountProvider:   providers.ProviderOutlook,
-		InternetMessageID: internetMessageID,
+		FolderID:          sentFolderID,
+		InternetMessageID: msg.MessageID,
+	}
+	// It saves the id when the copy found is the one in Sent.
+	if _, err := h.resolveOutlookMessageID(ctx, token, localID, info); err != nil {
+		log.Printf("outlook sent reconcile account=%s message=%d: %v", accountID, localID, err)
 	}
 }
 

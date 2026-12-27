@@ -43,7 +43,8 @@ func TestEveryPageHeadLoadsI18nScriptsBeforeAnyScript(t *testing.T) {
 		for _, head := range parts[1:] {
 			heads[file]++
 			head, _, _ = strings.Cut(head, "</head>")
-			if first := headScriptPattern.FindString(head); first != "@I18nScripts()" {
+			// A page without scripts, such as leaving_page.templ, needs none.
+			if first := headScriptPattern.FindString(head); first != "" && first != "@I18nScripts()" {
 				t.Errorf("%s: a page head's first script is %q, not @I18nScripts()", file, first)
 			}
 		}

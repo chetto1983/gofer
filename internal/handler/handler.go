@@ -632,6 +632,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/edit", h.handleGetEditAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/edit", h.handleUpdateAccount)
 	mux.HandleFunc("POST /api/accounts/{id}/services", h.handleUpdateAccountService)
+	mux.HandleFunc("POST /api/accounts/{id}/sync-paused", h.handleAccountSyncPaused)
 	mux.HandleFunc("POST /api/accounts/{id}/color", h.handleUpdateAccountColor)
 	mux.HandleFunc("GET /api/accounts/proxy-choice", h.handleAccountProxyChoice)
 	mux.HandleFunc("GET /api/accounts/proxy-dialog", h.handleAccountProxyAddDialog)
@@ -828,6 +829,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/messages/{id}/refetch", h.handleRefetchBody)
 	mux.HandleFunc("POST /api/messages/{id}/translate", h.handleTranslateMessage)
 	mux.HandleFunc("POST /api/remote-content/{id}/allow", h.handleAllowRemoteContent)
+	mux.HandleFunc("POST /api/remote-content/{id}/block-sender", h.handleBlockRemoteSender)
 	mux.HandleFunc("GET /api/remote-assets/{messageID}/{filename}", h.handleRemoteAsset)
 	mux.HandleFunc("GET /api/provider-avatar", h.handleProviderAvatarImage)
 	mux.HandleFunc("GET /api/avatars/{hash}", h.handleAvatarImage)
@@ -1130,7 +1132,9 @@ func (h *Handler) threadScope(ctx context.Context, accountID, threadID string, m
 }
 
 // handleLabelsDialog lists the labels of the emails' accounts for the Labels
-// dialog, each marked as on all, some or none of the emails.
+// dialog, each marked as on all, some or none of the emails. The labels of the
+// user's other accounts follow when these emails can have them too: choosing
+// one creates it in the email's account.
 func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 	payload, err := decodeMessageBulkRequest(r)
 	if err != nil {
@@ -1176,16 +1180,32 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
+		fits, err := labelFitsTargets(ctx, h.db, targets)
+		if err != nil {
+			return nil, err
+		}
+		// The emails' own accounts go first, so a label several accounts have
+		// keeps the spelling it has there.
+		slices.SortStableFunc(accounts, func(a, b models.Account) int {
+			switch {
+			case accountIDs[a.ID] == accountIDs[b.ID]:
+				return 0
+			case accountIDs[a.ID]:
+				return -1
+			}
+			return 1
+		})
 		var options []views.MailLabelOption
 		seen := make(map[string]bool)
 		for _, account := range accounts {
-			if !accountIDs[account.ID] {
+			own := accountIDs[account.ID]
+			if !own && (account.IsDeleting || !account.EmailSyncEnabled) {
 				continue
 			}
 			for _, label := range account.Labels {
 				name := strings.TrimSpace(label.Name)
 				key := strings.ToLower(name)
-				if name == "" || seen[key] {
+				if name == "" || seen[key] || (!own && !fits(name)) {
 					continue
 				}
 				seen[key] = true
@@ -1202,7 +1222,12 @@ func (h *Handler) handleLabelsDialog(w http.ResponseWriter, r *http.Request) {
 		slices.SortFunc(options, func(a, b views.MailLabelOption) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
-		return views.MailLabelsDialog(options, colorOptions, mixedProviders), nil
+		// The same mail handleArchiveMessages leaves where it is.
+		archivable := slices.ContainsFunc(targets, func(target ownedMessageTarget) bool {
+			role := target.Infos[0].FolderRole
+			return role != "archive" && role != "trash"
+		})
+		return views.MailLabelsDialog(options, colorOptions, mixedProviders, archivable), nil
 	})
 }
 
@@ -1559,7 +1584,7 @@ func (h *Handler) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 			"contact_sync_queued": syncQueued,
 			"refresh_detail":      previous != nil,
 			"avatar_hash":         saved.AvatarHash,
-			"avatar_url":          saved.AvatarURL,
+			"avatar_url":          views.ContactAvatarRenderURL(saved.AvatarURL),
 		}
 		if setupRequired {
 			response["contact_sync_setup_url"] = "/api/contacts/" + url.PathEscape(saved.ID) + "/sync-setup"
@@ -2010,11 +2035,33 @@ func (h *Handler) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 // with the frame's last height and settles on it, so switching the message's
 // colors doesn't add one either.
 func emailResizeScript(emailID string) []byte {
-	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight,g=f-end,h=end+16;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
+	return []byte(fmt.Sprintf(`<script>(function(){var id=%q,requestId=new URLSearchParams(window.location.search).get('body_request'),last=-1,sent=-1,pf=-1,pg=0,hold=null;parent.postMessage({type:'emailBodyReady',emailId:id,requestId:requestId},'*');function r(){var b=document.body;if(!b)return;var rg=document.createRange();rg.selectNodeContents(b);var cs=getComputedStyle(b);var end=Math.ceil(rg.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0));var w=window.innerWidth,f=window.innerHeight;var viewport=document.compatMode==="BackCompat"?b:document.documentElement;var ch=viewport.clientHeight;var scrollbar=ch>0?Math.max(0,f-ch):0;var g=f-end,h=end+16+scrollbar;if(!isFinite(w)||w<=0||!isFinite(f)||f<=0||!isFinite(h)||h<=0)return;if(pf>0&&f-pf>1&&Math.abs(g-pg)<=1){hold=g;h=pf}else if(hold!==null&&Math.abs(g-hold)>1)hold=null;else if(hold!==null&&h>sent)h=sent;pf=f;pg=g;var k=h+'x'+w;if(k===last)return;last=k;sent=h;parent.postMessage({type:'emailBodyResize',emailId:id,requestId:requestId,height:h,width:w},'*')}requestAnimationFrame(function(){requestAnimationFrame(r)});window.addEventListener('load',r);window.addEventListener('resize',r);window.addEventListener('pageshow',function(e){if(e.persisted){last=-1;r()}});document.addEventListener('visibilitychange',function(){if(!document.hidden){last=-1;r()}});document.querySelectorAll('img').forEach(function(i){i.onload=r});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(r);if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){setTimeout(r,0)}).observe(document.body,{childList:true,subtree:true,attributes:true})}if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){r()});ro.observe(document.documentElement);ro.observe(document.body)}setTimeout(r,300)})();</script>`, emailID))
 }
 
 func remoteImagesDetectScript(emailID string) []byte {
 	return []byte(fmt.Sprintf(`<script>(function(){var id=%q;if(document.querySelector('[data-remote-src],[data-gofer-remote]')){parent.postMessage({type:'remoteContentBlocked',emailId:id},'*')}})();</script>`, emailID))
+}
+
+// remoteContentShownScript tells the page that the message shows its remote
+// content without asking, so its menu offers to block the sender.
+func remoteContentShownScript(emailID string) []byte {
+	return []byte(fmt.Sprintf(`<script>parent.postMessage({type:'remoteContentShown',emailId:%q},'*')</script>`, emailID))
+}
+
+// bodyRemoteContent shows or hides the remote content of a message's body,
+// and returns the script that tells the page about it, nil when there is
+// nothing to tell. shown is whether the content shows now, and always whether
+// it does so without asking.
+func (h *Handler) bodyRemoteContent(ctx context.Context, body []byte, owner string, messageID int64, shown, always bool) ([]byte, []byte) {
+	id := strconv.FormatInt(messageID, 10)
+	if !shown {
+		return message.HideSavedRemoteContent(body), remoteImagesDetectScript(id)
+	}
+	var script []byte
+	if always && message.HasRemoteContent(body) {
+		script = remoteContentShownScript(id)
+	}
+	return message.RestoreRemoteContent(body, h.remoteContentLinks(ctx, owner, messageID)), script
 }
 
 // emailExternalLinksScript opens links, and image map areas, in a new tab: a
@@ -2061,6 +2108,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	// that never reports its height.
 	var fetchErr error
 	var fetchAccountID string
+	// Set once the message itself was obtained, so that text that can't be
+	// read is not blamed on the download.
+	var parsedNow bool
 	if msgID > 0 && !h.db.IsBodyFetchedInternal(ctx, msgID) {
 		info, err := h.db.GetMessageFetchInfoForUser(ctx, msgID, userID)
 		if err == nil && info != nil {
@@ -2074,10 +2124,16 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				fetchErr = err
 			} else if parsed != nil {
+				parsedNow = true
 				if original {
 					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
 					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
+				}
+				if body == nil && parsed.Unreadable() == nil {
+					// A message without text, such as one that is only a file,
+					// opens empty.
+					body = []byte{}
 				}
 				h.persistParsedBodyAsync(msgID, info.AccountID, parsed)
 			}
@@ -2096,6 +2152,8 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case fetchErr != nil:
 				err = fetchErr
+			case err == nil && parsedNow:
+				err = errMessageBodyUnreadable
 			case err == nil:
 				err = errors.New("message body is not saved yet")
 			}
@@ -2104,30 +2162,17 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !loadRemote && msgID > 0 {
-		if h.db.IsRemoteContentAllowedForMessageForUser(ctx, msgID, userID) {
-			loadRemote = true
-		} else {
-			senderEmail, _ := h.db.GetMessageSenderEmailForUser(ctx, msgID, userID)
-			if senderEmail != "" && h.db.IsRemoteContentAllowedForSenderForUser(ctx, senderEmail, userID) {
-				loadRemote = true
-			}
-		}
-	}
+	alwaysRemote := h.db.ShowsRemoteContentForUser(ctx, msgID, userID)
 
 	h.messageOpened(ctx, userID, msgID)
 
-	if loadRemote {
-		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), userID, msgID))
-	}
+	body, remoteScript := h.bodyRemoteContent(ctx, body, userID, msgID, loadRemote || alwaysRemote, alwaysRemote)
 	body = message.MarkThreadQuote(body, threadQuoteSources(ctx, h.db, emailID, userID))
 	body = h.signMessageFileLinks(r.Context(), body, userID, msgID)
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	if !loadRemote {
-		doc = append(doc, scriptWithNonce(remoteImagesDetectScript(emailID), nonce)...)
-	}
+	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
 	if emailBodyPrinting(r) {
 		doc = h.printBodyDocument(ctx, w, userID, emailID, doc, nonce)
 	}
@@ -2315,12 +2360,26 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		lower = strings.ToLower(s)
 	}
 	isDark := theme == "dark"
-	// Narrow frames use their own scrollable viewport. Place this after
-	// the sender's styles so their page overflow does not clip the message.
-	injection := nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
+	// Mobile uses a bounded iframe. Desktop measures its content height.
+	overflowY := "hidden"
 	if textSize == narrowEmailBodyTextSize {
-		injection = "<style>@media screen{html{overflow:auto!important}body{overflow:visible!important}}</style>" + injection
+		overflowY = "auto"
 	}
+	layout := `html{overflow-x:auto!important;overflow-y:` + overflowY + `!important}body{overflow:visible!important}`
+	if !original {
+		// Tables and pictures wider than the pane shrink to it, less the 8px a
+		// message has on each side. The limit is the pane, not the parent: a
+		// percentage would also count toward column widths and squeeze a
+		// picture beside long text, in panes with room for both. Whatever
+		// can't shrink scrolls sideways.
+		layout += `
+:where(table[width]:not([width$="%"])){max-width:calc(100vw - 16px)}
+:where(img[width]:not([height])){max-width:calc(100vw - 16px)}
+:where(img[data-remote-src][alt]){max-width:100%;white-space:normal;overflow-wrap:anywhere}
+`
+	}
+	injection := "<style>@media screen{" + layout + "}</style>" +
+		nonced(emailExternalLinksScript()) + nonced(emailQuoteScript(ctx)) + nonced(resizeScript)
 
 	if original {
 		if strings.Contains(lower, "<html") {
@@ -2501,7 +2560,9 @@ func (h *Handler) storeParsedBody(ctx context.Context, parsed *fetchedBody, msgI
 	}
 
 	var textPath, htmlPath, originalHTMLPath string
-	if parsed.TextBody != "" {
+	// A message without text is saved with an empty one, so that opening it
+	// again doesn't download it again.
+	if parsed.TextBody != "" || (len(parsed.HTMLBody) == 0 && parsed.Unreadable() == nil) {
 		p, err := h.blobStore.StoreBodyText(ctx, accountID, msgID, []byte(parsed.TextBody))
 		if err == nil {
 			textPath = p
@@ -3307,16 +3368,26 @@ func (h *Handler) handleThreadSubItems(w http.ResponseWriter, r *http.Request) {
 		if len(items) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		if err := h.nameThreadItemsElsewhere(ctx, userID, r.URL.Query().Get("folder"), items); err != nil {
-			return nil, err
-		}
-		settings := h.db.GetUISettings(ctx, userID)
-		// Expanded in the list, a conversation keeps the reading pane's order.
-		if views.ThreadNewestFirst(settings) {
-			slices.Reverse(items)
-		}
-		return views.MailListThreadSubItems(items, settings["sender_display"]), nil
+		return h.mailListThreadSubItems(ctx, userID, r.URL.Query().Get("folder"), items)
 	})
+}
+
+// mailListThreadSubItems labels each expanded message by its own mailbox
+// and folder, in the reading pane's order. Search supplies only the items
+// and folders within its scope.
+func (h *Handler) mailListThreadSubItems(ctx context.Context, userID, folderID string, items []models.ThreadItem) (templ.Component, error) {
+	if err := h.nameThreadItemsElsewhere(ctx, userID, folderID, items); err != nil {
+		return nil, err
+	}
+	accounts, err := h.db.GetAccountNames(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	settings := h.db.GetUISettings(ctx, userID)
+	if views.ThreadNewestFirst(settings) {
+		slices.Reverse(items)
+	}
+	return views.MailListThreadSubItems(accounts, items, settings["sender_display"]), nil
 }
 
 // nameThreadItemsElsewhere names, on each message of an expanded
@@ -3612,14 +3683,8 @@ func (h *Handler) handleUpdateAccountService(w http.ResponseWriter, r *http.Requ
 			http.Error(w, i18n.T(r.Context(), "server.error.could_not_update_contact_sync"), http.StatusInternalServerError)
 			return
 		}
-		if enabled {
-			go func() {
-				bg, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				if _, err := h.SyncContactAccount(bg, accountID); err != nil && !errors.Is(err, errContactSyncAlreadyRunning) {
-					log.Printf("contacts sync %s after service enable: %v", accountID, err)
-				}
-			}()
+		if enabled && !h.accountSyncPaused(ctx, accountID) {
+			h.syncContactsInBackground(accountID)
 		}
 	case "calendar":
 		if enabled {
@@ -4260,6 +4325,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			http.Error(w, i18n.T(r.Context(), "server.error.user_settings_unavailable"), http.StatusServiceUnavailable)
 			return
 		}
+		if !managementSurface {
+			data.RemoteImages = views.RemoteImagesSetting(uiSettings)
+		}
 		var page bytes.Buffer
 		if managementSurface {
 			err = views.AdminAccountShell(uiSettings, views.PasswordSecurityVerification(data)).Render(ctx, &page)
@@ -4503,6 +4571,9 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		http.Error(w, i18n.T(r.Context(), "server.error.user_settings_unavailable"), http.StatusServiceUnavailable)
 		return
 	}
+	if !managementSurface {
+		data.RemoteImages = views.RemoteImagesSetting(uiSettings)
+	}
 	var page bytes.Buffer
 	if managementSurface {
 		err = views.AdminAccountShell(uiSettings, views.PasswordSecuritySettings(data)).Render(ctx, &page)
@@ -4578,6 +4649,7 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 		status.Provider = account.Provider
 		status.Color = account.Color
 		status.Initials = account.Initials
+		status.Paused = account.SyncPaused
 
 		var ranks map[string]int
 		// Outlook's IMAP IDLE folders are watched over IMAP too, with the same
@@ -4607,7 +4679,8 @@ func (h *Handler) buildSyncSettings(ctx context.Context, accounts []models.Accou
 
 			configuredIDLE := idleFolderIDs[f.ID]
 			runtime, hasRuntime := idleRuntime[f.ID]
-			if h.userIdleStatuses != nil && configuredIDLE && !hasRuntime {
+			// A paused account watches no folder, and nothing is wrong with it.
+			if h.userIdleStatuses != nil && configuredIDLE && !hasRuntime && !account.SyncPaused {
 				runtime.Reason = i18n.T(ctx, "server.msg.real_time_notifications_are_unavailable_periodic_polling")
 				hasRuntime = true
 			}
@@ -4779,7 +4852,14 @@ func (h *Handler) handleGetUISettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	var updates map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
+	// The page sends all of someone's settings each time, so a request may be
+	// as large as what is stored.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, storage.MaxUISettingsBytes)).Decode(&updates); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
 		return
 	}
@@ -4793,7 +4873,10 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {
 		return db.MergeUISettings(r.Context(), userID, updates)
-	}); err != nil {
+	}); errors.Is(err, storage.ErrUISettingsTooLarge) {
+		http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+		return
+	} else if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.save_failed"), http.StatusInternalServerError)
 		return
 	}
@@ -5404,7 +5487,7 @@ func (h *Handler) handleAllowRemoteContent(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_body"), http.StatusBadRequest)
 		return
 	}
@@ -5538,6 +5621,9 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
 		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
+		// Some image servers refuse requests that only carry the Go library's
+		// own name.
+		req.Header.Set("User-Agent", "Gofer")
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
@@ -5910,6 +5996,14 @@ func (h *Handler) handleSyncMail(w http.ResponseWriter, r *http.Request) {
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an email account before syncing mail.")
 		return
 	}
+	if accountIDs, err = accountsNotPaused(ctx, h.db, userID, accountIDs); err != nil {
+		htmlStatus(w, r, http.StatusInternalServerError, "Could not find email-sync accounts.")
+		return
+	}
+	if len(accountIDs) == 0 {
+		nothingSyncedPaused(w, r)
+		return
+	}
 
 	runID, started := h.syncer.SyncAccounts(context.Background(), userID, accountIDs)
 	if !started {
@@ -6251,20 +6345,21 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		Attachments: outgoingAttachments,
 	}
 	sender.apply(providerDraft)
+	var copyID string
 	switch strings.TrimSpace(account.Provider) {
 	case providers.ProviderOutlook:
-		if err := h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveOutlookGraphDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("outlook draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Outlook draft"}
 		}
 	case providers.ProviderJMAP:
-		if err := h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
+		if copyID, err = h.saveJMAPDraft(ctx, accountID, msgID, providerDraft); err != nil {
 			log.Printf("jmap draft save account=%s message=%d: %v", accountID, msgID, err)
 			return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save JMAP draft"}
 		}
 	case providers.ProviderGmail:
 		if gmailAPIMailRuntimeEnabled() {
-			if err := h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
+			if copyID, err = h.saveGmailAPIDraft(ctx, accountID, msgID, providerDraft); err != nil {
 				log.Printf("gmail draft save account=%s message=%d: %v", accountID, msgID, err)
 				return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: "failed to save Gmail draft"}
 			}
@@ -6282,7 +6377,7 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 	}
 	h.publishMutation(accountID, draftFolderID)
 
-	return composeDraftSaveResult{Version: storage.LocalDraftVersion(msgID, savedAt), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
+	return composeDraftSaveResult{Version: storage.ProviderDraftVersion(msgID, savedAt, copyID), AccountID: accountID, DraftID: draftID, MessageID: msgID, DraftFolderID: draftFolderID, Sender: &sender}, nil
 }
 
 func (h *Handler) handleDiscardComposeDraft(w http.ResponseWriter, r *http.Request) {
@@ -6709,6 +6804,37 @@ func composeSourceCIDReferences(body string, messageID int64, inlineImages []com
 	return body
 }
 
+// copyDraftAttachment copies an attachment of a saved draft for the compose
+// window that opens the draft, and returns the copy's ID and size. The window
+// then has the file as if it had been uploaded there. The draft's own
+// attachments get new IDs with every save and every sync, so the window can't
+// keep naming those.
+func (h *Handler) copyDraftAttachment(ctx context.Context, attachmentID int64) (string, int64, error) {
+	userID := h.userID(ctx)
+	info, err := h.db.GetAttachmentFetchInfoForUser(ctx, attachmentID, userID)
+	if err != nil {
+		return "", 0, fmt.Errorf("load attachment: %w", err)
+	}
+	path, err := h.ensureAttachmentStorage(ctx, info)
+	if err != nil {
+		return "", 0, fmt.Errorf("get file: %w", err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", 0, fmt.Errorf("open file: %w", err)
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return "", 0, fmt.Errorf("read file size: %w", err)
+	}
+	id, _, err := h.blobStore.StoreComposeAttachment(ctx, userID, info.Filename, file)
+	if err != nil {
+		return "", 0, fmt.Errorf("copy file: %w", err)
+	}
+	return id, stat.Size(), nil
+}
+
 func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	email, err := h.db.GetEmailByIDForUser(r.Context(), r.PathValue("id"), h.userID(r.Context()))
 	if err != nil || email == nil || !email.IsDraft {
@@ -6726,7 +6852,7 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type draftAttachment struct {
-		ID          int64  `json:"id"`
+		ID          string `json:"id"`
 		Filename    string `json:"filename"`
 		ContentType string `json:"content_type"`
 		Size        int64  `json:"size"`
@@ -6736,13 +6862,25 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	attachments := make([]draftAttachment, 0, len(email.Attachments))
 	inlineImages := make([]draftAttachment, 0)
+	if len(email.Attachments) > 0 && h.userMutationState == nil {
+		h.cleanupUnreferencedComposeAttachments(r.Context())
+	}
 	for _, att := range email.Attachments {
+		file := draftAttachment{ID: strconv.FormatInt(att.ID, 10), Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename)}
+		if id, size, err := h.copyDraftAttachment(r.Context(), att.ID); err != nil {
+			// The draft still opens. Its first save tries to get the file again,
+			// and says so if it can't.
+			log.Printf("open draft message=%s: copy attachment %d: %v", email.ID, att.ID, err)
+		} else {
+			file.ID, file.Size, file.Existing = id, size, false
+			file.PreviewURL = composeAttachmentPreviewURL(id, att.ContentType, att.Filename)
+		}
 		if att.Inline {
-			inlineImages = append(inlineImages, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true, PreviewURL: attachmentPreviewURL(att.ID, att.ContentType, att.Filename), ContentID: att.ContentID})
+			file.ContentID = att.ContentID
+			inlineImages = append(inlineImages, file)
 			continue
 		}
-		attachments = append(attachments, draftAttachment{ID: att.ID, Filename: att.Filename, ContentType: att.ContentType, Size: att.SizeBytes, Existing: true})
-		attachments[len(attachments)-1].PreviewURL = attachmentPreviewURL(att.ID, att.ContentType, att.Filename)
+		attachments = append(attachments, file)
 	}
 	// A one-time From comes back with its way of sending: the one a waiting
 	// send has, or else the one draftSender picks.
@@ -6774,18 +6912,16 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// A save between loading the message and reading its provider
-	// revision must not give this editor a version it never saw.
+	// A save between loading the message and reading its version must not
+	// give this editor a version it never saw.
 	version := storage.LocalDraftVersion(localID, email.ReceivedAt)
-	if h.userMutationState != nil {
-		current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		if current.SavedAt.Equal(email.ReceivedAt) {
-			version = current.Token
-		}
+	current, err := h.db.DraftVersion(r.Context(), email.AccountID, email.InternetMessageID, localID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if current.SavedAt.Equal(email.ReceivedAt) {
+		version = current.Token
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
@@ -7386,23 +7522,13 @@ type messageBulkRequest struct {
 	Permanent bool `json:"permanent,omitempty"`
 	// ForGood deletes the messages for good from whatever folder they are
 	// in, without passing through Trash, as a move that deletes them does.
-	ForGood bool `json:"for_good,omitempty"`
-	// Mailboxes has ForGood delete every copy of a message in one mailbox, not
-	// only the copy it is taken from (deleteMailboxCopies). It gives, for the ID
-	// of each target, a shared mailbox's address, or "" for the account's own.
-	Mailboxes map[string]string `json:"mailboxes,omitempty"`
-	// TrashOnly has the delete action move every message to Trash or refuse
-	// them all, and delete none for good (moveMessagesToTrash). It wins over
-	// Permanent and ForGood.
-	TrashOnly bool `json:"trash_only,omitempty"`
-	// RefuseWaiting refuses a move to a Trash of a message waiting to be sent.
-	RefuseWaiting bool                    `json:"refuse_waiting,omitempty"`
-	SearchScope   *models.MailSearchScope `json:"search_scope,omitempty"`
-	Targets       []messageBulkTarget     `json:"targets"`
-	State         string                  `json:"state"`
-	FolderID      string                  `json:"folder_id"`
-	Label         string                  `json:"label"`
-	FlagColor     string                  `json:"flag_color"`
+	ForGood     bool                    `json:"for_good,omitempty"`
+	SearchScope *models.MailSearchScope `json:"search_scope,omitempty"`
+	Targets     []messageBulkTarget     `json:"targets"`
+	State       string                  `json:"state"`
+	FolderID    string                  `json:"folder_id"`
+	Label       string                  `json:"label"`
+	FlagColor   string                  `json:"flag_color"`
 	// SourceFolderID is the folder a move takes messages from. FolderID is the
 	// destination for moves, so the source travels separately.
 	SourceFolderID string `json:"source_folder_id"`
@@ -7446,10 +7572,9 @@ func (h *Handler) resolveOwnedMessageTargets(ctx context.Context, targets []mess
 			IsRead:              info.IsRead,
 			IsStarred:           info.IsStarred,
 		}}
-		if target.Thread {
-			if strings.TrimSpace(info.ThreadID) == "" {
-				return nil, errMessageTargetNotFound
-			}
+		// A new draft belongs to no conversation until its account has synced
+		// it, so until then the draft alone is the conversation.
+		if target.Thread && strings.TrimSpace(info.ThreadID) != "" {
 			if wholeThread {
 				infos, err = h.db.GetThreadMutationInfosForUser(ctx, info.AccountID, info.ThreadID, userID)
 			} else {
@@ -7652,7 +7777,7 @@ func (h *Handler) handleArchiveMessages(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
-		if err := h.queueMessageMoves(ctx, target.Infos, archiveFolderID); err != nil {
+		if _, err := h.queueMessageMoves(ctx, target.Infos, archiveFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -7703,7 +7828,7 @@ func (h *Handler) handleUnarchiveMessages(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionUnarchive)
-		if err := h.queueMessageMoves(ctx, archived, inboxFolderID); err != nil {
+		if _, err := h.queueMessageMoves(ctx, archived, inboxFolderID); err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -7730,16 +7855,9 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		writeMessageTargetError(w, r, err)
 		return
 	}
-	if payload.TrashOnly {
-		h.moveMessagesToTrash(ctx, w, r, targets)
-		return
-	}
-	if payload.ForGood && payload.Mailboxes != nil {
-		h.deleteMailboxCopies(ctx, w, r, targets, payload.Mailboxes)
-		return
-	}
 	updated := 0
 	noTrash := 0
+	var sends storage.DeletedSendOutcome
 	// Search results can hold mail already in Trash. Deleting it again is for
 	// good, so it is kept and named back until the reader confirms.
 	keptTrash := []messageBulkTarget{}
@@ -7748,20 +7866,24 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		currentInfo := target.Infos[0].MessageMutationInfo
 		if payload.ForGood && currentInfo.FolderRole != "trash" {
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
+			deleted, err := h.queuePermanentDeletes(ctx, target.Infos)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(deleted)
 		} else if currentInfo.FolderRole == "trash" {
 			if payload.SearchScope != nil && !payload.Permanent {
 				keptTrash = append(keptTrash, target.Target)
 				continue
 			}
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queuePermanentDeletes(ctx, target.Infos); err != nil {
+			deleted, err := h.queuePermanentDeletes(ctx, target.Infos)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(deleted)
 		} else {
 			trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, currentInfo.AccountID, currentInfo.FolderID, "trash")
 			if err != nil || trashFolderID == "" {
@@ -7770,10 +7892,12 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-			if err := h.queueMessageMoves(ctx, target.Infos, trashFolderID); err != nil {
+			moved, err := h.queueMessageMoves(ctx, target.Infos, trashFolderID)
+			if err != nil {
 				http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 				return
 			}
+			sends.Add(moved)
 			h.publishMutation(currentInfo.AccountID, trashFolderID)
 		}
 		updated++
@@ -7782,7 +7906,7 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	result := map[string]any{"updated": updated, "no_trash": noTrash}
+	result := withSendOutcome(map[string]any{"updated": updated, "no_trash": noTrash}, sends)
 	if payload.SearchScope != nil {
 		result["kept_trash"] = keptTrash
 	}
@@ -7856,24 +7980,8 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 		destinations[i] = folderID
 	}
 
-	if payload.RefuseWaiting {
-		var binned []ownedMessageTarget
-		for i, target := range targets {
-			trash, err := h.db.IsTrashFolder(ctx, destinations[i])
-			if err != nil {
-				moveRefused(w, r, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if trash {
-				binned = append(binned, target)
-			}
-		}
-		if h.refuseWaitingSends(ctx, w, r, binned) {
-			return
-		}
-	}
-
 	updated := 0
+	var sends storage.DeletedSendOutcome
 	for i, target := range targets {
 		var moving []storage.ThreadMessageMutationInfo
 		for _, info := range target.Infos {
@@ -7885,10 +7993,12 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
-		if err := h.queueMessageMoves(ctx, moving, destinations[i]); err != nil {
+		moved, err := h.queueMessageMoves(ctx, moving, destinations[i])
+		if err != nil {
 			moveRefused(w, r, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		sends.Add(moved)
 		updated++
 		h.publishThreadMutation(moving)
 		h.publishMutation(moving[0].AccountID, destinations[i])
@@ -7896,7 +8006,7 @@ func (h *Handler) handleMoveMessages(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]int{"updated": updated})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"updated": updated}, sends))
 }
 
 // moveRefused answers a refused move and logs why, since the browser only
@@ -8069,7 +8179,7 @@ func (h *Handler) handleArchiveThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionArchive)
-	if err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
+	if _, err := h.queueMessageMoves(ctx, infos, archiveFolderID); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
 	}
@@ -8091,12 +8201,14 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	}
 	infos := targets[0].Infos
 	currentInfo := infos[0].MessageMutationInfo
+	var sends storage.DeletedSendOutcome
 
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if currentInfo.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.queuePermanentDeletes(ctx, infos); err != nil {
+		sends, err = h.queuePermanentDeletes(ctx, infos)
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8108,7 +8220,8 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.queueMessageMoves(ctx, infos, trashFolderID); err != nil {
+		sends, err = h.queueMessageMoves(ctx, infos, trashFolderID)
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8118,7 +8231,7 @@ func (h *Handler) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
@@ -8130,12 +8243,14 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeMessageTargetError(w, r, err)
 		return
 	}
+	var sends storage.DeletedSendOutcome
 
 	// permanent=1 deletes for good without a Trash folder, as the page offers
 	// when the account has none.
 	if info.FolderRole == "trash" || r.URL.Query().Get("permanent") == "1" {
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.db.PermanentlyDeleteMessageAndQueueForUser(ctx, msgID, info.FolderID, h.userID(ctx)); err != nil {
+		sends, err = h.db.PermanentlyDeleteMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, h.userID(ctx))
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8149,7 +8264,8 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		}
 
 		ctx = storage.WithUserMailAction(ctx, storage.MailActionDelete)
-		if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx)); err != nil {
+		sends, err = h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, trashFolderID, h.userID(ctx))
+		if err != nil {
 			http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 			return
 		}
@@ -8161,7 +8277,7 @@ func (h *Handler) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "deleted"}, sends))
 }
 
 func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
@@ -8198,7 +8314,8 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx = storage.WithUserMailAction(ctx, storage.MailActionMove)
-	if err := h.db.MoveMessageAndQueueForUser(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx)); err != nil {
+	sends, err := h.db.MoveMessageAndQueueForUserOutcome(ctx, msgID, info.FolderID, destFolderID, h.userID(ctx))
+	if err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusInternalServerError)
 		return
 	}
@@ -8208,7 +8325,7 @@ func (h *Handler) handleMoveMessage(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "moved"})
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"status": "moved"}, sends))
 }
 
 func (h *Handler) handleRefetchBody(w http.ResponseWriter, r *http.Request) {
@@ -8601,7 +8718,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		}
 		authorizeURL = h.mailCredentials().MicrosoftAccountOAuthURL(state)
 	}
-	http.Redirect(w, r, authorizeURL, http.StatusSeeOther)
+	redirectFormOutside(w, r, authorizeURL, http.StatusSeeOther)
 }
 
 func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Request) {
