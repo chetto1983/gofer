@@ -10,8 +10,8 @@ import (
 
 // handleInstanceUserDelete deletes the person the edge's issuer knows as
 // {subject}, with their mailboxes, store and sealed credentials, and keeps
-// the subject from being imported again. The subject is recorded first, so
-// a crash leaves it recorded and a retry resumes. It answers 202 once the
+// the subject from being made again. The subject is recorded first, so a
+// crash leaves it recorded and a retry resumes. It answers 202 once the
 // deletion is under way, its data removed after the answer, and 200 when no
 // user has the subject, or no longer has.
 func (h *Handler) handleInstanceUserDelete(w http.ResponseWriter, r *http.Request) {

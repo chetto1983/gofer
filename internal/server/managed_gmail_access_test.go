@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -111,9 +112,10 @@ type mailAccessFixture struct {
 	cookie         *http.Cookie
 }
 
-// newMailAccessFixture imports Alex's Gmail account and stores two of its
-// messages as Gmail's sync would: one in the Trash, one in the Inbox. The
-// sync itself stays off, so only queued changes reach Gmail.
+// newMailAccessFixture makes Alex's Gmail account as the retired instance
+// import left it, placeholder subject and narrow grant, and stores two of
+// its messages as Gmail's sync would: one in the Trash, one in the Inbox.
+// The sync itself stays off, so only queued changes reach Gmail.
 func newMailAccessFixture(t *testing.T) *mailAccessFixture {
 	t.Helper()
 	f := newInstanceFixture(t, instanceSecret)
@@ -121,11 +123,16 @@ func newMailAccessFixture(t *testing.T) *mailAccessFixture {
 	t.Cleanup(netguard.UseAPITransportForTests(google))
 	t.Cleanup(netguard.UseTransportForTests(google))
 	f.putGoogle("client-one")
-	code, answer := f.importAccount(edgeAlex, gmailImport("google-1", "pim-refresh"))
-	if code != http.StatusCreated {
-		t.Fatalf("import = %d %+v", code, answer)
+	owner := f.owner(edgeAlex)
+	account, err := f.accounts().CreateAccount(t.Context(), owner, providers.GmailAccountRequest("alex@example.com", "Alex at work", "aura-import:google-1"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	m := &mailAccessFixture{instanceFixture: f, google: google, owner: f.owner(edgeAlex), account: answer.AccountID}
+	expires := time.Now().Add(time.Hour)
+	if err := f.app.credentials.UpsertForUser(t.Context(), owner, account.ID, providers.OAuthGoogle, "aura-import:google-1", "access-1", "pim-refresh", "Bearer", &expires, pimGoogleScopes); err != nil {
+		t.Fatal(err)
+	}
+	m := &mailAccessFixture{instanceFixture: f, google: google, owner: owner, account: account.ID}
 	m.exec(`UPDATE accounts SET email_sync_enabled=0 WHERE id=?`, m.account)
 	for _, folder := range []struct{ remote, role string }{{"INBOX", "inbox"}, {"TRASH", "trash"}} {
 		m.exec(`INSERT INTO folders(id,account_id,remote_id,provider_remote_id,name,role) VALUES(?,?,?,?,?,?)`, m.account+"-"+folder.role, m.account, folder.remote, folder.remote, folder.remote, folder.role)
