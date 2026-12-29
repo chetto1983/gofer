@@ -1114,7 +1114,9 @@ func contactsDisplay(contacts []models.Contact, mode string) string {
 	return fmt.Sprintf("%s +%d", senderDisplay(contacts[0], mode), len(contacts)-1)
 }
 
-func mailListAccountDisplay(accounts []models.Account, accountID string) string {
+// AccountDisplayName is what an account is called where mail is listed: its
+// name, or its address without one.
+func AccountDisplayName(accounts []models.Account, accountID string) string {
 	for _, account := range accounts {
 		if account.ID != accountID {
 			continue
@@ -1394,6 +1396,13 @@ func GroupConversations(settings map[string]string) bool {
 // newest first, like the message list, rather than in reading order.
 func ThreadNewestFirst(settings map[string]string) bool {
 	return uiSettingGet(settings, "thread_order", "newest") != "oldest"
+}
+
+func attachmentPosition(settings map[string]string) string {
+	if settings["attachment_position"] == "bottom" {
+		return "bottom"
+	}
+	return "top"
 }
 
 // EmailBodyStyle is how message bodies look until one is switched in the
