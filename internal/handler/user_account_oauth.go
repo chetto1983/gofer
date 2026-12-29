@@ -20,6 +20,12 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// importedGmailSubjectPrefix names a Gmail account the retired instance
+// import made. The grant it redeemed had no openid scope, so the account
+// carries this placeholder until a consent in Gofer gives it Google's own
+// id (ClaimImportedSubject). Accounts made that way still reconnect.
+const importedGmailSubjectPrefix = "aura-import:"
+
 func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), 400)
