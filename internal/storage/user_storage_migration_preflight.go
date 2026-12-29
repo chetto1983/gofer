@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 173
+	return version >= 105 && version <= 178
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -493,6 +493,12 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 173 && table.Name == "accounts" {
 		missing = append(missing, "sync_paused")
 	}
+	if version < 174 && table.Name == "message_folder_state" {
+		missing = append(missing, "is_further_copy")
+	}
+	if version < 175 && table.Name == "web_push_subscriptions" {
+		missing = append(missing, "session_id", "auth_version")
+	}
 	for _, name := range missing {
 		if actual[name] {
 			continue
@@ -582,6 +588,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			if name == "message_folder_copies" && version < 120 {
 				continue // Added empty by migrateV119ToV120.
 			}
+			if name == "imap_folder_copies" && version < 174 {
+				continue // Added empty by migrateV173ToV174.
+			}
 			if name == "account_identities" && version < 128 {
 				continue // Added empty by migrateV127ToV128.
 			}
@@ -614,6 +623,15 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "audit_events" || name == "audit_checkpoints") && version < 149 {
 				continue // Added empty by migrateV148ToV149.
+			}
+			if name == "mail_logins" && version < 176 {
+				continue // Added empty by migrateV175ToV176.
+			}
+			if name == "mail_login_servers" && version < 177 {
+				continue // Added empty by migrateV176ToV177.
+			}
+			if name == "mail_login_setups" && version < 178 {
+				continue // Added empty by migrateV177ToV178.
 			}
 			if (name == "directory_groups" || name == "directory_group_members" || name == "admin_revisions") && version < 150 {
 				continue // Added empty by migrateV149ToV150.
