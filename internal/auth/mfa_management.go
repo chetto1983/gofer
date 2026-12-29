@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const (
@@ -711,6 +713,7 @@ func (m *Manager) DisableTOTP(ctx context.Context, sessionToken, userAgent strin
 	if err != nil {
 		return nil, fmt.Errorf("validate security settings relying party: %w", err)
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -726,7 +729,7 @@ func (m *Manager) DisableTOTP(ctx context.Context, sessionToken, userAgent strin
 		if err != nil {
 			return err
 		}
-		canDisable, err := canDisableTOTPInTransaction(ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability())
+		canDisable, err := canDisableTOTPInTransaction(ctx, tx, current.UserID, rpID, availability)
 		if err != nil {
 			return err
 		}
@@ -1411,6 +1414,9 @@ func insertRotatedSecuritySession(ctx context.Context, tx *sql.Tx, current *Sess
 		now, stepUpMethod, now,
 	); err != nil {
 		return nil, fmt.Errorf("insert rotated security session: %w", err)
+	}
+	if err := storage.KeepWebPushForSession(ctx, tx, current.ID, sessionID); err != nil {
+		return nil, err
 	}
 	stepUpAt := now
 	return &Session{

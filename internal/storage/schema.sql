@@ -207,6 +207,9 @@ CREATE TABLE IF NOT EXISTS message_folder_state (
     message_has_attachments INTEGER NOT NULL DEFAULT 0,
     deleted_at DATETIME,
     remote_keywords TEXT,
+    -- 1 for a copy that joined a message already stored from another copy,
+    -- which the message's details and body are never taken from.
+    is_further_copy INTEGER NOT NULL DEFAULT 0 CHECK (is_further_copy IN (0, 1)),
     PRIMARY KEY (message_id, folder_id)
 );
 
@@ -217,6 +220,16 @@ CREATE TABLE IF NOT EXISTS message_folder_copies (
     folder_id TEXT NOT NULL,
     remote_message_id TEXT NOT NULL CHECK (remote_message_id != ''),
     PRIMARY KEY (message_id, folder_id, remote_message_id),
+    FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
+);
+
+-- Further IMAP copies of a message in a folder whose state has another copy's
+-- UID, such as mail delivered twice.
+CREATE TABLE IF NOT EXISTS imap_folder_copies (
+    message_id INTEGER NOT NULL,
+    folder_id TEXT NOT NULL,
+    remote_uid INTEGER NOT NULL CHECK (remote_uid > 0),
+    PRIMARY KEY (folder_id, remote_uid),
     FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
 );
 
@@ -675,6 +688,9 @@ ON message_folder_state(folder_id, remote_uid);
 CREATE INDEX IF NOT EXISTS idx_message_folder_state_remote_message
 ON message_folder_state(remote_message_id) WHERE remote_message_id IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS idx_imap_folder_copies_message
+ON imap_folder_copies(message_id, folder_id);
+
 CREATE INDEX IF NOT EXISTS idx_message_folder_copies_remote_message
 ON message_folder_copies(remote_message_id);
 
@@ -894,7 +910,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'),
     auth_version INTEGER NOT NULL CHECK (auth_version > 0),
-    authentication_method TEXT NOT NULL CHECK (authentication_method IN ('legacy', 'password', 'passkey', 'totp', 'recovery_code', 'federated_google', 'federated_microsoft', 'federated_oidc')),
+    authentication_method TEXT NOT NULL CHECK (authentication_method IN ('legacy', 'password', 'passkey', 'totp', 'recovery_code', 'federated_google', 'federated_microsoft', 'federated_oidc', 'mail_password')),
     assurance_level TEXT NOT NULL CHECK (assurance_level IN ('legacy', 'single_factor', 'multi_factor', 'phishing_resistant')),
     user_agent TEXT NOT NULL DEFAULT '',
     authenticated_at DATETIME NOT NULL,
@@ -902,7 +918,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     idle_expires_at DATETIME NOT NULL,
     absolute_expires_at DATETIME NOT NULL,
     step_up_at DATETIME,
-    step_up_method TEXT NOT NULL DEFAULT '' CHECK (step_up_method IN ('', 'password', 'passkey', 'totp', 'recovery_code', 'federated_google', 'federated_microsoft', 'federated_oidc')),
+    step_up_method TEXT NOT NULL DEFAULT '' CHECK (step_up_method IN ('', 'password', 'passkey', 'totp', 'recovery_code', 'federated_google', 'federated_microsoft', 'federated_oidc', 'mail_password')),
     revoked_at DATETIME,
     revoked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     revocation_reason TEXT NOT NULL DEFAULT '' CHECK (revocation_reason IN ('', 'logout', 'user_disabled', 'user_status_changed', 'credential_reset', 'admin_action', 'expired', 'rotation', 'role_changed')),
@@ -965,6 +981,103 @@ BEFORE UPDATE OF user_id ON auth_identities
 WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
 BEGIN
     SELECT RAISE(ABORT, 'management user cannot own an application sign-in identity');
+END;
+
+-- The mail account whose address and password also sign someone in, with the
+-- server and username it was turned on for (internal/storage/mail_logins.go).
+CREATE TABLE IF NOT EXISTS mail_logins (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL UNIQUE CHECK (account_id <> ''),
+    address TEXT NOT NULL CHECK (instr(address, '@') > 1),
+    address_normalized TEXT NOT NULL UNIQUE CHECK (address_normalized = lower(trim(address_normalized)) AND instr(address_normalized, '@') > 1),
+    provider TEXT NOT NULL CHECK (provider IN ('imap', 'jmap')),
+    username TEXT NOT NULL CHECK (username <> ''),
+    imap_host TEXT NOT NULL DEFAULT '',
+    imap_port INTEGER NOT NULL DEFAULT 0,
+    imap_tls_mode TEXT NOT NULL DEFAULT '',
+    jmap_session_url TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    CHECK (
+        (provider = 'imap' AND imap_host <> '' AND imap_port > 0 AND imap_tls_mode <> '' AND jmap_session_url = '')
+        OR (provider = 'jmap' AND jmap_session_url <> '' AND imap_host = '' AND imap_port = 0 AND imap_tls_mode = '')
+    )
+);
+
+CREATE TRIGGER IF NOT EXISTS users_management_mail_login_update
+BEFORE UPDATE OF user_type ON users
+WHEN NEW.user_type = 'management'
+ AND EXISTS (SELECT 1 FROM mail_logins WHERE user_id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot own a login account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_logins_management_owner_insert
+BEFORE INSERT ON mail_logins
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot own a login account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_logins_management_owner_update
+BEFORE UPDATE OF user_id ON mail_logins
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot own a login account');
+END;
+
+-- The mail server people sign in with for each address domain, and how its
+-- usernames are made from the address (internal/storage/mail_login_servers.go).
+CREATE TABLE IF NOT EXISTS mail_login_servers (
+    domain TEXT PRIMARY KEY CHECK (domain <> '' AND domain = lower(trim(domain)) AND instr(domain, '@') = 0),
+    provider TEXT NOT NULL CHECK (provider IN ('imap', 'jmap')),
+    imap_host TEXT NOT NULL DEFAULT '',
+    imap_port INTEGER NOT NULL DEFAULT 0,
+    imap_tls_mode TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT '',
+    smtp_port INTEGER NOT NULL DEFAULT 0,
+    smtp_tls_mode TEXT NOT NULL DEFAULT '',
+    jmap_session_url TEXT NOT NULL DEFAULT '',
+    username_format TEXT NOT NULL CHECK (username_format IN ('address', 'local')),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (
+        (provider = 'imap' AND imap_host <> '' AND imap_port > 0 AND imap_tls_mode <> ''
+            AND smtp_host <> '' AND smtp_port > 0 AND smtp_tls_mode <> '' AND jmap_session_url = '')
+        OR (provider = 'jmap' AND jmap_session_url <> '' AND imap_host = '' AND imap_port = 0 AND imap_tls_mode = ''
+            AND smtp_host = '' AND smtp_port = 0 AND smtp_tls_mode = '')
+    )
+);
+
+-- The people an administrator set up with their mail account who haven't signed
+-- in with it yet (internal/storage/mail_login_setups.go).
+CREATE TABLE IF NOT EXISTS mail_login_setups (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    address TEXT NOT NULL CHECK (instr(address, '@') > 1),
+    address_normalized TEXT NOT NULL UNIQUE CHECK (address_normalized = lower(trim(address_normalized)) AND instr(address_normalized, '@') > 1),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TRIGGER IF NOT EXISTS users_management_mail_login_setup_update
+BEFORE UPDATE OF user_type ON users
+WHEN NEW.user_type = 'management'
+ AND EXISTS (SELECT 1 FROM mail_login_setups WHERE user_id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_login_setups_management_owner_insert
+BEFORE INSERT ON mail_login_setups
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_login_setups_management_owner_update
+BEFORE UPDATE OF user_id ON mail_login_setups
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
 END;
 
 CREATE TABLE IF NOT EXISTS password_credentials (
@@ -1891,7 +2004,9 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
     last_error TEXT NOT NULL DEFAULT '',
     revision TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    session_id TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_user
@@ -2390,4 +2505,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (173);
+INSERT OR REPLACE INTO schema_version (version) VALUES (178);
