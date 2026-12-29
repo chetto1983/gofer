@@ -222,3 +222,26 @@ func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, 
 	compose.From = saved
 	return nil
 }
+
+// mcpCheckSender refuses sending as an address of a mailbox the token may
+// not reach: a shared mailbox's From, or the account's own address, its
+// other identities and any address typed for one message. Kept from the
+// aura fork: upstream replaced its own callers with mcpSenders, but the
+// fork's sender naming (this file) still checks through here.
+func mcpCheckSender(ctx context.Context, account *models.Account, address string) error {
+	p := mcpPolicy(ctx)
+	if !p.Limited() {
+		return nil
+	}
+	key := mcpOwnMailboxKey(account.ID)
+	for _, identity := range account.Identities {
+		if strings.EqualFold(identity.Email, address) {
+			key = mcpIdentityMailboxKey(account.ID, identity)
+			break
+		}
+	}
+	if !p.Allows(key) {
+		return fmt.Errorf("this token may not send as %s: its mailbox is not one it may reach", address)
+	}
+	return nil
+}

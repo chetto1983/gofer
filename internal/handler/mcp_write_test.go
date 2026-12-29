@@ -338,6 +338,67 @@ func TestMCPReplyToASentMessageNamesTheProvidersMessageID(t *testing.T) {
 	}
 }
 
+// Local folders send nothing, so a reply to mail kept there goes out from
+// another account, as one does when From is changed while replying. It still
+// names that mail, or the conversation would split for everyone in it. Mail
+// only somebody else has isn't named.
+func TestReplyNamesMailInAnotherAccountOfTheOwner(t *testing.T) {
+	h, db, _, _ := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	for _, insert := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '')`,
+		`INSERT INTO users (id, username, username_normalized) VALUES ('neighbor', 'neighbor', 'neighbor')`,
+		`INSERT INTO accounts (id, user_id, email_address, display_name, username) VALUES ('neighbor-account', 'neighbor', 'neighbor@example.org', 'Neighbor', 'neighbor')`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := mcpSaveMessage(t, db, "<lunch-2@example.net>", "sam@example.net", []string{"owner@example.com"}, nil)
+	for account, want := range map[string]string{"victim-account": "<lunch-2@example.net>", "owner-local": "<lunch-2@example.net>", "neighbor-account": ""} {
+		if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET account_id = ? WHERE id = ?`, account, id); err != nil {
+			t.Fatal(err)
+		}
+		inReplyTo, references := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Lunch on Friday?", "<lunch-2@example.net>", "<lunch-1@example.net>")
+		if inReplyTo != want || want != "" && references != "<lunch-1@example.net> "+want || want == "" && references != "" {
+			t.Errorf("original in %s: In-Reply-To %q, References %q", account, inReplyTo, references)
+		}
+		// A new subject starts a new conversation, wherever the original is.
+		if inReplyTo, _ := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Dinner", "<lunch-2@example.net>", ""); inReplyTo != "" {
+			t.Errorf("original in %s, other subject: In-Reply-To %q", account, inReplyTo)
+		}
+	}
+}
+
+// A reply through MCP to mail in Local folders goes out from the account the
+// mail came to, in its conversation.
+func TestMCPReplyToLocalMail(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	id := mcpSaveMessage(t, db, "<lunch-2@example.net>", "sam@example.net", []string{"owner@example.com"}, nil)
+	for _, change := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '', -1)`,
+		`INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('local-mail', 'owner-local', 'Mail', 'Mail', 'custom')`,
+		`UPDATE messages SET account_id = 'owner-local' WHERE internet_message_id = '<lunch-2@example.net>'`,
+		`UPDATE message_folder_state SET folder_id = 'local-mail' WHERE message_id = (SELECT id FROM messages WHERE internet_message_id = '<lunch-2@example.net>')`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"sam@example.net"}, "body": "Yes, at noon."})
+	if isErr || out["from"] != "owner@example.com" {
+		t.Fatalf("reply: %+v %s", out, text)
+	}
+	var raw []byte
+	if err := db.Read().QueryRowContext(ctx, `SELECT mime_data FROM outgoing_sends WHERE account_id = 'victim-account'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if inReplyTo, _ := message.ParseThreadHeaders(raw); inReplyTo != "lunch-2@example.net" {
+		t.Fatalf("In-Reply-To %q", inReplyTo)
+	}
+}
+
 // Every send and every save of a reply's draft looks its parent up, so that
 // must not read all of the account's mail.
 func TestReplyParentLookupsUseIndexes(t *testing.T) {
@@ -383,6 +444,36 @@ func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
 	}
 	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": ""}); !isErr || !strings.Contains(text, "calendars:") {
 		t.Fatalf("calendar sync that failed: %v %s", isErr, text)
+	}
+}
+
+// The part of an address before the "@" may hold a comma, in quotes. Mail to
+// such an address goes to that one address, also when it is sent later.
+func TestMCPSendLaterKeepsAQuotedAddressWhole(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
+	const address = "sam@example.org, x@example.net"
+	for _, to := range []string{`"sam@example.org, x"@example.net`, `Sam <"sam@example.org, x"@example.net>`} {
+		out, isErr, text := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{to}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at})
+		if isErr || out["status"] != "scheduled" {
+			t.Fatalf("send later to %s: %+v %s", to, out, text)
+		}
+		sendID, _ := out["send_id"].(string)
+		send, err := db.GetOutgoingSend(t.Context(), sendID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(send.EnvelopeRecipients, []string{address}) {
+			t.Fatalf("%s is sent to %q", to, send.EnvelopeRecipients)
+		}
+		if !strings.Contains(string(send.MIMEData), `<"sam@example.org, x"@example.net>`) {
+			t.Fatalf("message to %s:\n%s", to, send.MIMEData)
+		}
+		// Opening the draft and saving it again keeps it one address too.
+		draft, err := h.outgoingMessageFromDraft(t.Context(), send.MessageID)
+		if err != nil || len(draft.To) != 1 || draft.To[0].Address != address {
+			t.Fatalf("draft to %s = %v, %v", to, draft, err)
+		}
 	}
 }
 
