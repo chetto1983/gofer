@@ -54,7 +54,7 @@ func (h *Handler) handleSecuritySessionRevokeOthers(w http.ResponseWriter, r *ht
 		return
 	}
 	redirect := "/settings/security?other_sessions_revoked=1"
-	if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 {
+	if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 && result.EndedPushDevices == 0 {
 		redirect = "/settings/security?other_sessions_unchanged=1"
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
@@ -120,6 +120,8 @@ func securitySessionAuthenticationLabel(ctx context.Context, method auth.Authent
 			return strings.TrimSpace(oidcName)
 		}
 		return "OpenID Connect"
+	case auth.AuthenticationMethodMailPassword:
+		return i18n.T(ctx, "server.session.mail_account")
 	default:
 		return i18n.T(ctx, "server.session.existing_signin")
 	}

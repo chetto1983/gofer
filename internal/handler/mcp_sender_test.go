@@ -383,13 +383,22 @@ func TestMCPReplyFromAnotherAddress(t *testing.T) {
 		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "alex@example.org"), []string{real, `leaves from "orders@robin.example"`}, nil)
 	}
 
-	// Mail kept in Local folders has no account to answer from.
+	// Mail kept in Local folders is answered from an account that can send
+	// (upstream c3131363): here the second account, named in from as usual.
 	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET provider = 'local', email_address = '' WHERE id = 'victim-account'`); err != nil {
 		t.Fatal(err)
 	}
 	for tool, args := range mcpAnswers(order, "store@example.net", "Lunch on Friday?") {
 		for _, from := range []string{"", "sales@example.com"} {
-			mcpRefuses(t, db, call, tool, mcpWith(args, "from", from), []string{"no address to send from"}, nil)
+			mcpRefuses(t, db, call, tool, mcpWith(args, "from", from), []string{`leaves from "second@example.com"`}, nil)
+		}
+		out, isErr, text := call(tool, mcpWith(args, "from", "second@example.com"))
+		if isErr {
+			t.Errorf("%s from second@example.com: %s", tool, text)
+			continue
+		}
+		if got := mcpLeavesAs(t, db, out); got != mcpLeavesSecond {
+			t.Errorf("%s from second@example.com leaves as\n%s\nwant\n%s", tool, got, mcpLeavesSecond)
 		}
 	}
 }

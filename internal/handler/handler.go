@@ -982,24 +982,35 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 		var thread []models.ThreadItem
 		settings := h.db.GetUISettings(ctx, userID)
 		if r.URL.Query().Get("single") != "1" && views.GroupConversations(settings) {
-			thread, err = h.db.GetThreadMessagesForUser(ctx, email.AccountID, email.ThreadID, userID)
+			thread, err = h.db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
 			if err != nil {
 				return nil, err
 			}
 			repaired := false
 			for _, item := range thread {
-				if h.repairCachedCalendarBody(ctx, item.ID, email.AccountID, item.TextBody) {
+				if h.repairCachedCalendarBody(ctx, item.ID, item.AccountID, item.TextBody) {
 					repaired = true
 				}
 			}
 			if repaired {
-				thread, _ = h.db.GetThreadMessagesForUser(ctx, email.AccountID, email.ThreadID, userID)
+				thread, _ = h.db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
+			}
+			if slices.ContainsFunc(thread, func(item models.ThreadItem) bool { return item.OtherPart }) {
+				accounts, err := h.db.GetAccountNames(ctx, userID)
+				if err != nil {
+					return nil, err
+				}
+				for i := range thread {
+					if thread[i].OtherPart {
+						thread[i].FolderName = otherPartPlace(ctx, accounts, thread[i])
+					}
+				}
 			}
 			if views.ThreadNewestFirst(settings) {
 				slices.Reverse(thread)
 			}
 		}
-		return views.MailViewContent(email, thread), nil
+		return views.MailViewContent(email, thread, settings), nil
 	})
 }
 
@@ -1022,7 +1033,7 @@ func (h *Handler) handleEmailAttachments(w http.ResponseWriter, r *http.Request)
 		if email == nil {
 			return nil, sql.ErrNoRows
 		}
-		return views.MailViewAttachmentList(email.Attachments), nil
+		return views.MailViewAttachmentRefresh(email.ID, email.Attachments, r.URL.Query().Get("count") == "1"), nil
 	})
 }
 
@@ -2350,14 +2361,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 	if strings.Contains(s, ">"+i18n.CalendarOnlyBody+"<") {
 		s = strings.Replace(s, ">"+i18n.CalendarOnlyBody+"<", ">"+template.HTMLEscapeString(i18n.T(ctx, "mail.calendar_only_body"))+"<", 1)
 	}
-	lower := strings.ToLower(s)
+	lower := lowerASCII(s)
 	if strings.Contains(lower, "<html") && !hasLeadingHTMLDoctype(s) {
 		// Full email documents often omit a doctype. Without one, browsers use
 		// quirks mode, where percentage heights on nested elements can resolve
 		// against the viewport and make the iframe resize itself repeatedly.
 		// Fragments already receive a standards doctype in the wrapper below.
 		s = emailBodyAlmostStandardsDoctype + s
-		lower = strings.ToLower(s)
+		lower = lowerASCII(s)
 	}
 	isDark := theme == "dark"
 	// Mobile uses a bounded iframe. Desktop measures its content height.
@@ -2424,7 +2435,7 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		} else {
 			s = baseStyles + s
 		}
-		lowerAfter := strings.ToLower(s)
+		lowerAfter := lowerASCII(s)
 		if idx := strings.LastIndex(lowerAfter, "</body>"); idx != -1 {
 			if isDark {
 				injection = nonced(buildDarkModeScript(bgColor, fgColor)) + injection
@@ -3361,7 +3372,7 @@ func (h *Handler) handleThreadSubItems(w http.ResponseWriter, r *http.Request) {
 		if accountID == "" {
 			return nil, sql.ErrNoRows
 		}
-		items, err := h.db.GetThreadMessagesForUser(ctx, accountID, threadID, userID)
+		items, err := h.db.GetSplitConversationForUser(ctx, accountID, threadID, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -3383,11 +3394,26 @@ func (h *Handler) mailListThreadSubItems(ctx context.Context, userID, folderID s
 	if err != nil {
 		return nil, err
 	}
+	for i := range items {
+		if items[i].OtherPart {
+			items[i].ElsewhereFolder = otherPartPlace(ctx, accounts, items[i])
+		}
+	}
 	settings := h.db.GetUISettings(ctx, userID)
 	if views.ThreadNewestFirst(settings) {
 		slices.Reverse(items)
 	}
 	return views.MailListThreadSubItems(accounts, items, settings["sender_display"]), nil
+}
+
+// otherPartPlace says where a message of a split conversation's other part
+// is. Its folder alone would not do, since both accounts can have an Inbox.
+func otherPartPlace(ctx context.Context, accounts []models.Account, item models.ThreadItem) string {
+	place := views.AccountDisplayName(accounts, item.AccountID)
+	if item.FolderName != "" {
+		place += " · " + i18n.FolderName(ctx, item.FolderRole, item.FolderName)
+	}
+	return place
 }
 
 // nameThreadItemsElsewhere names, on each message of an expanded
@@ -4422,6 +4448,11 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		OIDCLoginAvailable:      !managementSurface && h.auth.HasOIDCLogin(),
 		OIDCLoginName:           h.auth.OIDCLoginName(),
 	}
+	if !managementSurface {
+		if login := h.ownMailLogin(ctx, user.ID); !login.Changed {
+			data.LoginMailAddress = login.Address
+		}
+	}
 	if data.PasswordMinimum, err = h.auth.PasswordMinimumLength(ctx, user.ID); err != nil {
 		log.Printf("read the password minimum for security settings: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
@@ -4446,6 +4477,14 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		if session.RevokePath != "" {
 			data.CanRevokeOtherSessions = true
 			break
+		}
+	}
+	if current := auth.GetCurrentSession(ctx); current != nil && !data.CanRevokeOtherSessions {
+		// A device keeps its notifications when its session runs out of time.
+		if data.CanRevokeOtherSessions, err = h.db.OtherWebPushDevices(ctx, user.ID, current.ID); err != nil {
+			log.Printf("load notification devices for security settings: %v", err)
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
 		}
 	}
 	// In managed mode AI clients hold the trusted issuer's tokens, which
@@ -5079,9 +5118,15 @@ func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The device gets notifications for as long as this sign-in stands.
+	sessionID := ""
+	if session := auth.GetCurrentSession(r.Context()); session != nil {
+		sessionID = session.ID
+	}
 	if err := h.db.SaveWebPushSubscription(r.Context(), storage.WebPushSubscription{
 		Endpoint:  req.Endpoint,
 		UserID:    h.userID(r.Context()),
+		SessionID: sessionID,
 		P256DH:    req.Keys.P256DH,
 		Auth:      req.Keys.Auth,
 		UserAgent: r.UserAgent(),
@@ -5621,9 +5666,13 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
 		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
-		// Some image servers refuse requests that only carry the Go library's
-		// own name.
-		req.Header.Set("User-Agent", "Gofer")
+		// Some image servers refuse the Go library's own name, and stricter
+		// ones want the usual form for programs that aren't browsers, together
+		// with the types and languages the request takes. Any will do, so
+		// these say nothing about the reader.
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Gofer)")
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Accept-Language", "*")
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
@@ -6279,6 +6328,11 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		log.Printf("compose: %v", err)
 		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: i18n.T(ctx, "compose.markdown.render_failed")}
 	}
+	macros, err := composeMacrosFromForm(r)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusBadRequest, message: "invalid form data"}
+	}
 	subject := r.FormValue("subject")
 	snippet := sentSnippet(body, subject)
 	outgoingAttachments, attachmentRows, err := h.collectComposeAttachments(r)
@@ -6328,6 +6382,9 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		if p, err := h.blobStore.StoreBodyHTML(ctx, accountID, msgID, []byte(htmlBody)); err == nil {
 			htmlPath = p
 		}
+	}
+	if err := h.blobStore.StoreComposeMacros(ctx, accountID, msgID, macros); err != nil {
+		log.Printf("save draft message=%d: macros: %v", msgID, err)
 	}
 	_ = h.db.UpdateMessageBodyInternal(ctx, msgID, textPath, htmlPath, "", snippet, 0)
 	_ = h.db.ReplaceAttachmentsInternal(ctx, msgID, attachmentRows)
@@ -6751,18 +6808,32 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	// A message sent to an address at one of the account's catch-all
 	// domains is answered from that address, typed as a one-time From.
 	var oneTimeFrom map[string]string
-	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
-		identities, err := h.db.ListAccountIdentities(r.Context(), userID, email.AccountID)
+	catchAllDomains := func(accountID string) []string {
+		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, accountID)
+		if err != nil {
+			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
+			return nil
+		}
+		return domains
+	}
+	account, err := h.ownedAccount(r.Context(), email.AccountID)
+	if err == nil && account != nil && account.Provider == providers.ProviderLocal {
+		accounts, err := h.db.GetAccounts(r.Context(), userID)
+		if err != nil {
+			log.Printf("compose source %s: accounts to answer from: %v", email.ID, err)
+		} else if from := accountForReply(accounts, email, catchAllDomains); from != nil {
+			account = from
+		}
+	}
+	accountID := email.AccountID
+	if err == nil && account != nil {
+		accountID = account.ID
+		identities, err := h.db.ListAccountIdentities(r.Context(), userID, accountID)
 		if err != nil {
 			identities = nil
 		}
-		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, email.AccountID)
-		if err != nil {
-			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
-			domains = nil
-		}
 		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
-		from := replyFrom(account, identities, email, folderMailbox, domains)
+		from := replyFrom(account, identities, email, folderMailbox, catchAllDomains(accountID))
 		identityID = from.Identity.ID
 		if from.Address != "" {
 			oneTimeFrom = map[string]string{"name": account.FromName(), "email": from.Address}
@@ -6771,7 +6842,7 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"account_id":     email.AccountID,
+		"account_id":     accountID,
 		"identity_id":    identityID,
 		"one_time_from":  oneTimeFrom,
 		"own_emails":     ownEmails,
@@ -6794,12 +6865,17 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 
 // composeSourceCIDReferences turns the quoted message's inline parts back
 // from their Gofer addresses to cid: references, which compose attaches
-// again. A Gofer address would reach the recipient as a broken link.
+// again. A Gofer address would reach the recipient as a broken link. The
+// sender chooses the Content-IDs, so each is cleaned, in inlineImages too, as
+// it is when the reply is sent, and written as text: one with quotes or tags
+// in it could otherwise add to the HTML, which was already sanitized.
 func composeSourceCIDReferences(body string, messageID int64, inlineImages []composeSourceAttachment) string {
-	for _, att := range inlineImages {
-		local := inlineContentURL(messageID, att.ContentID)
-		body = strings.ReplaceAll(body, local, "cid:"+att.ContentID)
-		body = strings.ReplaceAll(body, html.EscapeString(local), "cid:"+html.EscapeString(att.ContentID))
+	for i := range inlineImages {
+		local := inlineContentURL(messageID, inlineImages[i].ContentID)
+		inlineImages[i].ContentID = cleanContentID(inlineImages[i].ContentID)
+		reference := "cid:" + html.EscapeString(inlineImages[i].ContentID)
+		body = strings.ReplaceAll(body, local, reference)
+		body = strings.ReplaceAll(body, html.EscapeString(local), reference)
 	}
 	return body
 }
@@ -6938,6 +7014,8 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		"html_body":     email.HTMLBody,
 		// A draft written in Markdown opens in Markdown again.
 		"compose_format": composeDraftFormat(email.TextBody, email.HTMLBody),
+		"compose_macros": h.draftMacros(r.Context(), localID),
+		"scheduled_for":  h.draftScheduledFor(r.Context(), localID),
 		"in_reply_to":    email.InReplyTo,
 		"references":     email.References,
 		"attachments":    attachments,
@@ -6999,6 +7077,27 @@ func contactsToAddressList(contacts []models.Contact) string {
 		parts = append(parts, message.FormatAddress(c.Name, c.Email))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// contactAddresses reads each contact as one address to send to. Those
+// without an address are left out, as contactsToAddressList leaves them out,
+// and one whose address isn't a single address is an error.
+func contactAddresses(contacts []models.Contact) ([]*netmail.Address, error) {
+	var addresses []*netmail.Address
+	for _, c := range contacts {
+		if c.Email == "" {
+			continue
+		}
+		parsed, err := message.ParseAddressList(message.FormatAddress(c.Name, c.Email))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed) != 1 {
+			return nil, fmt.Errorf("%q is not one address", c.Email)
+		}
+		addresses = append(addresses, parsed[0])
+	}
+	return addresses, nil
 }
 
 // composeRecipients reads who the message in the compose form goes to. One
@@ -7346,14 +7445,18 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
-// How validComposeThreadHeaders finds the message a reply answers, in this
-// order. They are two queries because SQLite reads all of an account's
-// messages for one that asks for either ID.
+// How replyParent finds the message a reply answers, in this order. They are
+// two queries because SQLite reads all of an account's messages for one that
+// asks for either ID.
 const (
 	replyParentByProviderID  = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`
 	replyParentBySubmittedID = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND internet_message_id = ? LIMIT 1`
 )
 
+// validComposeThreadHeaders returns the In-Reply-To and References a message
+// sent from accountID gets, or none when it isn't a reply to mail its owner
+// has with the same subject. That mail can be in another of their accounts:
+// Local folders send nothing, and From can be changed while replying.
 func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
@@ -7363,28 +7466,59 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 		return "", ""
 	}
 	parentID := ids[0]
+	accountIDs, err := h.replyParentAccounts(ctx, accountID)
+	if err != nil {
+		log.Printf("list the accounts of account %s's owner for a reply: %v", accountID, err)
+		accountIDs = []string{accountID}
+	}
+	for _, id := range accountIDs {
+		if sentID, ok := h.replyParent(ctx, id, parentID, subject); ok {
+			if sentID != "" && sentID != parentID {
+				referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+				parentID = sentID
+			}
+			inReplyTo := "<" + parentID + ">"
+			return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+		}
+	}
+	return "", ""
+}
 
+// replyParentAccounts lists the accounts of accountID's owner, that one first.
+func (h *Handler) replyParentAccounts(ctx context.Context, accountID string) ([]string, error) {
+	rows, err := h.db.Read().QueryContext(ctx, `SELECT id FROM accounts
+		WHERE COALESCE(user_id, '') = (SELECT COALESCE(user_id, '') FROM accounts WHERE id = ?)
+		ORDER BY id != ?, id`, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// replyParent looks in one account for the message with parentID that a
+// message with subject answers, and returns the ID its recipients have.
+func (h *Handler) replyParent(ctx context.Context, accountID, parentID, subject string) (sentID string, ok bool) {
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
 	// A provider that renames what it sends, as Gmail does, leaves the ID
 	// Gofer submitted in internet_message_id, and its own, the one the
 	// recipients have, in message_id_normalized.
-	var parentSubject, sentID string
+	var parentSubject string
 	err := h.db.Read().QueryRowContext(ctx, replyParentByProviderID, accountID, parentID).Scan(&parentSubject, &sentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = h.db.Read().QueryRowContext(ctx, replyParentBySubmittedID, accountID, "<"+parentID+">").Scan(&parentSubject, &sentID)
 	}
 	parentSubject = message.BaseSubject(parentSubject)
-	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
-		return "", ""
-	}
-	if sentID != "" && sentID != parentID {
-		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
-		parentID = sentID
-	}
-
-	inReplyTo := "<" + parentID + ">"
-	return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+	return sentID, err == nil && parentSubject != "" && parentSubject == message.BaseSubject(subject)
 }
 
 func sentSnippet(body, subject string) string {
