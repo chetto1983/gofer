@@ -20,6 +20,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const (
@@ -351,6 +353,9 @@ func (m *Manager) FinishPasskeyRegistration(ctx context.Context, challengeToken,
 		); err != nil {
 			return fmt.Errorf("strengthen session after passkey enrollment: %w", err)
 		}
+		if err := storage.KeepWebPushForSession(ctx, tx, current.ID, current.ID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO auth_events (
 				id, occurred_at, actor_user_id, subject_user_id, session_id,
@@ -397,6 +402,7 @@ func (m *Manager) RemovePasskey(ctx context.Context, sessionToken, passkeyID, us
 	if passkeyID == "" {
 		return nil, ErrPasskeyNotFound
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -419,7 +425,7 @@ func (m *Manager) RemovePasskey(ctx context.Context, sessionToken, passkeyID, us
 			return ErrPasskeyNotFound
 		}
 		canRemove, err := canRemovePasskeyInTransaction(
-			ctx, tx, current.UserID, passkeyID, rpID, m.configuredFederatedLoginAvailability(),
+			ctx, tx, current.UserID, passkeyID, rpID, availability,
 		)
 		if err != nil {
 			return err
@@ -614,8 +620,12 @@ func (m *Manager) listPasskeysForUser(ctx context.Context, userID string) ([]Pas
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate passkey summaries: %w", err)
 	}
+	if len(passkeys) == 0 {
+		return passkeys, nil
+	}
+	availability := m.loginAvailability(ctx, userID)
 	for index := range passkeys {
-		canRemove, err := m.canRemovePasskey(ctx, userID, passkeys[index].ID, rpID)
+		canRemove, err := m.canRemovePasskey(ctx, userID, passkeys[index].ID, rpID, availability)
 		if err != nil {
 			return nil, err
 		}
@@ -628,13 +638,13 @@ func (m *Manager) listPasskeysForUser(ctx context.Context, userID string) ([]Pas
 	return passkeys, nil
 }
 
-func (m *Manager) canRemovePasskey(ctx context.Context, userID, passkeyID, rpID string) (bool, error) {
+func (m *Manager) canRemovePasskey(ctx context.Context, userID, passkeyID, rpID string, availability federatedLoginAvailability) (bool, error) {
 	tx, err := m.db.Read().BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	return canRemovePasskeyInTransaction(ctx, tx, userID, passkeyID, rpID, m.configuredFederatedLoginAvailability())
+	return canRemovePasskeyInTransaction(ctx, tx, userID, passkeyID, rpID, availability)
 }
 
 func canRemovePasskeyInTransaction(

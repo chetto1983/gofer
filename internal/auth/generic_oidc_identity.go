@@ -70,6 +70,9 @@ func (m *Manager) authenticateOIDCIdentity(ctx context.Context, claims *OIDCIDTo
 	if errors.Is(err, ErrSignInMethodNotAllowed) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
+	if errors.Is(err, ErrPasskeySignInRequired) {
+		return nil, nil, federatedLoginError(FederatedLoginFailurePasskeyRequired)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}
@@ -238,6 +241,7 @@ func (m *Manager) UnlinkOIDCIdentity(
 	if identityID == "" {
 		return nil, ErrFederatedIdentityUnknown
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -262,7 +266,7 @@ func (m *Manager) UnlinkOIDCIdentity(
 			return ErrFederatedIdentityUnknown
 		}
 		canUnlink, err := canRemoveAuthenticatorInTransaction(
-			ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability(),
+			ctx, tx, current.UserID, rpID, availability,
 			authenticatorRemoval{IdentityID: identityID},
 		)
 		if err != nil {
