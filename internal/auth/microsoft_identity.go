@@ -72,6 +72,9 @@ func (m *Manager) authenticateMicrosoftIdentity(ctx context.Context, claims *Mic
 	if errors.Is(err, ErrSignInMethodNotAllowed) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
+	if errors.Is(err, ErrPasskeySignInRequired) {
+		return nil, nil, federatedLoginError(FederatedLoginFailurePasskeyRequired)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}
@@ -252,6 +255,7 @@ func (m *Manager) UnlinkMicrosoftIdentity(
 	if identityID == "" {
 		return nil, ErrFederatedIdentityUnknown
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -276,7 +280,7 @@ func (m *Manager) UnlinkMicrosoftIdentity(
 			return ErrFederatedIdentityUnknown
 		}
 		canUnlink, err := canRemoveAuthenticatorInTransaction(
-			ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability(),
+			ctx, tx, current.UserID, rpID, availability,
 			authenticatorRemoval{IdentityID: identityID},
 		)
 		if err != nil {
