@@ -20933,7 +20933,11 @@ function _composeRecipientSuggestionBox(field) {
   return box
 }
 
+// _hideComposeRecipientSuggestions closes the list and drops a search still on
+// its way: one that opened later would take the next click or Enter.
 function _hideComposeRecipientSuggestions(field) {
+  clearTimeout(_composeRecipientSuggestTimer)
+  _composeRecipientSuggestSeq++
   var box = field && field.querySelector ? field.querySelector("[data-compose-recipient-suggestions]") : null
   if (!box) return
   box.hidden = true
@@ -21033,7 +21037,9 @@ function _scheduleComposeRecipientSuggestions(input) {
         if (seq !== _composeRecipientSuggestSeq) return
         _renderComposeRecipientSuggestions(input, data.results || [])
       })
-      .catch(function () { _hideComposeRecipientSuggestions(field) })
+      .catch(function () {
+        if (seq === _composeRecipientSuggestSeq) _hideComposeRecipientSuggestions(field)
+      })
   }, 140)
 }
 
