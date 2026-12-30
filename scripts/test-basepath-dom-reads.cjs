@@ -144,7 +144,7 @@ function page(base, code, extra) {
   const code = [
     slice('var _composeImageRoutes =', 'function _composeEditorText('),
     slice('function _composeHTMLForEditor(', 'function syncComposeEditor('),
-    slice('function _composeHoldRemoteImages(', 'function syncComposeRemoteImagesNotice('),
+    slice('function _composeHoldRemoteContent(', 'function syncComposeRemoteImagesNotice('),
   ].join('\n')
   const stubs = { _inlineComposeStyleRules() {}, composeSourceRemoteAllowed: () => true, _composePlainToHTML: (text) => text }
   const compose = (base) => page(base, code, stubs)

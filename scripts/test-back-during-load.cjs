@@ -15,7 +15,7 @@ function reloads(loadedFor, address) {
     performance: {getEntriesByType: type => type === 'navigation' && loadedFor ? [{name: loadedFor}] : []},
     addEventListener() {},
   }
-  vm.runInNewContext(source, {window, URL, history: {state: null}, document: {body: {addEventListener() {}}, addEventListener() {}}})
+  vm.runInNewContext(source, {window, URL, goferPath: () => window.location.pathname, history: {state: null}, document: {body: {addEventListener() {}}, addEventListener() {}}})
   assert(window.GoferNavigation, 'The router starts')
   return count
 }
