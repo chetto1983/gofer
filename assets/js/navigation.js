@@ -11,7 +11,7 @@
   var loaded = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType("navigation")[0]
   if (loaded && /^https?:/.test(loaded.name)) {
     var loadedFor = new URL(loaded.name)
-    if (loadedFor.pathname + loadedFor.search !== window.location.pathname + window.location.search) window.location.reload()
+    if (loadedFor.pathname + loadedFor.search !== window.location.pathname + window.location.search) window.location.reload() // basepath-guard: ok, both as the browser has them
   }
 
   var tabs = ["accounts", "sync", "rules", "operations", "contacts", "appearance", "regional", "compose-display", "security", "advanced", "export-import", "about"]
@@ -495,7 +495,7 @@
     previous = null
     // Not left to afterSettle: a switch that starts before it and fails would
     // put this section back under the last one's address.
-    committed = { address: window.location.pathname + window.location.search, state: history.state }
+    committed = { address: goferPath() + window.location.search, state: history.state }
     var main = document.getElementById("main-content")
     main.removeAttribute("data-navigation-pending")
     main.removeAttribute("aria-busy")
