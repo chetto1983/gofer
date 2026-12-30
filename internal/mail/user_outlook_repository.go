@@ -18,7 +18,6 @@ type outlookSyncRepository interface {
 	gmailSyncRepository
 	ListProviderMessageIDBackfillCandidates(ctx context.Context, accountID string, limit int) ([]storage.ProviderMessageIDBackfillCandidate, error)
 	SetFolderCopyProviderID(ctx context.Context, messageID int64, folderID, providerMessageID string) error
-	HasProviderFolderMessagesMissingSender(ctx context.Context, accountID, folderID string) (bool, error)
 	KnownProviderFolderCopies(ctx context.Context, accountID, folderID string, providerMessageIDs []string) (map[string]bool, error)
 	StartProviderFolderBaseline(ctx context.Context, folderID string) error
 	MarkProviderMessageRemovedFromFolder(ctx context.Context, accountID, folderID, providerMessageID string) error
@@ -72,16 +71,6 @@ func (r *userIMAPScope) ListProviderMessageIDBackfillCandidates(ctx context.Cont
 	err := r.call(ctx, func(db *storage.DB) error {
 		var err error
 		result, err = db.ListProviderMessageIDBackfillCandidates(ctx, accountID, limit)
-		return err
-	})
-	return result, err
-}
-
-func (r *userIMAPScope) HasProviderFolderMessagesMissingSender(ctx context.Context, accountID, folderID string) (bool, error) {
-	var result bool
-	err := r.call(ctx, func(db *storage.DB) error {
-		var err error
-		result, err = db.HasProviderFolderMessagesMissingSender(ctx, accountID, folderID)
 		return err
 	})
 	return result, err
@@ -257,5 +246,30 @@ func (o *SyncOrchestrator) outlookJSON(ctx context.Context, method, endpoint, to
 			return err
 		}
 	}
-	return o.outlookRequest(ctx, token, func(access string) error { return providerJSON(ctx, method, endpoint, access, headers, body, out) })
+	delegated := strings.HasPrefix(endpoint, outlookGraphBaseURL+"/users/")
+	err := o.outlookRequest(ctx, token, func(access string) error {
+		// The initial token was checked before polling shared mailboxes.
+		// A managed 401 retry may have replaced it with a personal token.
+		if o.imapScope != nil && access != token && delegated &&
+			!sharedGraphEnabled(ctx, o.tokenProvider, o.imapScope.id) {
+			return errSharedGraphAccess
+		}
+		err := providerJSON(ctx, method, endpoint, access, headers, body, out)
+		if delegated {
+			return outlookDelegatedError(err)
+		}
+		return err
+	})
+	// Honor the managed account gate first. A delegated read with a retry
+	// deadline must also stop the mailbox poll before any access probes,
+	// including in a single store without an account gate.
+	if api, ok := err.(*providerAPIError); ok && delegated && method == http.MethodGet {
+		if api.RetryAt.After(time.Now()) {
+			return &outlookMailboxRetry{at: api.RetryAt}
+		}
+		if api.StatusCode == http.StatusTooManyRequests {
+			return &outlookMailboxRetry{at: time.Now().Add(outlookThrottleFallback)}
+		}
+	}
+	return err
 }

@@ -1839,7 +1839,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (!toggle) return
 
       var mode = btn.getAttribute("data-email-body-mode-button")
-      if (mode !== "dark" && mode !== "light" && mode !== "original") return
+      if (mode !== "dark" && mode !== "light" && mode !== "original" && mode !== "text") return
 
       var emailId = toggle.getAttribute("data-email-body-style-toggle")
       var headerToggle = btn.getAttribute("data-email-body-mode-global") === "true"
@@ -8988,6 +8988,7 @@ document.addEventListener("DOMContentLoaded", function () {
       oauth_expired_state: goferT("js.accounts.connect_error.oauth_expired_state"),
       oauth_session_mismatch: goferT("js.accounts.connect_error.oauth_session_mismatch"),
       oauth_no_code: goferT("js.accounts.connect_error.oauth_no_code"),
+      outlook_shared_refused: goferT("js.accounts.connect_error.outlook_shared_refused"),
       oauth_exchange_failed: goferT("js.accounts.connect_error.oauth_exchange_failed"),
       oauth_device_failed: goferT("js.accounts.connect_error.oauth_device_failed"),
       oauth_device_declined: goferT("js.accounts.connect_error.oauth_device_declined"),
@@ -17264,6 +17265,189 @@ function updateCalendarTeamsForm(form, selected, locked) {
   updateCalendarTeamsPreview(form, locked)
 }
 
+// The meeting service a provider's calendars make meetings with, or null.
+function calendarOwnMeetingService(provider) {
+  if (provider === "gmail") return {id: "google-meet", name: "Google Meet"}
+  if (provider === "outlook") return {id: "teams", name: "Microsoft Teams"}
+  return null
+}
+
+// The Online meeting dropdown lists what the chosen calendar can use and
+// shows what is on. The calendar's own service is kept in a hidden checkbox
+// that comes with its options; a service that can't be used now is listed
+// but can't be chosen. The person's servers are listed by address: a room on
+// one is a link in the event's location, and works in any calendar.
+function updateCalendarMeetingChoice(form, selected) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  var options = form.querySelector("[data-calendar-teams-options]")
+  if (!row || !options) return
+  var own = calendarOwnMeetingService(selected && selected.dataset.calendarSourceProvider)
+  // Teams on an event Microsoft already made it for has a switch of its own.
+  var fixed = !!own && !!options.querySelector("[data-calendar-meeting-fixed]")
+  row.querySelector("[data-calendar-meeting-choice]").hidden = fixed
+  var servers = calendarMeetingServers(row)
+  var offered = servers.filter(function (server) { return server.offered })
+  row.hidden = !own && !offered.length
+  if (fixed || row.hidden) return
+  var entries = [["none", goferT("js.calendar.create.no_online_meeting")]], unavailable = [], value = "none"
+  var room = calendarRoomsIn(form.querySelector('[name="location"]').value, servers)[0]
+  if (room) value = room.server.address
+  if (own) {
+    var toggle = options.querySelector("[data-calendar-teams-toggle]")
+    var available = !!toggle && toggle.dataset.calendarTeamsAvailable === "true"
+    entries.push([own.id, own.name])
+    if (!available) unavailable.push(own.id)
+    else if (toggle.checked) value = own.id
+  }
+  offered.forEach(function (server) { entries.push([server.address, server.name]) })
+  // A server the event has a room on stays a choice while the form is open,
+  // even one that isn't offered, so its room can be chosen back.
+  if (room && !room.server.offered) row._calendarOtherServer = room.server
+  if (row._calendarOtherServer) entries.push([row._calendarOtherServer.address, row._calendarOtherServer.name])
+  setCalendarMeetingChoices(row, entries, unavailable, value)
+  showCalendarRoomLink(row, room && value === room.server.address ? room.link : "")
+}
+
+// calendarMeetingServers are the meeting servers the form knows.
+function calendarMeetingServers(row) {
+  if (!row._calendarMeetingServers) row._calendarMeetingServers = JSON.parse(row.dataset.calendarMeetingServers)
+  return row._calendarMeetingServers
+}
+
+// showCalendarRoomLink shows the event's room under the dropdown, or
+// nothing for "".
+function showCalendarRoomLink(row, link) {
+  var panel = row.querySelector("[data-calendar-room-link]")
+  var anchor = panel.querySelector("[data-calendar-room-url]")
+  panel.hidden = !link
+  if (link) anchor.href = link
+  else anchor.removeAttribute("href")
+  anchor.textContent = link
+}
+
+// calendarRoomsIn finds the links to rooms on servers in text, as they're
+// written there, each with its server. It mirrors MeetingServerOf in
+// internal/calendar/meeting_servers.go.
+function calendarRoomsIn(text, servers) {
+  var folders = ["static", "images", "libs", "css", "sounds", "fonts", "lang", "http-bind", "xmpp-websocket", "colibri-ws", "conference-request"]
+  // One server's address can be inside another's, so the longest go first.
+  servers = servers.slice().sort(function (a, b) { return b.address.length - a.address.length })
+  function serverOf(raw) {
+    try { var link = new URL(raw) } catch (_) { return undefined }
+    return servers.find(function (server) {
+      var at = new URL(server.address)
+      var base = at.pathname.replace(/\/+$/, "") + "/" // basepath-guard: ok, a meeting server's address, not Gofer's
+      if (link.host !== at.host || link.username || link.pathname.indexOf(base) !== 0) return false // basepath-guard: ok, a meeting server's address, not Gofer's
+      var parts = link.pathname.slice(base.length).replace(/\/$/, "").split("/") // basepath-guard: ok, a meeting server's address, not Gofer's
+      var last = parts[parts.length - 1]
+      return parts.length <= 2 && !!parts[0] && !!last && folders.indexOf(parts[0]) === -1 && !/\.(html?|js|css|json|png|svg|ico|txt)$/i.test(last)
+    })
+  }
+  return (String(text || "").match(/https:\/\/[^\s<>"']+/g) || []).map(function (link) {
+    link = link.replace(/[).,;]+$/, "")
+    return {link: link, server: serverOf(link)}
+  }).filter(function (room) { return room.server })
+}
+
+// newCalendarRoomName is what every room's name ends in: random letters and
+// digits, so nobody can guess a meeting's address. The ones easily mistaken
+// for each other are left out.
+function newCalendarRoomName() {
+  var letters = "abcdefghijkmnpqrstuvwxyz23456789"
+  return Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (byte) { return letters[byte % 32] }).join("")
+}
+
+// calendarRoomLink is the link of the room with name on server. When the
+// server asks for it, the room is named after the event first, in the plain
+// letters and digits an address can hold.
+function calendarRoomLink(form, server, name) {
+  var title = server.eventTitle ? form.querySelector('[name="summary"]').value : ""
+  var start = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "")
+  return server.address + "/" + (start ? start + "-" : "") + name
+}
+
+// chooseCalendarRoom puts a room on the server at address in the event's
+// location, in place of a room on another one. For no server's address it
+// takes the room out and leaves the rest. Chosen again, a server gives the
+// event the same room, which guests may have already.
+function chooseCalendarRoom(form, address) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  var field = form.querySelector('[name="location"]')
+  var servers = calendarMeetingServers(row)
+  var server = servers.find(function (one) { return one.address === address })
+  var rooms = calendarRoomsIn(field.value, servers)
+  if (server ? rooms[0] && rooms[0].server === server : !rooms.length) return
+  var kept = form._calendarRooms = form._calendarRooms || {}
+  // A room this form didn't make keeps its name, whatever the title says.
+  if (rooms[0] && (!kept[rooms[0].server.address] || kept[rooms[0].server.address].link !== rooms[0].link)) kept[rooms[0].server.address] = {link: rooms[0].link}
+  if (server) {
+    var room = kept[address] = kept[address] || {name: newCalendarRoomName()}
+    if (room.name) room.link = calendarRoomLink(form, server, room.name)
+    if (rooms.length) {
+      field.value = field.value.replace(rooms.shift().link, function () { return room.link })
+    } else {
+      var place = field.value.trim()
+      field.value = place ? place + ", " + room.link : room.link
+    }
+  }
+  rooms.forEach(function (room) {
+    var at = field.value.lastIndexOf(room.link)
+    field.value = [field.value.slice(0, at).replace(/[\s,;]+$/, ""), field.value.slice(at + room.link.length).replace(/^[\s,;]+/, "")].filter(Boolean).join(", ")
+  })
+}
+
+// renameCalendarRoom keeps the title in a room's name current while the
+// room is only in this form. A saved event's room never changes.
+function renameCalendarRoom(form) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  if (!row || !form._calendarRooms) return
+  var field = form.querySelector('[name="location"]')
+  calendarMeetingServers(row).forEach(function (server) {
+    var room = form._calendarRooms[server.address]
+    if (!room || !room.name || field.value.indexOf(room.link) === -1) return
+    var link = calendarRoomLink(form, server, room.name)
+    field.value = field.value.replace(room.link, function () { return link })
+    room.link = link
+  })
+}
+
+// setCalendarMeetingChoices lists entries, [id, name] pairs, in the Online
+// meeting dropdown, with unavailable ones that can't be chosen, and shows
+// value. The list is only touched when something changed.
+function setCalendarMeetingChoices(row, entries, unavailable, value) {
+  var input = row.querySelector("[data-calendar-meeting-input]")
+  var state = JSON.stringify([entries, unavailable, value])
+  if (row._calendarMeetingChoices === state && input.value === value) return
+  row._calendarMeetingChoices = state
+  input.value = value
+  window.templ.select.setItems(row.querySelector("#calendar-create-meeting"), entries)
+  row.querySelectorAll('[data-slot="select-item"]').forEach(function (item) {
+    var off = unavailable.indexOf(item.getAttribute("data-templ-value")) !== -1
+    item.toggleAttribute("data-disabled", off)
+    if (off) item.setAttribute("aria-disabled", "true")
+    else item.removeAttribute("aria-disabled")
+  })
+}
+
+function chooseCalendarMeeting(form, choice) {
+  var toggle = form.querySelector("[data-calendar-teams-options] [data-calendar-teams-toggle]")
+  var selected = calendarSelectedSource(form)
+  var own = calendarOwnMeetingService(selected && selected.dataset.calendarSourceProvider)
+  var on = !!own && choice === own.id
+  chooseCalendarRoom(form, choice)
+  if (!toggle || toggle.checked === on) return
+  toggle.checked = on
+  if (form.querySelector("[data-calendar-meet-existing]")) toggleCalendarMeetRemoval(toggle)
+}
+
+// calendarSelectedSource is the entry of the calendar the event goes to.
+function calendarSelectedSource(form) {
+  var source = form.querySelector('[name="source_id"]')
+  var select = form.querySelector("[data-calendar-create-source-select]")
+  if (!source || !select) return undefined
+  return Array.from(select.querySelectorAll('[data-slot="select-item"]')).find(function (choice) { return choice.getAttribute("data-templ-value") === source.value })
+}
+
 // The conference is prepared independently of the event draft. Changes to
 // dates, guests, or title must not allocate another meeting or lose its link.
 function updateCalendarMeetPreview(form, locked) {
@@ -17506,7 +17690,14 @@ function toggleCalendarMeetRemoval(toggle) {
 }
 
 function copyCalendarMeetLink(button) {
-  var link = button.closest("[data-calendar-meet-preview]").querySelector("[data-calendar-meet-url]")
+  copyCalendarLink(button, button.closest("[data-calendar-meet-preview]").querySelector("[data-calendar-meet-url]"))
+}
+
+function copyCalendarRoomLink(button) {
+  copyCalendarLink(button, button.closest("[data-calendar-room-link]").querySelector("[data-calendar-room-url]"))
+}
+
+function copyCalendarLink(button, link) {
   if (!link || !link.href || !navigator.clipboard) return
   navigator.clipboard.writeText(link.href).then(function () {
     button.textContent = goferT("js.calendar.meeting.copied")
@@ -17581,6 +17772,7 @@ function updateCalendarCreateForm(form) {
   var allDay = form.querySelector('[name="all_day"]').checked
   form.querySelectorAll("input, select, textarea").forEach(function (input) { input.disabled = locked })
   updateCalendarTeamsForm(form, selected, locked)
+  updateCalendarMeetingChoice(form, selected)
   var sourceTrigger = sourceSelect && sourceSelect.querySelector(".select-trigger")
   form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-slot="date-picker-trigger"]').forEach(function (trigger) {
     trigger.disabled = locked
@@ -18018,7 +18210,16 @@ document.addEventListener("change", function (event) {
   var form = event.target && event.target.closest && event.target.closest("[data-calendar-create-form]")
   if (!form || form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   setCalendarCreateError(form, "")
+  if (event.target.matches("[data-calendar-meeting-input]")) chooseCalendarMeeting(form, event.target.value)
   updateCalendarCreateForm(form)
+})
+
+document.addEventListener("input", function (event) {
+  if (!event.target || !event.target.matches('[data-calendar-create-form] [name="summary"], [data-calendar-create-form] [name="location"]')) return
+  var form = event.target.closest("[data-calendar-create-form]")
+  if (form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
+  if (event.target.name === "summary") renameCalendarRoom(form)
+  updateCalendarMeetingChoice(form, calendarSelectedSource(form))
 })
 
 document.addEventListener("input", function (event) {
@@ -20010,6 +20211,14 @@ function selectComposeAccount(el, fromPane) {
   var display = document.getElementById(prefix + "from-display")
   if (idField) idField.value = accountId
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = ""
+  var changed = document.getElementById(prefix + "from-changed")
+  // A deliberate choice of the account has no identity ID. Keep it
+  // distinct from an unfinished custom address with that same empty ID.
+  if (changed) changed.value = identityId ? "true" : "account"
+  var warning = document.getElementById(prefix + "form")?.querySelector?.("[data-compose-missing-from]")
+  if (warning) warning.classList.add("hidden")
   if (display) display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
   syncComposeAccountItems(fromPane ? "pane" : "dialog", accountId, identityId)
   var form = document.getElementById(prefix + "form")
@@ -20151,6 +20360,12 @@ function activateComposeOneTimeFrom(form, animate) {
     row.classList.remove("hidden")
     var identityField = form.querySelector('input[name="identity_id"]')
     if (identityField) identityField.value = ""
+    var sharedField = form.querySelector('input[name="shared_from"]')
+    if (sharedField) sharedField.value = ""
+    var changed = form.querySelector('input[name="from_changed"]')
+    if (changed) changed.value = "true"
+    var warning = form.querySelector("[data-compose-missing-from]")
+    if (warning) warning.classList.add("hidden")
     setComposeOneTimeRoute(form, accountId, "")
   }, animate)
 }
@@ -20261,10 +20476,10 @@ function _renderComposeOneTimeDisplay(form) {
 // sent, or is empty when nothing does or the row is off.
 function composeOneTimeFromError(form) {
   if (!composeOneTimeActive(form)) return ""
+  var addressError = composeOneTimeAddressError(form)
+  if (addressError) return addressError
   var row = composeOneTimeRow(form)
   var email = String(row.querySelector("[data-compose-one-time-email]").value || "").trim()
-  if (!email) return goferT("js.compose.from.need_address")
-  if (!_isComposeRecipientValid(email) || email.indexOf("*") >= 0) return goferT("js.compose.from.invalid")
   var route = _selectedComposeOneTimeRoute(row)
   if (!route) return goferT("js.compose.from.need_server")
   if (route.dataset.fromKind === "domains") {
@@ -20275,14 +20490,25 @@ function composeOneTimeFromError(form) {
   return ""
 }
 
+// composeOneTimeAddressError says what is wrong with the one-time From's
+// address itself, whichever server sends it.
+function composeOneTimeAddressError(form) {
+  if (!composeOneTimeActive(form)) return ""
+  var email = String(composeOneTimeRow(form).querySelector("[data-compose-one-time-email]").value || "").trim()
+  if (!email) return goferT("js.compose.from.need_address")
+  if (!_isComposeRecipientValid(email) || email.indexOf("*") >= 0) return goferT("js.compose.from.invalid")
+  return ""
+}
+
 // _renderComposeOneTimeNote shows what is wrong with the address once it
-// has been checked, and otherwise what the chosen server does with it.
-function _renderComposeOneTimeNote(form, showError) {
+// has been checked, and otherwise what the chosen server does with it. An
+// errorText takes the place of the usual words for what is wrong.
+function _renderComposeOneTimeNote(form, showError, errorText) {
   var row = composeOneTimeRow(form)
   var note = row && row.querySelector("[data-compose-one-time-note]")
   if (!note) return
   var email = row.querySelector("[data-compose-one-time-email]")
-  var error = showError ? composeOneTimeFromError(form) : ""
+  var error = showError ? errorText || composeOneTimeFromError(form) : ""
   var route = _selectedComposeOneTimeRoute(row)
   var text = error || (composeOneTimeActive(form) && route ? route.dataset.fromNote || "" : "")
   var warns = !error && !!route && route.dataset.fromWarns === "true"
@@ -20382,8 +20608,12 @@ function resetComposeForm(fromPane, skipCleanup) {
   var prefix = fromPane ? "compose-pane-" : "compose-"
   var form = document.getElementById(prefix + "form")
   if (!form) return
-  delete form._composeSharedFrom
+  // A response for the last message must never save or send a new one
+  // that happens to reuse the same compose dialog.
   resetComposeDraftSave(form)
+  var changed = document.getElementById(prefix + "from-changed")
+  if (changed) changed.value = ""
+  delete form._composeSharedFrom
   delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"], input[name="compose_macros"]')
@@ -25059,6 +25289,7 @@ function handleComposeSendResult(status, data) {
 
 function saveComposeDraft(fromPane, auto) {
   var form = document.getElementById(fromPane ? "compose-pane-form" : "compose-form")
+  if (form && form.dataset.composeSending === "true") return Promise.resolve(false)
   if (form && form._composeDraftSave) {
     // Edits made while waiting go into this save too. Only a window that has
     // moved on to another message drops it.
@@ -25077,23 +25308,29 @@ function saveComposeDraft(fromPane, auto) {
     if (!auto) _setComposeDraftButtonState(form, "failed")
     return Promise.resolve(false)
   }
+  // A shared mailbox's From that is no longer offered already shows its
+  // warning in the form, and the server refuses the draft until another From
+  // is chosen: an autosave waits for that, a manual save says so.
+  var missingFrom = form.querySelector("[data-compose-missing-from]")
+  if (auto && missingFrom && !missingFrom.classList.contains("hidden")) return Promise.resolve(false)
+  // A Custom From without a whole address would save the draft as from the
+  // account, and change who a scheduled message is from. A draft may keep an
+  // address that its server doesn't take: only sending refuses that.
+  if (composeOneTimeAddressError(form)) {
+    if (auto) {
+      _renderComposeOneTimeNote(form, true, goferT("js.compose.from.not_saved"))
+    } else {
+      validateComposeOneTimeFrom(form)
+      _setComposeDraftButtonState(form, "failed")
+    }
+    return Promise.resolve(false)
+  }
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
     if (inputs[i].name && !_composeSkipsField(form, inputs[i])) params.append(inputs[i].name, inputs[i].value)
   }
   if (params.get("draft_id") && form.dataset.draftVersion) params.set("draft_version", form.dataset.draftVersion)
-  var oneTimeError = composeOneTimeFromError(form)
-  if (oneTimeError && /valid address|address to send/.test(oneTimeError)) {
-    // A draft may keep an address a server would refuse, but not one that
-    // isn't an address: an autosave waits for it, a manual save says so.
-    if (!auto) {
-      _setComposeDraftButtonState(form, "failed")
-      validateComposeOneTimeFrom(form)
-      return Promise.resolve(false)
-    }
-    ;["one_time_from", "from_name", "from_email", "send_via"].forEach(function (name) { params.delete(name) })
-  }
 
   _setComposeDraftButtonState(form, "saving")
   var revision = form._composeDraftRevision
@@ -25120,10 +25357,14 @@ function saveComposeDraft(fromPane, auto) {
       draftField.value = data.draft_id
       form.dataset.draftVersion = data.draft_version || ""
     }
-    var current = form._composeDraftRevision === revision
-    if (current) form.dataset.composeDirty = "false"
-    _setComposeDraftButtonState(form, current ? "saved" : "default")
-    return current
+    var edited = form._composeDraftRevision !== revision
+    // The draft is now in the chosen From's mailbox; a later save moves it
+    // again only after another change of From.
+    var fromChanged = form.querySelector('input[name="from_changed"]')
+    if (!edited && fromChanged && params.get("from_changed")) fromChanged.value = ""
+    if (!edited) form.dataset.composeDirty = "false"
+    _setComposeDraftButtonState(form, edited ? "default" : "saved")
+    return true
   }).catch(function (err) {
     if (!form.isConnected || form._composeDraftSave !== request) return false
     form.dataset.composeDirty = "true"
@@ -26553,6 +26794,7 @@ function _composeValsFromDraft(draft) {
   return {
     account_id: draft.account_id || "",
     identity_id: draft.identity_id || "",
+    shared_from: draft.shared_from || "",
     one_time_from: oneTime ? "1" : "",
     from_name: oneTime ? oneTime.name || "" : "",
     from_email: oneTime ? oneTime.email || "" : "",
@@ -26829,7 +27071,8 @@ function discardComposeDialog() {
     if (action === "cancel") return
     if (action === "keep") {
       saveComposeDraft(false, false).then(function (saved) {
-        if (!saved) return
+        // Text typed during the save isn't in the draft yet.
+        if (!saved || form.dataset.composeDirty === "true") return
         resetComposeForm(false, true)
         if (window.templ && window.templ.dialog) window.templ.dialog.close("compose-dialog")
         _updateComposeBtn(false)
@@ -26870,6 +27113,15 @@ function sendCompose(fromPane) {
   var formId = fromPane ? "compose-pane-form" : "compose-form"
   var form = document.getElementById(formId)
   if (!form) return
+  if (form._composeDraftSave) {
+    // Keep the usual send fallback unless the sender change failed.
+    var sendSession = form._composeDraftSession
+    return form._composeDraftSave.then(function (saved) {
+      var change = form.querySelector('input[name="from_changed"]')?.value
+      if (!saved && (change === "true" || change === "account")) return
+      if (form._composeDraftSession === sendSession && document.getElementById(formId) === form) sendCompose(fromPane)
+    })
+  }
   if (_composePendingUploads(form) > 0) {
     showSendStatus("failed", goferT("js.compose.send.wait_uploads"))
     updateComposeSendState(form)
@@ -27099,6 +27351,14 @@ function scheduleCompose(fromPane, trigger) {
   var formId = fromPane ? "compose-pane-form" : "compose-form"
   var form = document.getElementById(formId)
   if (!form) return
+  if (form._composeDraftSave) {
+    var scheduleSession = form._composeDraftSession
+    return form._composeDraftSave.then(function (saved) {
+      var change = form.querySelector('input[name="from_changed"]')?.value
+      if (!saved && (change === "true" || change === "account")) return
+      if (form._composeDraftSession === scheduleSession && document.getElementById(formId) === form) scheduleCompose(fromPane, trigger)
+    })
+  }
   if (_composePendingUploads(form) > 0) {
     showSendStatus("failed", goferT("js.compose.schedule.wait_uploads"))
     return
@@ -27236,8 +27496,8 @@ function composeNormalizeMessageID(messageId) {
   return messageId.charAt(0) === "<" ? messageId : "<" + messageId + ">"
 }
 
-// The message list knows a message by its id; an open message's reply bar
-// names it by account and Message-ID.
+// Different mailboxes can hold the same Message-ID. Prefer the selected
+// copy's local ID, including when replying from a thread.
 function composeSourceURL(bar) {
   var params = new URLSearchParams()
   if (bar.dataset.emailId) {
@@ -27277,19 +27537,31 @@ function composeAccountEmail(accountId) {
 
 // setComposeAccount sends as the account, or as its identity identityId when
 // the From menu still offers it.
-function setComposeAccount(form, accountId, identityId) {
+function setComposeAccount(form, accountId, identityId, sharedFrom) {
   if (!form || !accountId) return
   var pane = form.id === "compose-pane-form"
   var prefix = pane ? "compose-pane-" : "compose-"
   var scope = pane ? "pane" : "dialog"
   var identityItem = identityId ? document.querySelector('[data-compose-account-scope="' + scope + '"][data-account-id="' + CSS.escape(accountId) + '"][data-identity-id="' + CSS.escape(identityId) + '"]') : null
-  if (!identityItem) identityId = ""
+  // An open tab may have an older From menu. Keep the server-selected
+  // shared identity so a stale or revoked sender fails the next request.
+  if (!identityItem && !sharedFrom) identityId = ""
   var idField = document.getElementById(prefix + "account-id")
   if (idField) idField.value = accountId
   var identityField = document.getElementById(prefix + "identity-id")
   if (identityField) identityField.value = identityId
+  var sharedField = document.getElementById(prefix + "shared-from")
+  if (sharedField) sharedField.value = sharedFrom || ""
+  var changed = document.getElementById(prefix + "from-changed")
+  if (changed) changed.value = ""
+  var warning = form.querySelector?.("[data-compose-missing-from]")
+  if (warning) warning.classList.toggle("hidden", !sharedFrom || !!identityId)
   syncComposeAccountItems(scope, accountId, identityId)
   var display = document.getElementById(prefix + "from-display")
+  if (sharedFrom && (!identityItem || (identityItem.dataset.identityEmail || "").toLowerCase() !== sharedFrom.toLowerCase())) {
+    if (display) display.textContent = sharedFrom
+    return
+  }
   if (identityItem) {
     if (display) display.textContent = (identityItem.dataset.identityName ? identityItem.dataset.identityName + " <" : "") + identityItem.dataset.identityEmail + (identityItem.dataset.identityName ? ">" : "")
     return
@@ -27501,6 +27773,7 @@ function composeValuesFromSource(source, mode) {
   var vals = {
     account_id: source.account_id || "",
     identity_id: source.identity_id || "",
+    shared_from: source.shared_from || "",
     one_time_from: "",
     from_name: "",
     from_email: "",
@@ -27594,7 +27867,7 @@ function writeComposePrefill(form, vals, prefix, mode) {
   setComposeMode(form, mode === "forward" ? "forward" : (mode === "new" ? "new" : "reply"))
   setComposeKind(form, mode)
   _showComposeOptionalFields(form, vals)
-  setComposeAccount(form, vals.account_id, vals.identity_id)
+  setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   syncComposeOneTimeFrom(form)
   _rememberComposeQuoteStart(form)
   applyDefaultComposeSignature(form, true)
@@ -29415,7 +29688,10 @@ function printEmail(emailId) {
   var params = new URLSearchParams({ print: "1", theme: "light", bg: "#ffffff", fg: "#111111" })
   if (emailBodyWantsLargeText()) params.set("text", "large")
   var reading = document.querySelector('[data-email-body-frame][data-email-id="' + emailId + '"]')
-  if (reading && reading.dataset.remoteLoaded === "true") params.set("remote", "true")
+  var bodyMode = reading && reading.dataset.bodyMode || defaultEmailBodyMode()
+  var textOnly = bodyMode === "text"
+  if (textOnly) params.set("mode", "text")
+  if (!textOnly && reading && reading.dataset.remoteLoaded === "true") params.set("remote", "true")
   frame.src = "/email/" + encodeURIComponent(emailId) + "/body?" + params.toString()
   document.body.appendChild(frame)
 }
@@ -30481,17 +30757,10 @@ function emailBodyWantsLargeText() {
   return !!(window.matchMedia && window.matchMedia("(max-width: 1023.98px)").matches)
 }
 
-function translatedEmailBodyURL(iframe, theme, bg, fg, link, original) {
-  var params = new URLSearchParams()
-  params.set("theme", theme)
-  if (original) params.set("mode", "original")
-  if (!original && bg) params.set("bg", bg)
-  if (!original && fg) params.set("fg", fg)
-  if (!original && link) params.set("link", link)
-  if (emailBodyWantsLargeText()) params.set("text", "large")
+function translatedEmailBodyURL(iframe, params) {
   params.set("provider", iframe.dataset.translationProvider || "google_web_basic")
   params.set("target_language", iframe.dataset.translationTargetLanguage || "en")
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+  if (params.get("mode") !== "text" && iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
   return "/email/" + iframe.dataset.emailId + "/body/translated?" + params.toString()
 }
 
@@ -30510,6 +30779,8 @@ function applyEmailBodyTheme(targetFrame, forceReload) {
   var baseTheme = getEmailBodyBaseTheme()
   var bodyMode = iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
   var original = bodyMode === "original"
+  var textOnly = bodyMode === "text"
+  if (iframe.parentElement) iframe.parentElement.toggleAttribute("data-email-text-only", textOnly)
   var theme = bodyMode === "dark" || bodyMode === "light" ? bodyMode : baseTheme
   var palette = readEmailBodyPalette(theme)
   var bg = palette.bg
@@ -30526,15 +30797,18 @@ function applyEmailBodyTheme(targetFrame, forceReload) {
   }
   var params = new URLSearchParams()
   params.set("theme", theme)
-  if (original) params.set("mode", "original")
+  if (original || textOnly) params.set("mode", bodyMode)
   if (!original && bg) params.set("bg", bg)
   if (!original && fg) params.set("fg", fg)
   if (!original && link) params.set("link", link)
   if (emailBodyWantsLargeText()) params.set("text", "large")
-  if (iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
-  var url = iframe.dataset.translationActive === "true" ?
-    translatedEmailBodyURL(iframe, theme, bg, fg, link, original) :
-    "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  var url
+  if (iframe.dataset.translationActive === "true") {
+    url = translatedEmailBodyURL(iframe, params)
+  } else {
+    if (!textOnly && iframe.dataset.remoteLoaded === "true") params.set("remote", "true")
+    url = "/email/" + iframe.dataset.emailId + "/body?" + params.toString()
+  }
   var requested = setEmailBodyFrameSrc(iframe, url, forceReload)
   updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode)
   return requested
@@ -30550,6 +30824,7 @@ function setEmailBodyFrameSrc(iframe, url, forceReload) {
   if (!iframe.isConnected) return false
   var address = new URL(goferURL(url), window.location.origin)
   address.searchParams.delete("body_request")
+  if (address.searchParams.get("mode") === "text") address.searchParams.delete("remote")
   var absolute = address.toString()
   if (!forceReload && iframe.dataset.bodySrc === absolute) return false
 
@@ -30673,7 +30948,7 @@ function getEmailBodyBaseTheme() {
 // follows the theme.
 function defaultEmailBodyMode() {
   var style = window.GoferSettings ? GoferSettings.get("email_body_style") : ""
-  if (style === "dark" || style === "light" || style === "original") return style
+  if (style === "dark" || style === "light" || style === "original" || style === "text") return style
   return getEmailBodyBaseTheme()
 }
 
@@ -30758,7 +31033,7 @@ function setEmailBodyModeById(emailId, mode) {
 function setEmailBodyModeOnFrame(frame, mode) {
   if (!frame) return
   delete frame.dataset.forceScheme
-  frame.dataset.bodyMode = mode === "dark" || mode === "light" || mode === "original" ? mode : defaultEmailBodyMode()
+  frame.dataset.bodyMode = mode === "dark" || mode === "light" || mode === "original" || mode === "text" ? mode : defaultEmailBodyMode()
 }
 
 function advanceEmailBodyMode(frame) {
@@ -30769,6 +31044,8 @@ function advanceEmailBodyMode(frame) {
     frame.dataset.bodyMode = "light"
   } else if (mode === "light") {
     frame.dataset.bodyMode = "original"
+  } else if (mode === "original") {
+    frame.dataset.bodyMode = "text"
   } else {
     frame.dataset.bodyMode = "dark"
   }
@@ -30785,15 +31062,20 @@ function updateEmailBodySchemeButton(iframe, baseTheme, theme, bodyMode) {
   if (!iframe) return
   var emailId = iframe.dataset.emailId
   var mode = bodyMode || iframe.dataset.bodyMode || (iframe.dataset.forceScheme === "opposite" ? oppositeEmailBodyTheme(baseTheme) : defaultEmailBodyMode())
-  if (mode !== "dark" && mode !== "light" && mode !== "original") mode = baseTheme
+  if (mode !== "dark" && mode !== "light" && mode !== "original" && mode !== "text") mode = baseTheme
   if (emailId) {
     var cycleButtons = document.querySelectorAll('[data-email-body-mode-cycle="' + emailId + '"]')
     for (var c = 0; c < cycleButtons.length; c++) cycleButtons[c].setAttribute("data-email-body-mode", mode)
   }
   var btn = emailId ? document.querySelector('[data-force-email-scheme="' + emailId + '"]') : document.querySelector("[data-force-email-scheme]")
   if (!btn) return
-  var label = goferT(mode === "original" ? "js.mail.body_style.showing_original" : (theme === "light" ? "js.mail.body_style.showing_light" : "js.mail.body_style.showing_dark"))
-  btn.setAttribute("aria-label", label)
+  var label = mode === "text" ? "" : goferT(mode === "original" ? "js.mail.body_style.showing_original" : (theme === "light" ? "js.mail.body_style.showing_light" : "js.mail.body_style.showing_dark"))
+  if (mode === "text" && emailId) {
+    var textToggle = document.querySelector('[data-email-body-style-toggle="' + emailId + '"]')
+    var textButton = textToggle && textToggle.querySelector('[data-email-body-mode-button="text"]')
+    if (textButton) label = textButton.getAttribute("aria-label") || ""
+  }
+  if (label) btn.setAttribute("aria-label", label)
   updateEmailBodyModeToggle(emailId, mode, label)
 }
 
@@ -30970,8 +31252,10 @@ function _writeComposeFormValues(form, vals, prefix) {
     var display = document.getElementById(prefix + "from-display")
     if (display) display.innerHTML = vals._fromDisplay
   } else if (vals.account_id) {
-    setComposeAccount(form, vals.account_id, vals.identity_id)
+    setComposeAccount(form, vals.account_id, vals.identity_id, vals.shared_from)
   }
+  var warning = form.querySelector("[data-compose-missing-from]")
+  if (warning) warning.classList.toggle("hidden", !vals.shared_from || !!vals.identity_id)
   if (vals.account_id) syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", vals.account_id, vals.identity_id)
   // The pane's menu was just rendered, so it can know the shared sender when
   // the window's older one didn't.
@@ -31080,7 +31364,8 @@ function discardComposePane(anchor) {
     if (action === "cancel") return
     if (action === "keep") {
       saveComposeDraft(true, false).then(function (saved) {
-        if (!saved) return
+        // Text typed during the save isn't in the draft yet.
+        if (!saved || paneForm.dataset.composeDirty === "true") return
         collapseComposeFullWidth()
         var mailView = document.getElementById("mail-view")
         if (mailView) setMailViewEmpty()

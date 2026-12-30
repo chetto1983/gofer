@@ -60,9 +60,10 @@ func (s *UserCredentials) WithMailboxSetup(ctx context.Context, owner string, fn
 
 // AccountAuthorizationURL is where an account of the provider signs in.
 // publicURL is where the person reaches Gofer. loginHint is the address Google
-// preselects, "" for none. fullCalendar asks a Google
-// account to let Gofer manage all its calendars.
-func (s *UserCredentials) AccountAuthorizationURL(provider, state, publicURL, loginHint string, fullCalendar bool) (string, error) {
+// preselects, "" for none. fullCalendar asks a Google account to let Gofer
+// manage all its calendars. shared asks an Outlook account to allow shared
+// mailboxes.
+func (s *UserCredentials) AccountAuthorizationURL(provider, state, publicURL, loginHint string, fullCalendar, shared bool) (string, error) {
 	switch provider {
 	case providers.ProviderGmail:
 		if s.codec.HasGoogleOAuth() {
@@ -70,7 +71,7 @@ func (s *UserCredentials) AccountAuthorizationURL(provider, state, publicURL, lo
 		}
 	case providers.ProviderOutlook:
 		if s.codec.HasMicrosoftOAuth() {
-			return s.codec.MicrosoftAccountOAuthURL(state), nil
+			return s.codec.MicrosoftAccountOAuthURL(state, shared), nil
 		}
 	}
 	return "", errors.New("mailbox OAuth provider is not configured")
@@ -101,8 +102,8 @@ func (s *UserCredentials) ConsumeAccountOAuthFlow(ctx context.Context, state, ow
 // ExchangeMailboxCode performs provider HTTP outside local database leases.
 // The caller must bind the result to the consumed session/owner and save the
 // grant with UpsertForUser before starting the mailbox worker.
-func (s *UserCredentials) ExchangeMailboxCode(ctx context.Context, provider, code string) (*models.CreateAccountRequest, *oauth2.Token, error) {
-	if _, err := s.AccountAuthorizationURL(provider, "", "", "", false); err != nil {
+func (s *UserCredentials) ExchangeMailboxCode(ctx context.Context, provider, code string, shared bool) (*models.CreateAccountRequest, *oauth2.Token, error) {
+	if _, err := s.AccountAuthorizationURL(provider, "", "", "", false, shared); err != nil {
 		return nil, nil, err
 	}
 	var token *oauth2.Token
@@ -111,18 +112,18 @@ func (s *UserCredentials) ExchangeMailboxCode(ctx context.Context, provider, cod
 	case providers.ProviderGmail:
 		token, err = s.codec.ExchangeAccountCode(ctx, code)
 	case providers.ProviderOutlook:
-		token, err = s.codec.ExchangeMicrosoftAccountCode(ctx, code)
+		token, err = s.codec.ExchangeMicrosoftAccountCode(ctx, code, shared)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.MailboxGrant(ctx, provider, "", token)
+	return s.MailboxGrant(ctx, provider, "", token, shared)
 }
 
 // MailboxGrant identifies the mailbox a provider token belongs to, whether
 // the token came from a redirect code or a device sign-in. app is the pushed
 // app whose client the token was issued to, "" for Gofer's own.
-func (s *UserCredentials) MailboxGrant(ctx context.Context, provider, app string, token *oauth2.Token) (*models.CreateAccountRequest, *oauth2.Token, error) {
+func (s *UserCredentials) MailboxGrant(ctx context.Context, provider, app string, token *oauth2.Token, shared bool) (*models.CreateAccountRequest, *oauth2.Token, error) {
 	var req *models.CreateAccountRequest
 	var err error
 	switch provider {
@@ -135,6 +136,9 @@ func (s *UserCredentials) MailboxGrant(ctx context.Context, provider, app string
 	case providers.ProviderOutlook:
 		var info *MicrosoftAccountInfo
 		info, err = s.microsoftAccountInfo(app, token)
+		if err == nil && shared && !info.SharedMailGranted(token) {
+			return nil, nil, errors.New("shared Microsoft mail access was not granted")
+		}
 		if err == nil {
 			req = providers.OutlookAccountRequest(info.EmailAddress(), info.Name, info.ProviderAccountID())
 		}

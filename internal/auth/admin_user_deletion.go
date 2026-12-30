@@ -65,6 +65,8 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 	now := m.clock.Now().UTC()
 	result := &PrepareAdministratorUserDeletionResult{TargetUserID: targetUserID}
 	owned := m.userStorage.Load()
+	// Their mail accounts can't be read any more once the deletion starts.
+	addresses := m.mailAddressesOf(ctx, targetUserID)
 	err := m.runSecurityTransition(ctx, SecurityTransitionUserDeletion, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersDelete, now); err != nil {
 			return err
@@ -101,6 +103,7 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 			eventID, err := m.markUserDeletionPendingTx(ctx, tx, userDeletionStart{
 				targetUserID: targetUserID, username: result.Username, startedBy: actorUserID,
 				sessionID: actorSessionID, reason: AuthEventReasonAdministratorAction, now: now,
+				addresses: addresses,
 			})
 			if err != nil {
 				return err
@@ -143,6 +146,9 @@ type userDeletionStart struct {
 	sessionID string
 	reason    AuthEventReason
 	now       time.Time
+	// addresses are those of the person's mail accounts, read before the
+	// deletion starts, which are kept out with the ones they sign in with.
+	addresses []string
 }
 
 // markUserDeletionPendingTx marks a disabled, ordinary webmail user as
@@ -163,6 +169,9 @@ func (m *Manager) markUserDeletionPendingTx(ctx context.Context, tx *sql.Tx, sta
 	}
 	if updatedRows != 1 {
 		return "", ErrAdministratorUserDeletionTargetInvalid
+	}
+	if err := keepMailAddressesOut(ctx, tx, start.targetUserID, start.addresses, start.now); err != nil {
+		return "", err
 	}
 	eventID, err := m.tokens.ID()
 	if err != nil {

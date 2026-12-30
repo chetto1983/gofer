@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
 )
 
@@ -85,7 +86,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 			keys = append(keys, setting.Key)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods branding.server_name branding.sign_in_message branding.support_link data.ai_access data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.keep_content_max_message_size mail.keep_content_over_limit mail.max_accounts mail.max_keep_content mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
+	if got := strings.Join(keys, " "); got != "audit.security_retention_days auth.mfa_passkey_counts auth.mfa_required auth.password_min_length auth.session_idle_timeout auth.session_lifetime auth.sign_in_methods branding.server_name branding.sign_in_message branding.support_link data.ai_access data.mail_export data.mail_import data.profile_transfer mail.account_types mail.allowed_address_domains mail.allowed_providers mail.allowed_servers mail.default_proxy mail.discovery_over_http mail.keep_content_max_message_size mail.keep_content_over_limit mail.max_accounts mail.max_keep_content mail.min_sync_interval mail.own_proxies mail.private_servers mail.proxies mail.unencrypted_servers meetings.jitsi meetings.own_servers meetings.servers prefs.date_format prefs.group_conversations prefs.language prefs.theme prefs.theme_style prefs.time_format prefs.week_start privacy.calendar_subscriptions privacy.translation_providers privacy.web_push" {
 		t.Fatalf("declared settings = %s", got)
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
@@ -93,7 +94,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 		strings.Join(empty.Strings(SignInMethods), " ") != "google mail microsoft oidc passkey password" ||
 		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 ||
 		len(empty.Strings(MailDiscoveryOverHTTP)) != 0 || len(empty.Strings(MailUnencryptedServers)) != 0 || len(empty.Strings(MailPrivateServers)) != 0 ||
-		strings.Join(empty.Strings(TranslationProviders), " ") != "google_web_basic" || !empty.Bool(CalendarSubscriptions) || !empty.Bool(WebPush) || empty.Int(MinSyncInterval) != 0 || !empty.Bool(GroupConversations) || empty.String(ThemeMode) != "dark" || empty.String(ThemeStyle) != "classic" ||
+		strings.Join(empty.Strings(TranslationProviders), " ") != "google_web_basic" || !empty.Bool(CalendarSubscriptions) || !empty.Bool(WebPush) || !empty.Bool(Jitsi) || !empty.Bool(OwnMeetingServers) || len(empty.Get(MeetingServers).Value.([]calendar.MeetingServer)) != 0 || empty.Int(MinSyncInterval) != 0 || !empty.Bool(GroupConversations) || empty.String(ThemeMode) != "dark" || empty.String(ThemeStyle) != "classic" ||
 		empty.String(Language) != "auto" || empty.String(DateFormat) != "auto" || empty.String(TimeFormat) != "auto" || empty.String(WeekStart) != "monday" {
 		t.Fatalf("with nothing set:\n%s", empty.describe())
 	}
@@ -422,6 +423,39 @@ func TestForUserReadsWhatAppliesFromTheDatabase(t *testing.T) {
 	// Someone in no group, with nothing assigned, gets the same.
 	if pavel, err := ForUser(ctx, db.Read(), "u-pavel"); err != nil || pavel.describe() != instance.describe() {
 		t.Fatalf("someone with no policy = %v:\n%s", err, pavel.describe())
+	}
+}
+
+// Someone who isn't a person here yet is held to what will apply to them in
+// the group they're put in.
+func TestSomeoneNewHasThePoliciesOfTheirGroup(t *testing.T) {
+	db := newStore(t)
+	ctx := t.Context()
+	create(t, db, "p-field", "Field rules")
+	if _, err := inTx(t, db, func(ctx context.Context, tx *sql.Tx) (any, error) {
+		if _, err := Assign(ctx, tx, "p-field", []Target{{TargetGroup, "g-field"}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		if _, err := SetValues(ctx, tx, "p-field", 1, []ValueChange{{Key: MFARequired.Key, JSON: json.RawMessage(`true`)}, {Key: MailAllowedDomains.Key, JSON: json.RawMessage(`["example.com"]`)}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-field', 'u-ines', CURRENT_TIMESTAMP)`)
+		return nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ group, same string }{{"g-field", "u-ines"}, {"", "u-pavel"}} {
+		joining, err := ForUser(ctx, db.Read(), NewPerson(test.group))
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, err := ForUser(ctx, db.Read(), test.same)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if joining.describe() != member.describe() || joining.Bool(MFARequired) != (test.group != "") {
+			t.Fatalf("someone new in %q:\n%s\nsomeone there already:\n%s", test.group, joining.describe(), member.describe())
+		}
 	}
 }
 

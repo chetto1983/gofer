@@ -3,6 +3,7 @@ package mailauth
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,5 +157,31 @@ func TestMicrosoftRefreshDoesNotOverwriteANewerSignIn(t *testing.T) {
 				t.Fatalf("stored refresh token %q, want the sign-in's", stored)
 			}
 		})
+	}
+}
+
+// When Microsoft withdraws the shared mailboxes' permissions, the retry for
+// personal mail asks for what the grant has: a scope it lacks would have the
+// retry refused too. It renews the refresh token as every refresh does.
+func TestMicrosoftRefreshWithoutSharedMailStaysWithinTheGrant(t *testing.T) {
+	personal := []string{microsoftGraphMailScope, microsoftGraphMailSendScope}
+	recorded := MicrosoftGrantScopes(strings.Join(withSharedMailScopes(personal, true), " "), true)
+	endpoint := &microsofttest.Endpoint{}
+	f := strictMicrosoftFixture(t, endpoint, recorded, personal...)
+	if !f.service.MicrosoftSharedEnabled(t.Context(), "alice", f.ids["outlook"]) {
+		t.Fatal("the grant has no shared mail")
+	}
+	if _, err := f.service.RefreshOAuthTokenForUser(t.Context(), "alice", f.ids["outlook"]); err != nil {
+		t.Fatal(err)
+	}
+	requests := endpoint.Requests()
+	if len(requests) != 2 || !slices.Equal(requests[0].Scopes, renewingScopes(withSharedMailScopes(personal, true))) || !slices.Equal(requests[1].Scopes, renewingScopes(personal)) {
+		t.Fatalf("refreshes asked %+v", requests)
+	}
+	if f.service.MicrosoftSharedEnabled(t.Context(), "alice", f.ids["outlook"]) {
+		t.Error("shared mail stays allowed after Microsoft withdrew it")
+	}
+	if f.storedRefresh(t) == "first-refresh" {
+		t.Error("the retry kept the old refresh token")
 	}
 }

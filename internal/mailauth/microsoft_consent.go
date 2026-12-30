@@ -34,16 +34,18 @@ type microsoftGrantSummary struct {
 
 // MicrosoftReconnectFor is how the owner's Outlook account signs in again:
 // through the client that issued its grant, since a refresh token works only
-// with that client and the account's id is the app's own. mailAccess, the
-// note's button, asks in one consent for the grant's Graph permissions and
-// the ones SMTP sending, IMAP and the mailbox settings need, and so does a
-// grant that allows SMTP already, since the save records only what Microsoft
-// answers. Any other reconnect asks for no new permission: a tenant may need
-// an admin to approve one, and the account would stay signed out until then.
+// with that client and the account's id is the app's own. access.SMTP, the
+// mail access note's button, asks in one consent for the grant's Graph
+// permissions and the ones SMTP sending, IMAP and the mailbox settings need,
+// and so does a grant that allows SMTP already, since the save records only
+// what Microsoft answers. access.Shared adds the permissions of shared
+// mailboxes, which are asked for only then, whatever the grant has. Any other
+// reconnect asks for no new permission: a tenant may need an admin to approve
+// one, and the account would stay signed out until then.
 // An account with no grant signs in through Gofer's own client. A grant that
 // cannot be read, or whose app is no longer pushed, is an error and starts
 // nothing.
-func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id string, mailAccess bool) (MicrosoftSignIn, error) {
+func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id string, access MicrosoftMailAccess) (MicrosoftSignIn, error) {
 	grant, found, err := s.grantSummary(ctx, owner, id)
 	if err != nil {
 		return MicrosoftSignIn{}, err
@@ -51,13 +53,17 @@ func (s *UserCredentials) MicrosoftReconnectFor(ctx context.Context, owner, id s
 	if found && grant.provider != providers.OAuthMicrosoft {
 		return MicrosoftSignIn{}, errors.New("mailbox grant is not a Microsoft one")
 	}
-	signIn := MicrosoftSignIn{App: grant.app}
+	// Without the permissions of shared mailboxes, nor the mark of having
+	// allowed them (sharedOptIn), which Microsoft doesn't know.
+	personal := MicrosoftGrantScopes(grant.scopes, false)
+	scopes := microsoftDeviceSignInScopes()
 	switch {
-	case mailAccess || grantAllowsSMTP(grant.scopes):
-		signIn.scopes = microsoftConsentScopes(grant.scopes)
+	case access.SMTP || grantAllowsSMTP(personal):
+		scopes = microsoftConsentScopes(personal)
 	case grant.app != "":
-		signIn.scopes = microsoftGrantScopes(grant.scopes)
+		scopes = microsoftGrantScopes(personal)
 	}
+	signIn := MicrosoftSignIn{App: grant.app, scopes: withSharedMailScopes(scopes, access.Shared)}
 	if _, err := s.issuerClient(issuerRecord(providers.OAuthMicrosoft, signIn.App)); err != nil {
 		return MicrosoftSignIn{}, err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 // RegisterUserStorageRoutes mounts owned mailbox routes and their lifecycle.
@@ -161,6 +162,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 				pattern != "GET /api/mail-operations" &&
 				pattern != "GET /api/mail-operations/attention" &&
 				pattern != "GET /settings/operations/content" &&
+				pattern != "GET "+views.SettingsSearchPath &&
 				pattern != "GET /settings/operations/actions/{id}" &&
 				pattern != "POST /api/mail-operations/actions/{id}/retry" &&
 				pattern != "POST /api/mail-operations/actions/{id}/undo" &&
@@ -225,6 +227,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /api/provider-avatar", routed.handleProviderAvatarImage)
 	private("POST /api/avatars/warmup", routed.handleAvatarWarmup)
 	private("PATCH /api/settings/ui", routed.handleSaveUISettings)
+	routed.registerMeetingServerRoutes(private)
 	private("POST /api/settings/conversations/regroup", routed.handleRegroupConversations)
 	private("GET /api/virtual-folders/{id}/appearance", routed.handleVirtualFolderAppearance)
 	private("GET /api/tags/{id}/appearance", routed.handleTagAppearance)
@@ -335,6 +338,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 	private("GET /settings/operations/actions/{id}", routed.handleSettingsMailActionChanges)
 	private("GET /settings", routed.handleSettings)
 	private("GET /settings/{tab}", routed.handleSettingsTab)
+	private("GET "+views.SettingsSearchPath, routed.handleSettingsSearch)
 	// The About page's update check and license texts read nothing of the
 	// user's, so they need no storage.
 	mux.HandleFunc("POST /api/settings/about/update-check", routed.handleAboutUpdateCheck)
@@ -375,6 +379,8 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("GET /api/accounts/{id}/edit", routed.handleUserEditAccount)
 		private("GET /api/accounts/{id}/shared-mailboxes", routed.handleSharedMailboxesPanel)
 		private("GET /api/accounts/{id}/shared-mailboxes/manage", routed.handleManageSharedMailboxes)
+		private("POST /api/accounts/{id}/shared-mailboxes/add", routed.handleAddOutlookSharedMailbox)
+		private("POST /api/accounts/{id}/shared-mailboxes/remove", routed.handleRemoveOutlookSharedMailbox)
 		private("POST /api/accounts/{id}/shared-mailboxes/discover", routed.handleDiscoverSharedMailboxes)
 		private("POST /api/accounts/{id}/shared-mailboxes/enabled", routed.handleSetSharedMailboxEnabled)
 		private("POST /api/accounts/{id}/shared-mailboxes/name", routed.handleSetSharedMailboxName)

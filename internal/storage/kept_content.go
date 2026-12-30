@@ -231,7 +231,7 @@ func migrateV170ToV171(db *sql.DB) error {
 	if version >= 171 {
 		return nil
 	}
-	if err := addKeepOpenedTx(tx); err != nil {
+	if err := addOpenedMailTx(tx); err != nil {
 		return err
 	}
 	if err := markSchemaVersion(tx, 171); err != nil {
@@ -240,11 +240,7 @@ func migrateV170ToV171(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// addKeepOpenedTx adds the keep_opened column where the accounts lack it,
-// and the dates mail was last opened, dating the mail already on disk. The
-// aura fork's repair runs it again for databases whose version 171 was a
-// different migration (fork_schema_repair.go).
-func addKeepOpenedTx(tx *sql.Tx) error {
+func addOpenedMailTx(tx *sql.Tx) error {
 	accounts, err := tableExistsTx(tx, "accounts")
 	if err != nil {
 		return err
@@ -270,9 +266,7 @@ func addKeepOpenedTx(tx *sql.Tx) error {
 				return err
 			}
 		}
-		if err := dateOpenedMessagesTx(tx, time.Now()); err != nil {
-			return err
-		}
+		return dateOpenedMessagesTx(tx, time.Now())
 	}
 	return nil
 }

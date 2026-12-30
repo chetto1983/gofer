@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -198,6 +199,9 @@ func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, 
 		switch {
 		case usual.Identity.ID != "":
 			extra.Set("identity_id", usual.Identity.ID)
+			if account.Provider == providers.ProviderOutlook && usual.Identity.SharedMailbox != "" {
+				extra.Set("shared_from", usual.Identity.SharedMailbox)
+			}
 		case usual.Address != "":
 			compose.From, compose.FromName = usual.Address, account.FromName()
 		}

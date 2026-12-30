@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"log"
 	"net/http"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
@@ -32,7 +32,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		return
 	}
 	provider := strings.TrimSpace(r.FormValue("provider"))
-	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", "", "", false); err != nil {
+	if _, err := h.userCredentials.AccountAuthorizationURL(provider, "", "", "", false, false); err != nil {
 		http.Error(w, serverText(r.Context(), err.Error()), 400)
 		return
 	}
@@ -105,7 +105,15 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 			form["display_name"] = data.DisplayName
 		}
 	}
-	// Signing in goes through the proxy the account will use.
+	outlook := provider == providers.ProviderOutlook && form["account_id"] != ""
+	enabled := outlook && h.userCredentials.MicrosoftSharedEnabled(r.Context(), owner, form["account_id"])
+	if enabled {
+		form["shared_mail_enabled"] = "true"
+	}
+	shared := outlook && outlookSharedReconnect(r, enabled)
+	if shared {
+		form["shared_mail"] = "true"
+	}
 	proxyCtx, err := h.oauthFlowProxyContext(r.Context(), owner, form)
 	if err != nil {
 		http.Redirect(w, r, "/settings/accounts?error=proxy_unavailable", http.StatusSeeOther)
@@ -115,10 +123,10 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 	var signIn mailauth.MicrosoftSignIn
 	if deviceCode && form["account_id"] != "" {
 		// Its grant's own client signs it in again, which the flow carries
-		// to the save. Only the mail access button asks for more than the
-		// grant allows.
-		mailAccess := r.FormValue("mail_access") == "1"
-		if signIn, err = h.userCredentials.MicrosoftReconnectFor(r.Context(), owner, form["account_id"], mailAccess); err != nil {
+		// to the save. Only the mail access button and allowing shared mail
+		// ask for more than the grant allows.
+		access := mailauth.MicrosoftMailAccess{SMTP: r.FormValue("mail_access") == "1", Shared: shared}
+		if signIn, err = h.userCredentials.MicrosoftReconnectFor(r.Context(), owner, form["account_id"], access); err != nil {
 			log.Printf("routed mailbox OAuth authorize: %v", err)
 			http.Redirect(w, r, "/settings/accounts?error=oauth_device_failed", http.StatusSeeOther)
 			return
@@ -139,7 +147,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Redirect(w, r, microsoftDeviceSignInLocation(state), http.StatusSeeOther)
 		return
 	}
-	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, h.publicURL(r), loginHint, r.FormValue("calendar_access") == "full")
+	location, err := h.userCredentials.AccountAuthorizationURL(provider, state, h.publicURL(r), loginHint, r.FormValue("calendar_access") == "full", shared)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.mailbox_oauth_provider_is_not_configured"), 400)
 		return
@@ -163,7 +171,11 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
-		http.Redirect(w, r, oauthTabLocation(flow.FormData, "/settings/accounts?error=oauth_no_code"), http.StatusSeeOther)
+		failure := "oauth_no_code"
+		if strings.TrimSpace(r.URL.Query().Get("error")) != "" {
+			failure = outlookSignInRefused(provider, flow)
+		}
+		http.Redirect(w, r, oauthTabLocation(flow.FormData, "/settings/accounts?error="+failure), http.StatusSeeOther)
 		return
 	}
 	ctx, err := h.oauthFlowProxyContext(r.Context(), owner, flow.FormData)
@@ -172,7 +184,7 @@ func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.
 		return
 	}
 	location := h.finishUserAccountOAuth(w, ctx, owner, provider, flow, func(ctx context.Context) (*models.CreateAccountRequest, *oauth2.Token, error) {
-		return h.userCredentials.ExchangeMailboxCode(ctx, provider, code)
+		return h.userCredentials.ExchangeMailboxCode(ctx, provider, code, flow.FormData["shared_mail"] == "true")
 	})
 	http.Redirect(w, r, oauthTabLocation(flow.FormData, location), http.StatusSeeOther)
 }
@@ -191,6 +203,7 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				return err
 			}
 			accessToken = token.AccessToken
+			shared := flow.FormData["shared_mail"] == "true"
 			id := flow.FormData["account_id"]
 			// Signing an account in again is bound to its Google or Microsoft
 			// account, checked below, and that account's address may have
@@ -255,11 +268,22 @@ func (h *Handler) finishUserAccountOAuth(w http.ResponseWriter, ctx context.Cont
 				oauthProvider := providers.OAuthGoogle
 				if provider == providers.ProviderOutlook {
 					oauthProvider = providers.OAuthMicrosoft
+					scopes = mailauth.MicrosoftGrantScopes(scopes, shared)
 				}
 				if err := h.userCredentials.UpsertForUserFromApp(ctx, flow.FormData["provider_app"], owner, id, oauthProvider, req.ProviderAccountID, token.AccessToken, token.RefreshToken, token.TokenType, expires, scopes); err != nil {
 					return err
 				}
 				failure = "oauth_metadata_failed"
+				if provider == providers.ProviderOutlook && !shared && !created {
+					// Stop offering the old senders before waking sync. The prior
+					// grant may still be cached in an open compose form.
+					if err := h.userStorage.WithUser(ctx, owner, func(db *storage.DB) error {
+						_, err := db.MarkOutlookConsentMissing(ctx, id)
+						return err
+					}); err != nil {
+						return err
+					}
+				}
 				if err := h.userAccounts.UpdateOAuthSignIn(ctx, owner, id, req); err != nil {
 					return err
 				}

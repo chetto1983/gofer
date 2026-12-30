@@ -899,6 +899,11 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	if from.Address != "" && !allows(from.Address) {
 		from.Address = ""
 	}
+	if account.Provider == providers.ProviderOutlook && folderMailbox != "" && from.Identity.ID == "" {
+		// Neither an identity nor an address otherwise means the personal
+		// account, which would then be the address mcpReplyFrom recommends.
+		from.Address = folderMailbox
+	}
 	return email, account, from, nil
 }
 
@@ -1036,6 +1041,12 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 	}
 	if in.DraftID != "" {
 		form.Set("draft_id", in.DraftID)
+		if account.Provider == providers.ProviderOutlook && from != "" {
+			form.Set("from_changed", "true")
+			if strings.EqualFold(from, account.Email) && form.Get("identity_id") == "" && form.Get("from_email") == "" {
+				form.Set("from_changed", "account")
+			}
+		}
 	}
 	for _, a := range in.Attachments {
 		id, err := h.mcpUploadAttachment(ctx, a)

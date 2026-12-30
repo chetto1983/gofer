@@ -2,4 +2,4 @@
 
 package components
 
-const bundleSrc = "/assets/js/shadcn-templ-a470d0c9f101d0d1.js"
+const bundleSrc = "/assets/js/shadcn-templ-e489124873540239.js"

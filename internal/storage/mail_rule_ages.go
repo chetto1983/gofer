@@ -48,7 +48,7 @@ func migrateV171ToV172(db *sql.DB) error {
 	if version >= 172 {
 		return nil
 	}
-	if err := addMailRuleAgeChecksTx(tx); err != nil {
+	if err := addMailRuleAgesTx(tx); err != nil {
 		return err
 	}
 	if err := markSchemaVersion(tx, 172); err != nil {
@@ -57,12 +57,7 @@ func migrateV171ToV172(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// addMailRuleAgeChecksTx adds when each account was last checked where that
-// is missing, and moves the rules' activity to a table that takes the daily
-// check where it doesn't yet. The aura fork's repair runs it again for
-// databases whose version 172 was a different migration
-// (fork_schema_repair.go).
-func addMailRuleAgeChecksTx(tx *sql.Tx) error {
+func addMailRuleAgesTx(tx *sql.Tx) error {
 	accounts, err := tableExistsTx(tx, "accounts")
 	if err != nil {
 		return err

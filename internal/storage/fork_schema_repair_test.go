@@ -1037,6 +1037,7 @@ func TestUpgradeStorageDatabaseRepairsForkSchema162To172(t *testing.T) {
 				}
 				lease.Release()
 			}
+			central := centralAuthenticationTables
 			current := openRaw(t, m.userPath("bob"))
 			defer current.Close()
 			want := schemaShape(t, current)
@@ -1054,6 +1055,7 @@ func TestUpgradeStorageDatabaseRepairsForkSchema162To172(t *testing.T) {
 			}
 			raw := openRaw(t, path)
 			execFixture(t, raw, []string{string(schema), forkMCPTablesSQL})
+			guardOnlyTablesOf(t, raw)
 			if err := initializeUserStore(t.Context(), &DB{write: raw, read: raw, path: path}, userStoreOwner{id: "alice", username: "alice", normalized: "alice", name: "Alice"}); err != nil {
 				t.Fatal(err)
 			}
@@ -1063,6 +1065,7 @@ func TestUpgradeStorageDatabaseRepairsForkSchema162To172(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			centralAuthenticationTables = central
 			raw = upgrade(t, path, "alice")
 			requireSameShape(t, schemaShape(t, raw), want)
 			if _, err := raw.Exec(`INSERT INTO users (id, username, username_normalized, name) VALUES ('mallory', 'mallory', 'mallory', 'Mallory')`); err == nil {
@@ -1077,6 +1080,25 @@ func TestUpgradeStorageDatabaseRepairsForkSchema162To172(t *testing.T) {
 			}
 			lease.Release()
 		})
+	}
+}
+
+// guardOnlyTablesOf leaves out of centralAuthenticationTables, until the test
+// ends, the tables raw's schema doesn't have yet: the build that made such a
+// user database had no guards for them.
+func guardOnlyTablesOf(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	all := centralAuthenticationTables
+	t.Cleanup(func() { centralAuthenticationTables = all })
+	centralAuthenticationTables = nil
+	for _, table := range all {
+		var exists bool
+		if err := raw.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?)`, table).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists {
+			centralAuthenticationTables = append(centralAuthenticationTables, table)
+		}
 	}
 }
 

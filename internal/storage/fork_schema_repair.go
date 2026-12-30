@@ -118,11 +118,11 @@ func repairForkSchemaTx(tx *sql.Tx) error {
 		return err
 	}
 	if !opened {
-		if err := addKeepOpenedTx(tx); err != nil {
+		if err := addOpenedMailTx(tx); err != nil {
 			return fmt.Errorf("add how long opened mail stays on disk: %w", err)
 		}
 	}
-	if err := addMailRuleAgeChecksTx(tx); err != nil {
+	if err := addMailRuleAgesTx(tx); err != nil {
 		return fmt.Errorf("add the daily check of old mail: %w", err)
 	}
 	return nil
@@ -159,7 +159,7 @@ func forkRepairNeeded(db interface {
 			}
 		}
 	}
-	// The activity that takes a daily check (addMailRuleAgeChecksTx).
+	// The activity that takes a daily check (addMailRuleAgesTx).
 	return missing(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mail_rule_runs' AND instr(sql, '''schedule''') > 0)`)
 }
 

@@ -44,3 +44,22 @@ func TestMCPSendListsNoAddressItRefuses(t *testing.T) {
 		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "support@example.com"), []string{"support@example.com is turned off", `"owner@example.com"`}, []string{"leaves from"})
 	}
 }
+
+// A message in an Outlook shared mailbox that can't send any more is not one
+// to answer from the personal account: that is never the address told to use,
+// though the person may still choose it.
+func TestMCPOutlookSharedReplyDoesNotRecommendThePersonalAddress(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSharedMailboxEnabled(t.Context(), "victim-account", "support@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	for tool, args := range mcpAnswers(ticket, "customer@example.net", "Ticket") {
+		for _, from := range []string{"", "alex@example.org"} {
+			mcpRefuses(t, db, call, tool, mcpWith(args, "from", from), []string{`"owner@example.com"`}, []string{"leaves from"})
+		}
+		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "support@example.com"), []string{"support@example.com is turned off"}, []string{"leaves from"})
+	}
+}

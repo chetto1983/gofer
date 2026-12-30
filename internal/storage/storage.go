@@ -67,7 +67,7 @@ type ThreadingState struct {
 	Total      int  `json:"total"`
 }
 
-const CurrentSchemaVersion = 178
+const CurrentSchemaVersion = 180
 
 func New(dbPath string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
@@ -311,6 +311,17 @@ func sqliteFileURL(absolutePath string) url.URL {
 }
 
 func openReadOnlyDB(path string, pragmas ...string) (*sql.DB, error) {
+	return openReadOnlyFile(path, false, pragmas)
+}
+
+// openUnchangingDB is openReadOnlyDB for a file nobody writes to while it's
+// open, and whose log is empty. SQLite then needs no files of its own beside
+// it.
+func openUnchangingDB(path string) (*sql.DB, error) {
+	return openReadOnlyFile(path, true, nil)
+}
+
+func openReadOnlyFile(path string, unchanging bool, pragmas []string) (*sql.DB, error) {
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve database path: %w", err)
@@ -318,6 +329,9 @@ func openReadOnlyDB(path string, pragmas ...string) (*sql.DB, error) {
 	databaseURL := sqliteFileURL(absolutePath)
 	query := databaseURL.Query()
 	query.Set("mode", "ro")
+	if unchanging {
+		query.Set("immutable", "1")
+	}
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "query_only(1)")
@@ -1432,6 +1446,16 @@ func (db *DB) migrate() error {
 	if currentVersion <= 177 {
 		if err := migrateV177ToV178(db.write); err != nil {
 			return fmt.Errorf("migrate v177 to v178: %w", err)
+		}
+	}
+	if currentVersion <= 178 {
+		if err := migrateV178ToV179(db.write); err != nil {
+			return fmt.Errorf("migrate v178 to v179: %w", err)
+		}
+	}
+	if currentVersion <= 179 {
+		if err := migrateV179ToV180(db.write); err != nil {
+			return fmt.Errorf("migrate v179 to v180: %w", err)
 		}
 	}
 

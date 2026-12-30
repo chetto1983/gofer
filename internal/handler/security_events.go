@@ -198,6 +198,8 @@ func securityEventTitle(ctx context.Context, eventType auth.AuthEventType, succe
 		return i18n.T(ctx, "security.event.title.mail_sign_in_off")
 	case auth.AuthEventAITokenCreated:
 		return i18n.T(ctx, "security.event.title.ai_token_created")
+	case auth.AuthEventAITokenChanged:
+		return i18n.T(ctx, "security.event.title.ai_token_changed")
 	case auth.AuthEventAITokenRevoked:
 		return i18n.T(ctx, "security.event.title.ai_token_revoked")
 	case auth.AuthEventAIAppAllowed:
@@ -248,6 +250,10 @@ func securityEventDetail(ctx context.Context, reason auth.AuthEventReason, succe
 		return i18n.T(ctx, "security.event.detail.mail_server_not_approved")
 	case auth.AuthEventReasonMailAccountNotAllowed:
 		return i18n.T(ctx, "security.event.detail.mail_account_not_allowed")
+	case auth.AuthEventReasonMailAccountInUse:
+		return i18n.T(ctx, "security.event.detail.mail_account_in_use")
+	case auth.AuthEventReasonMailAddressKeptOut:
+		return i18n.T(ctx, "security.event.detail.mail_address_kept_out")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.detail.completed")

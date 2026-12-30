@@ -93,7 +93,7 @@ func TestOutlookReconnectRefusesAGrantWhoseAppIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mailAccess := range []bool{false, true} {
-		if _, err := f.service.MicrosoftReconnectFor(t.Context(), "alice", f.ids["outlook"], mailAccess); !errors.Is(err, ErrMailboxNeedsRelink) {
+		if _, err := f.service.MicrosoftReconnectFor(t.Context(), "alice", f.ids["outlook"], MicrosoftMailAccess{SMTP: mailAccess}); !errors.Is(err, ErrMailboxNeedsRelink) {
 			t.Fatalf("reconnect through a gone app (mail access %v) = %v", mailAccess, err)
 		}
 	}
