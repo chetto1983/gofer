@@ -10,6 +10,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -168,13 +169,34 @@ func mcpThroughAccount(ctx context.Context, accounts []models.Account, through s
 	return found, nil
 }
 
+// mcpUsualSender is who Gofer sends an answer as by itself, and why it can't
+// now, for a message in an Outlook shared mailbox that sends nothing.
+type mcpUsualSender struct {
+	replySender
+	refused error
+}
+
+// mcpOutlookMailboxRefusal says why nothing can be sent from mailbox, a shared
+// one of an Outlook account, or nil when mail can.
+func mcpOutlookMailboxRefusal(ctx context.Context, db *storage.DB, accountID, mailbox string) (refused, err error) {
+	_, err = db.OutlookSenderMailbox(ctx, accountID, mailbox)
+	switch {
+	case errors.Is(err, storage.ErrOutlookUnavailable):
+		return fmt.Errorf("this message is in the shared mailbox %s, which is turned off or no longer shared, so nothing can be sent from it: ask the user what to do", mailbox), nil
+	case errors.Is(err, storage.ErrOutlookConsent):
+		return fmt.Errorf("this message is in the shared mailbox %s, and nothing can be sent from it until the user allows shared mail again (Settings > Accounts)", mailbox), nil
+	}
+	return nil, err
+}
+
 // mcpReplyFrom makes compose, a reply to or a forward of a message of account,
 // leave from the address from. usual is who Gofer sends it as by itself: when
 // from names that one, the message goes out as it always did, as an identity,
 // or under the account's name from an address at a catch-all domain, which no
 // tool lists. Another address of the account sends too. Any other is refused
-// with the usual one.
-func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, account *models.Account, usual replySender, from string) error {
+// with the usual one, or, when that one can't send, with the reason alone:
+// the person's other addresses are theirs to name, not Gofer's to suggest.
+func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, account *models.Account, usual mcpUsualSender, from string) error {
 	if err := mcpCheckAccountSends(account); err != nil {
 		return err
 	}
@@ -184,6 +206,14 @@ func mcpReplyFrom(ctx context.Context, compose *mcpComposeIn, extra url.Values, 
 		usualAddress = usual.Identity.Email
 	case usual.Address != "":
 		usualAddress = usual.Address
+	}
+	if usual.refused != nil {
+		saved, usable := mcpAccountAddress(account, from)
+		if saved == "" || mcpSameAddress(saved, usualAddress) || mcpCheckAddress(ctx, account, saved, usable) != nil {
+			return usual.refused
+		}
+		compose.From = saved
+		return nil
 	}
 	addresses := mcpSendingAddresses(ctx, []models.Account{*account})
 	usualRefused := mcpCheckSender(ctx, account, usualAddress)

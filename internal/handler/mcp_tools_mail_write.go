@@ -823,29 +823,30 @@ func mcpForwardHeader(ctx context.Context, e *models.Email) string {
 
 // mcpOriginal loads a message being answered or passed on, the account a
 // reply goes out from (accountForReply), and as who by default (replyFrom).
-func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*models.Email, *models.Account, replySender, error) {
+func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*models.Email, *models.Account, mcpUsualSender, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
 	if err != nil || id <= 0 {
-		return nil, nil, replySender{}, errors.New("message_id is a message ID from list_messages or search_messages")
+		return nil, nil, mcpUsualSender{}, errors.New("message_id is a message ID from list_messages or search_messages")
 	}
 	// A token limited to some mailboxes may not even make Gofer download
 	// a message of another.
 	folderID, err := h.mcpMessageFolder(ctx, userID, id)
 	if err != nil {
-		return nil, nil, replySender{}, err
+		return nil, nil, mcpUsualSender{}, err
 	}
 	if err := h.mcpFetchBody(ctx, userID, id); err != nil {
-		return nil, nil, replySender{}, err
+		return nil, nil, mcpUsualSender{}, err
 	}
 	accounts, err := h.mcpAccounts(ctx, userID, "")
 	if err != nil {
-		return nil, nil, replySender{}, err
+		return nil, nil, mcpUsualSender{}, err
 	}
 	var email *models.Email
 	var account *models.Account
 	var identities []models.Identity
 	var domains []string
 	folderMailbox := ""
+	var refused error
 	err = h.withMCPFiles(ctx, func(db *storage.DB) error {
 		var err error
 		if email, err = mcpEmail(ctx, db, id, folderID, userID); err != nil || email == nil {
@@ -876,21 +877,24 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 		if domains, err = db.ReplyCatchAllDomains(ctx, userID, account.ID); err != nil {
 			return err
 		}
-		folderMailbox, err = db.FolderSharedMailbox(ctx, email.FolderID)
+		if folderMailbox, err = db.FolderSharedMailbox(ctx, email.FolderID); err != nil || folderMailbox == "" || account.Provider != providers.ProviderOutlook {
+			return err
+		}
+		refused, err = mcpOutlookMailboxRefusal(ctx, db, account.ID, folderMailbox)
 		return err
 	})
 	if err != nil {
-		return nil, nil, replySender{}, err
+		return nil, nil, mcpUsualSender{}, err
 	}
 	if email == nil {
-		return nil, nil, replySender{}, errors.New("no message with that ID")
+		return nil, nil, mcpUsualSender{}, errors.New("no message with that ID")
 	}
 	if account == nil {
-		return nil, nil, replySender{}, errors.New("the message's account is not available")
+		return nil, nil, mcpUsualSender{}, errors.New("the message's account is not available")
 	}
 	allows, err := h.mcpSenders(ctx, account)
 	if err != nil {
-		return nil, nil, replySender{}, err
+		return nil, nil, mcpUsualSender{}, err
 	}
 	// The addresses of mailboxes out of reach are not the token's to answer
 	// from, also when the message was sent to one of them as well.
@@ -904,7 +908,7 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 		// account, which would then be the address mcpReplyFrom recommends.
 		from.Address = folderMailbox
 	}
-	return email, account, from, nil
+	return email, account, mcpUsualSender{replySender: from, refused: refused}, nil
 }
 
 // mcpCompose sends, schedules or saves a message as the web app's compose

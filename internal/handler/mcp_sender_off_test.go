@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -45,21 +46,41 @@ func TestMCPSendListsNoAddressItRefuses(t *testing.T) {
 	}
 }
 
-// A message in an Outlook shared mailbox that can't send any more is not one
-// to answer from the personal account: that is never the address told to use,
-// though the person may still choose it.
-func TestMCPOutlookSharedReplyDoesNotRecommendThePersonalAddress(t *testing.T) {
-	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
-	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetSharedMailboxEnabled(t.Context(), "victim-account", "support@example.com", false); err != nil {
-		t.Fatal(err)
-	}
-	for tool, args := range mcpAnswers(ticket, "customer@example.net", "Ticket") {
-		for _, from := range []string{"", "alex@example.org"} {
-			mcpRefuses(t, db, call, tool, mcpWith(args, "from", from), []string{`"owner@example.com"`}, []string{"leaves from"})
-		}
-		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "support@example.com"), []string{"support@example.com is turned off"}, []string{"leaves from"})
+// A reply to or a forward of a message in an Outlook shared mailbox that is
+// turned off is refused with that, whether or not the mailbox has a From
+// identity: neither its address nor the personal one is told as the one to
+// use. The person may still choose their own.
+func TestMCPOutlookSharedMailboxOffIsSaidAtOnce(t *testing.T) {
+	for _, identity := range []bool{false, true} {
+		t.Run(fmt.Sprintf("identity=%v", identity), func(t *testing.T) {
+			_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+			if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+				t.Fatal(err)
+			}
+			if !identity {
+				result, err := db.Write().Exec(`DELETE FROM account_identities WHERE email='support@example.com'`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, _ := result.RowsAffected(); n != 1 {
+					t.Fatalf("removed %d identities", n)
+				}
+			}
+			answers := mcpAnswers(ticket, "customer@example.net", "Ticket")
+			for tool, args := range answers {
+				mcpRefuses(t, db, call, tool, mcpWith(args, "from", ""), []string{`leaves from "support@example.com"`}, []string{"turned off"})
+			}
+			if err := db.SetSharedMailboxEnabled(t.Context(), "victim-account", "support@example.com", false); err != nil {
+				t.Fatal(err)
+			}
+			for tool, args := range answers {
+				for _, from := range []string{"", "alex@example.org", "support@example.com"} {
+					mcpRefuses(t, db, call, tool, mcpWith(args, "from", from), []string{"shared mailbox support@example.com, which is turned off"}, []string{"leaves from", "from must be", "owner@example.com"})
+				}
+				if out, isErr, text := call(tool, mcpWith(args, "from", "owner@example.com")); isErr || out["from"] != "owner@example.com" {
+					t.Errorf("%s from the person's own address: %v %s", tool, out["from"], text)
+				}
+			}
+		})
 	}
 }
