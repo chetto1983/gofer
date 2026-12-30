@@ -189,8 +189,8 @@ func storedSchemaVersions(path, owner string) (version, layout int, err error) {
 
 // storageUpgradeFinished reports whether a database at the current versions
 // has nothing left to do. The versions are marked before the last part of an
-// upgrade: a user database whose upgrade rebuilt a table and stopped before
-// ensureUserStoreGuards lacks that table's owner guards.
+// upgrade: a user database whose upgrade made or rebuilt a table and stopped
+// before ensureUserStoreGuards lacks that table's guards.
 func storageUpgradeFinished(path, owner string) (finished bool, err error) {
 	db, err := openReadOnlyDB(path)
 	if err != nil {
@@ -202,6 +202,13 @@ func storageUpgradeFinished(path, owner string) (finished bool, err error) {
 	}
 	if owner == "" {
 		return true, nil
+	}
+	for _, table := range guardedSystemTables() {
+		var guards int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1
+			AND name IN ('gofer_store_central_' || ?1 || '_insert', 'gofer_store_central_' || ?1 || '_update', 'gofer_store_central_' || ?1 || '_delete')`, table).Scan(&guards); err != nil || guards < 3 {
+			return false, err
+		}
 	}
 	err = db.QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema t WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%'
 		AND EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE name = 'user_id')

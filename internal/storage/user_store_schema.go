@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -65,8 +66,7 @@ func ensureUserStoreGuards(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 
-	centralTables := append(append([]string(nil), centralAuthenticationTables...), "web_push_subscriptions")
-	for _, table := range centralTables {
+	for _, table := range guardedSystemTables() {
 		if err := guardSystemTable(ctx, tx, table); err != nil {
 			return err
 		}
@@ -89,6 +89,11 @@ func ensureUserStoreGuards(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// guardedSystemTables are the tables a user database has but never writes.
+func guardedSystemTables() []string {
+	return append(slices.Clone(centralAuthenticationTables), "web_push_subscriptions")
 }
 
 func guardSystemTable(ctx context.Context, tx *sql.Tx, table string) error {
