@@ -19,6 +19,8 @@ var pageTags = regexp.MustCompile(`(?s)<(script|style|svg).*?</(script|style|svg
 func adminMailSignInFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 	t.Helper()
 	f := verifiedOwnedStatusFixture(t)
+	// An invitation's page has a link to where people sign in.
+	f.admin.SetNetworkConfig(testNetworkConfig(t, "http://localhost:8090"))
 	if err := f.manager.SetMailLoginAccounts(mailLoginAccounts{h: f.h}); err != nil {
 		t.Fatal(err)
 	}
