@@ -26,10 +26,15 @@ import (
 const mcpNamedByKey = "named_by"
 
 // mcpNamedBy adds to a tool's _meta that its argument name names the object
-// whose ID is in the argument id. It is only for a tool that refuses a wrong
-// name.
+// whose ID is in the argument id, beside the pairs already there. It is only
+// for a tool that refuses a wrong name.
 func mcpNamedBy(meta mcp.Meta, id, name string) mcp.Meta {
-	meta[mcpNamedByKey] = map[string]string{id: name}
+	pairs, ok := meta[mcpNamedByKey].(map[string]string)
+	if !ok {
+		pairs = map[string]string{}
+		meta[mcpNamedByKey] = pairs
+	}
+	pairs[id] = name
 	return meta
 }
 

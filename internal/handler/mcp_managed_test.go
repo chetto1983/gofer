@@ -543,7 +543,7 @@ func TestManagedMCPAccountToolsRefuseAnEmptyAccountID(t *testing.T) {
 		"set_folder_roles":            {"account_id": "", "roles": map[string]string{"archive": "1"}},
 		"set_account_signatures":      {"account_id": ""},
 		"save_identity":               {"account_id": "", "email": "desk@example.org"},
-		"delete_identity":             {"account_id": "", "identity_id": "x", "email": "desk@example.org"},
+		"delete_identity":             {"account_id": "", "identity_id": "x", "email": "desk@example.org", "account": "alex@example.org"},
 		"set_default_identity":        {"account_id": "", "identity_id": ""},
 		"set_shared_identity_enabled": {"account_id": "", "identity_id": "x", "enabled": false},
 	}

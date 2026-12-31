@@ -340,8 +340,10 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 		{"search_messages", args{"folder_ids": []string{"no-such-folder"}}, []args{{"folder_ids": []string{"support-inbox"}}, {"folder_ids": []string{"second-inbox"}}}},
 		{"mark_folder_read", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
 		{"empty_folder", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-trash"}, {"folder_id": "second-inbox"}}},
-		{"discard_draft", args{"account_id": "victim-account", "draft_id": "<none@example.com>"}, []args{
-			{"account_id": "victim-account", "draft_id": "<refund@example.com>"}, {"account_id": "second-account", "draft_id": "<picnic@example.com>"}, {"account_id": "second-account", "draft_id": "<none@example.com>"}}},
+		{"discard_draft", args{"account_id": "victim-account", "draft_id": "<none@example.com>", "subject": "x", "account": "x"}, []args{
+			{"account_id": "victim-account", "draft_id": "<refund@example.com>", "subject": "x", "account": "x"}}},
+		{"discard_draft", args{"account_id": "no-such-account", "draft_id": "<none@example.com>", "subject": "x", "account": "x"}, []args{
+			{"account_id": "second-account", "draft_id": "<picnic@example.com>", "subject": "x", "account": "x"}, {"account_id": "second-account", "draft_id": "<none@example.com>", "subject": "x", "account": "x"}}},
 		{"save_draft", compose("victim-account", "<none@example.com>"), []args{compose("victim-account", "<refund@example.com>")}},
 		{"save_draft", compose("no-such-account", ""), []args{compose("second-account", ""), compose("second-account", "<picnic@example.com>")}},
 		{"list_folders", args{"account_id": "no-such-account"}, []args{{"account_id": "second-account"}}},
@@ -518,8 +520,8 @@ func TestMCPLimitedTokenDraftMovedToAnotherMailbox(t *testing.T) {
 					args["account_id"] = "victim-account"
 				}
 				if tool == "discard_draft" {
-					// The aura fork names the draft by its subject too.
-					args["subject"] = "Team plan"
+					// The aura fork names the draft by its subject and account too.
+					args["subject"], args["account"] = "Team plan", "owner@example.com"
 				} else {
 					args["from"], args["to"], args["subject"], args["body"] = tc.from, []string{"alex@example.org"}, "Changed plan", "New text"
 				}

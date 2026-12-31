@@ -84,7 +84,7 @@ func TestMCPCalendarReadsOnlyReachableEvents(t *testing.T) {
 			t.Fatalf("accepted days %v", bad)
 		}
 	}
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), MCPScopeCalendarManage) {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "event": "Original", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), MCPScopeCalendarManage) {
 		t.Fatalf("a read-only token deleted an event: %s", mcpResultText(r))
 	}
 
@@ -118,7 +118,7 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarRead, MCPScopeCalendarManage})
-	args := map[string]any{"calendar_id": "one-source", "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+	args := map[string]any{"calendar_id": "one-source", "calendar": "one", "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "guests": []string{"Alex <alex@example.com>"}}
 
 	created, r := mcpCall[mcpCreateEventOut](t, session, "create_event", args)
@@ -136,9 +136,9 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 	}
 
 	for _, bad := range []map[string]any{
-		{"calendar_id": "two-source", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
-		{"calendar_id": "one-source", "summary": "x", "start": "9 October", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
-		{"calendar_id": "one-source", "summary": "x", "start": "2026-10-09", "end": "2026-10-09", "all_day": true, "time_zone": "Not/AZone"},
+		{"calendar_id": "two-source", "calendar": "two", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
+		{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "9 October", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
+		{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "2026-10-09", "end": "2026-10-09", "all_day": true, "time_zone": "Not/AZone"},
 	} {
 		if _, r := mcpCall[mcpCreateEventOut](t, session, "create_event", bad); !r.IsError {
 			t.Fatalf("created %v", bad)
@@ -146,7 +146,7 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 	}
 	// The client chooses the request ID, so it is checked before anything
 	// else and the answer says what to do instead.
-	notAUUID := map[string]any{"calendar_id": "one-source", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+	notAUUID := map[string]any{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "request_id": "lunch-friday"}
 	if _, r := mcpCall[mcpCreateEventOut](t, session, "create_event", notAUUID); !r.IsError ||
 		!strings.Contains(mcpResultText(r), "request_id must be a UUID; omit it and one is made") {
@@ -156,23 +156,23 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 		t.Fatalf("a refused event reached the provider: %d writes", writes)
 	}
 
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched"}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "event": "Keep me"}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
 		t.Fatalf("delete without confirm: %s", mcpResultText(r))
 	}
 	if _, err := h.db.GetCalendarEvent(t.Context(), "one", "untouched"); err != nil {
 		t.Fatal("delete without confirm removed the event")
 	}
 	// Gofer's own rule reaches the client: a guest can't delete an invitation.
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), "organizer") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "event": "Original", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), "organizer") {
 		t.Fatalf("a guest deleted an invitation: %s", mcpResultText(r))
 	}
-	if out, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "confirm": true}); r.IsError || out.Result["deleted"] != true {
+	if out, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "event": "Keep me", "confirm": true}); r.IsError || out.Result["deleted"] != true {
 		t.Fatalf("delete_event = %+v %s", out, mcpResultText(r))
 	}
 	if _, err := h.db.GetCalendarEvent(t.Context(), "one", "untouched"); err == nil {
 		t.Fatal("deleted event is still there")
 	}
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "two-event", "confirm": true}); !r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "two-event", "event": "Not yours", "confirm": true}); !r.IsError {
 		t.Fatal("deleted another user's event")
 	}
 }
@@ -200,11 +200,11 @@ func TestMCPCalendarAnswersInvitations(t *testing.T) {
 				return send(ctx, source, event, target, response)
 			}
 			session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-			out, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "response": "accepted", "series": tc.series, "recipients": []string{"host@example.com"}})
+			out, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "event": "Original", "response": "accepted", "series": tc.series, "recipients": []string{"host@example.com"}})
 			if r.IsError || sent != "accepted" {
 				t.Fatalf("respond_to_event = %+v, sent %q: %s", out, sent, mcpResultText(r))
 			}
-			if _, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "response": "maybe"}); !r.IsError {
+			if _, r := mcpCall[mcpChangeOut](t, session, "respond_to_event", map[string]any{"event_id": "edit-event", "event": "Original", "response": "maybe"}); !r.IsError {
 				t.Fatal("accepted an unknown answer")
 			}
 		})

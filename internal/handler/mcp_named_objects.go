@@ -56,6 +56,7 @@ type mcpDeleteIdentityIn struct {
 	AccountID  string `json:"account_id"`
 	IdentityID string `json:"identity_id"`
 	Email      string `json:"email" jsonschema:"the From address to delete, as list_identities shows it in email. The call is refused if it differs"`
+	Account    string `json:"account" jsonschema:"the account's address, as list_accounts shows it, or its name when it has no address. The call is refused if it differs"`
 }
 
 type mcpDeleteSignatureIn struct {
@@ -73,6 +74,7 @@ type mcpDiscardDraftIn struct {
 	AccountID string `json:"account_id"`
 	DraftID   string `json:"draft_id" jsonschema:"the draft ID that save_draft returned, or the draft's internet_message_id as read_message shows it, not a message's ID"`
 	Subject   string `json:"subject" jsonschema:"the draft's subject, as list_messages or read_message shows it; (no subject) for a draft without one. The call is refused if it differs"`
+	Account   string `json:"account" jsonschema:"the account's address, as list_accounts shows it, or its name when it has no address. The call is refused if it differs"`
 }
 
 // The listing tools give a draft's message ID, which is not its draft ID, so a
@@ -129,20 +131,20 @@ func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID strin
 	return folders, errors.Join(mcpCheckName("folder", "the folder's path", in.Folder, folders[i].Path), mcpCheckAccountName(account, in.Account))
 }
 
-// mcpCheckDraftSubject refuses subject unless it is that of the draft draftID
-// of the caller's account.
-func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, draftID, subject string) error {
+// mcpCheckDraftName refuses in unless it names the draft of its draft_id and
+// the draft's account, which has to be the caller's.
+func (h *Handler) mcpCheckDraftName(ctx context.Context, userID string, in mcpDiscardDraftIn) error {
 	// The draft is looked up by account alone, so the account comes first.
-	account, err := h.mcpOneAccount(ctx, userID, accountID)
+	account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
 	if err != nil {
 		return err
 	}
-	if err := h.mcpCheckDraft(ctx, account.ID, draftID); err != nil {
+	if err := h.mcpCheckDraft(ctx, account.ID, in.DraftID); err != nil {
 		return fmt.Errorf("%w: %s", err, mcpDraftIDHint)
 	}
 	var stored, send string
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
-		draft, err := db.GetDraftProviderInfoInternal(ctx, account.ID, draftID)
+		draft, err := db.GetDraftProviderInfoInternal(ctx, account.ID, in.DraftID)
 		if err != nil {
 			return err
 		}
@@ -161,7 +163,7 @@ func (h *Handler) mcpCheckDraftSubject(ctx context.Context, userID, accountID, d
 	if err != nil {
 		return err
 	}
-	if err := mcpCheckName("subject", "the draft's subject", subject, mcpShownSubject(stored)); err != nil {
+	if err := errors.Join(mcpCheckName("subject", "the draft's subject", in.Subject, mcpShownSubject(stored)), mcpCheckAccountName(account, in.Account)); err != nil {
 		return err
 	}
 	// Discarding would remove the draft and leave the send to go out.
@@ -194,18 +196,18 @@ func (h *Handler) mcpCheckTag(ctx context.Context, userID, tagID, name, account 
 	return errors.Join(mcpCheckName("name", "the tag's name", name, tag.Name), mcpCheckAccountName(owner, account))
 }
 
-// mcpCheckIdentityAddress refuses email unless it is the address of the From
-// address identityID of the caller's account.
-func (h *Handler) mcpCheckIdentityAddress(ctx context.Context, userID, accountID, identityID, email string) error {
-	account, err := h.mcpOneAccount(ctx, userID, accountID)
+// mcpCheckIdentity refuses in unless it names the From address of its
+// identity_id and that address's account, which has to be the caller's.
+func (h *Handler) mcpCheckIdentity(ctx context.Context, userID string, in mcpDeleteIdentityIn) error {
+	account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(account.Identities, func(identity models.Identity) bool { return identity.ID == identityID })
+	i := slices.IndexFunc(account.Identities, func(identity models.Identity) bool { return identity.ID == in.IdentityID })
 	if i < 0 {
 		return errors.New("no From address with that ID in the account (see list_identities)")
 	}
-	return mcpCheckGivenAddress("email", "the address to delete", email, account.Identities[i].Email)
+	return errors.Join(mcpCheckGivenAddress("email", "the address to delete", in.Email, account.Identities[i].Email), mcpCheckAccountName(account, in.Account))
 }
 
 // mcpCheckSignatureName refuses name unless it is that of the caller's

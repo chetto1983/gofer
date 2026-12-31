@@ -568,7 +568,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpMessageMeta([]string{"to", "cc", "bcc"}, []string{"subject", "body", "html_body"}),
+	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpMessageMeta(mcpMessageNew, []string{"to", "cc", "bcc"}, []string{"subject", "body", "html_body"}),
 		Description: "Write and send a new message, now or at send_at, from the address named in from, an account's or one of its identities' (shared mailboxes' included); list_accounts shows them. Its copy goes to the Sent folder of the mailbox it is sent from."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSendIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -609,14 +609,14 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "draft_id", "subject"),
+	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive, Meta: mcpNamedBy(mcpNamedBy(mcp.Meta{}, "draft_id", "subject"), "account_id", "account"),
 		Description: "Delete a draft, here and on the server; a send still waiting for it is canceled, and one under way cannot be stopped. Name it by the draft ID save_draft gave, or by its internet_message_id as read_message shows it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckDraftSubject(ctx, userID, in.AccountID, in.DraftID, in.Subject); err != nil {
+			if err := h.mcpCheckDraftName(ctx, userID, in); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/compose/draft/discard", Form: url.Values{"account_id": {in.AccountID}, "draft_id": {in.DraftID}}})
@@ -629,7 +629,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: map[string]any{"discarded": in.DraftID}}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta([]string{"recipients", "cc"}, []string{"body", "html_body"}, "draft_only"), "message_id", "original_subject"),
+	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta(mcpMessageReply, []string{"recipients", "cc"}, []string{"body", "html_body"}, "draft_only"), "message_id", "original_subject"),
 		Description: "Answer a message, or everyone on it with reply_all, in its conversation. Name it by its subject in original_subject, and in from the address it leaves from: the one the message came to, or for a message in a shared mailbox, that mailbox; list_accounts shows the user's addresses."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpReplyIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -688,7 +688,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta([]string{"to", "cc"}, []string{"body"}, "draft_only"), "message_id", "original_subject"),
+	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta(mcpMessageForward, []string{"to", "cc"}, []string{"body"}, "draft_only"), "message_id", "original_subject"),
 		Description: "Pass a message on to others, with its attachments unless left out, and a note above it. Name it by its subject in original_subject, and in from the address it leaves from: the one the message came to, or for a message in a shared mailbox, that mailbox; list_accounts shows the user's addresses."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpForwardIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)

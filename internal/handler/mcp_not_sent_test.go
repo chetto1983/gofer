@@ -84,8 +84,8 @@ func mcpWith(args map[string]any, name string, value any) map[string]any {
 	return changed
 }
 
-func mcpLunchArgs(calendarID string) map[string]any {
-	return map[string]any{"calendar_id": calendarID, "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+func mcpLunchArgs(calendarID, calendar string) map[string]any {
+	return map[string]any{"calendar_id": calendarID, "calendar": calendar, "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "guests": []string{"blake@example.com"}}
 }
 
@@ -96,9 +96,10 @@ func TestMCPCreateEventSaysWhenNothingWentOut(t *testing.T) {
 		return calendarCreatedRemote(draft), failure
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-	lunch := mcpLunchArgs("one-source")
+	lunch := mcpLunchArgs("one-source", "one")
 	mcpEventEffect(t, session, "before the call is read", "create_event", mcpWith(lunch, "guests", "blake@example.com"), "none")
 	mcpEventEffect(t, session, "by the tool", "create_event", mcpWith(lunch, "calendar_id", "nowhere"), "none")
+	mcpEventEffect(t, session, "for its calendar's name", "create_event", mcpWith(lunch, "calendar", "Home"), "none")
 	mcpEventEffect(t, session, "by the event form", "create_event", mcpWith(lunch, "end", "2026-10-09T11:30"), "none")
 
 	failure = calendarCreateProviderError{http.StatusForbidden}
@@ -130,9 +131,10 @@ func TestMCPUpdateEventSaysWhenNothingWentOut(t *testing.T) {
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
 	guests := []string{"blake@example.com"}
-	args := map[string]any{"event_id": "edit-event", "guests": guests, "recipients": guests}
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "guests": guests, "recipients": guests}
 	mcpEventEffect(t, session, "before the call is read", "update_event", mcpWith(args, "guests", "blake@example.com"), "none")
 	mcpEventEffect(t, session, "by the tool", "update_event", mcpWith(args, "event_id", "missing"), "none")
+	mcpEventEffect(t, session, "for the event's title", "update_event", mcpWith(args, "event", "Another"), "none")
 	mcpEventEffect(t, session, "by the event form", "update_event", mcpWith(args, "time_zone", "Not/AZone"), "none")
 	mcpEventEffect(t, session, "for its recipients", "update_event", mcpWith(args, "recipients", []string{"eve@example.org"}), "none")
 
@@ -160,9 +162,10 @@ func TestMCPRespondToEventSaysWhenNothingWentOut(t *testing.T) {
 		return calendarResponseResult{}, context.DeadlineExceeded
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-	args := map[string]any{"event_id": "edit-event", "response": "accepted", "recipients": []string{"host@example.com"}}
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "response": "accepted", "recipients": []string{"host@example.com"}}
 	mcpEventEffect(t, session, "before the call is read", "respond_to_event", mcpWith(args, "recipients", "host@example.com"), "none")
 	mcpEventEffect(t, session, "by the tool", "respond_to_event", mcpWith(args, "event_id", "missing"), "none")
+	mcpEventEffect(t, session, "for the event's title", "respond_to_event", mcpWith(args, "event", "Another"), "none")
 	mcpEventEffect(t, session, "by the response form", "respond_to_event", mcpWith(args, "response", "perhaps"), "none")
 	mcpEventEffect(t, session, "for its recipients", "respond_to_event", mcpWith(args, "recipients", []string{"eve@example.org"}), "none")
 
@@ -182,9 +185,9 @@ func TestMCPRespondToEventSaysWhenNothingWentOut(t *testing.T) {
 // server that emails the guests itself.
 func TestManagedMCPCalendarSaysWhenNothingWentOut(t *testing.T) {
 	c := newManagedCalendar(t)
-	lunch := mcpLunchArgs(managedCalendarSource)
-	meeting := map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}}
-	answer := map[string]any{"event_id": "alex-standup", "series": true, "response": "accepted", "recipients": []string{"host@example.com"}}
+	lunch := mcpLunchArgs(managedCalendarSource, "Work")
+	meeting := map[string]any{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved", "recipients": []string{"blake@example.com"}}
+	answer := map[string]any{"event_id": "alex-standup", "event": "Standup", "series": true, "response": "accepted", "recipients": []string{"host@example.com"}}
 	eve := []string{"eve@example.org"}
 	mcpEventEffect(t, c.alex, "by the event form", "create_event", mcpWith(lunch, "end", "2026-10-09T11:30"), "none")
 	mcpEventEffect(t, c.alex, "for inviting its organizer", "create_event", mcpWith(lunch, "guests", []string{"alex@example.com"}), "none")

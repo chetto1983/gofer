@@ -64,7 +64,7 @@ func TestMCPListedDraftIsDiscardedByItsInternetMessageID(t *testing.T) {
 		id, subject string
 		stillWaits  int
 	}{{draft, "Plan for Friday", 1}, {waiting, "Offer", 0}} {
-		_, isErr, text := call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": tc.id, "subject": tc.subject})
+		_, isErr, text := call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": tc.id, "subject": tc.subject, "account": "owner@example.com"})
 		if !isErr || !strings.Contains(text, "not a message's ID") || !strings.Contains(text, "internet_message_id") || strings.Contains(text, "delete_messages") {
 			t.Fatalf("discard_draft with a message ID: %v %s", isErr, text)
 		}
@@ -72,7 +72,7 @@ func TestMCPListedDraftIsDiscardedByItsInternetMessageID(t *testing.T) {
 		if isErr {
 			t.Fatalf("read_message: %s", text)
 		}
-		if _, isErr, text := call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": message["internet_message_id"], "subject": tc.subject}); isErr {
+		if _, isErr, text := call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": message["internet_message_id"], "subject": tc.subject, "account": "owner@example.com"}); isErr {
 			t.Fatalf("discard_draft %s: %s", tc.subject, text)
 		}
 		if got := mcpInFolders(t, db, tc.id); got[0] != "" {
@@ -96,7 +96,7 @@ func TestMCPDiscardDraftRefusesAMessageBeingSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, folders := mcpNamedState(t, db), mcpInFolders(t, db, draft, waiting)
-	_, isErr, text = call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": message["internet_message_id"], "subject": "Offer"})
+	_, isErr, text = call("discard_draft", map[string]any{"account_id": "victim-account", "draft_id": message["internet_message_id"], "subject": "Offer", "account": "owner@example.com"})
 	if !isErr || !strings.Contains(text, "cannot be stopped") {
 		t.Fatalf("discard_draft of a message being sent: %v %s", isErr, text)
 	}

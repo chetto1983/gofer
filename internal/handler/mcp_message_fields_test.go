@@ -52,16 +52,17 @@ func mcpToolsListJSON(t *testing.T) []json.RawMessage {
 }
 
 // The names are shown to a person in the order declared, and an empty list,
-// a message with no text of its own, is not the same as none.
+// a message with no text of its own, is not the same as none. Every tool that
+// sends a message says of what kind it is, and no other tool does.
 func TestMCPMessageFieldsAreDeclaredInToolsList(t *testing.T) {
-	type declaration struct{ fields, unless string }
+	type declaration struct{ kind, fields, unless string }
 	want := map[string]declaration{
-		"send_message":     {`["subject","body","html_body"]`, ""},
-		"reply_to_message": {`["body","html_body"]`, `["draft_only"]`},
-		"forward_message":  {`["body"]`, `["draft_only"]`},
-		"create_event":     {`["summary","description"]`, ""},
-		"update_event":     {`["summary","description"]`, ""},
-		"respond_to_event": {`[]`, ""},
+		"send_message":     {`"new"`, `["subject","body","html_body"]`, ""},
+		"reply_to_message": {`"reply"`, `["body","html_body"]`, `["draft_only"]`},
+		"forward_message":  {`"forward"`, `["body"]`, `["draft_only"]`},
+		"create_event":     {`"invitation"`, `["summary","description"]`, ""},
+		"update_event":     {`"invitation_update"`, `["summary","description"]`, ""},
+		"respond_to_event": {`"invitation_answer"`, `[]`, ""},
 	}
 	for _, raw := range mcpToolsListJSON(t) {
 		var tool struct {
@@ -74,8 +75,8 @@ func TestMCPMessageFieldsAreDeclaredInToolsList(t *testing.T) {
 		if err := json.Unmarshal(raw, &tool); err != nil {
 			t.Fatal(err)
 		}
-		if got := (declaration{string(tool.Meta["message_fields"]), string(tool.Meta["message_unless"])}); got != want[tool.Name] {
-			t.Errorf("%s declares message_fields %s and message_unless %s, want %s and %s", tool.Name, got.fields, got.unless, want[tool.Name].fields, want[tool.Name].unless)
+		if got := (declaration{string(tool.Meta["message_kind"]), string(tool.Meta["message_fields"]), string(tool.Meta["message_unless"])}); got != want[tool.Name] {
+			t.Errorf("%s declares message_kind, message_fields and message_unless %+v, want %+v", tool.Name, got, want[tool.Name])
 		}
 		if want[tool.Name].fields != "" && tool.Meta["recipient_fields"] == nil {
 			t.Errorf("%s declares a message and no recipient_fields", tool.Name)
@@ -112,10 +113,14 @@ func TestMCPNamedByIsDeclaredInToolsList(t *testing.T) {
 		"empty_folder":             `{"folder_id":"folder"}`,
 		"mark_folder_read":         `{"folder_id":"folder"}`,
 		"delete_tag":               `{"tag_id":"name"}`,
-		"delete_identity":          `{"identity_id":"email"}`,
+		"delete_identity":          `{"account_id":"account","identity_id":"email"}`,
 		"delete_signature":         `{"signature_id":"name"}`,
 		"remove_account":           `{"account_id":"account"}`,
-		"discard_draft":            `{"draft_id":"subject"}`,
+		"discard_draft":            `{"account_id":"account","draft_id":"subject"}`,
+		"create_event":             `{"calendar_id":"calendar"}`,
+		"update_event":             `{"event_id":"event"}`,
+		"respond_to_event":         `{"event_id":"event"}`,
+		"delete_event":             `{"event_id":"event"}`,
 	}
 	for _, raw := range mcpToolsListJSON(t) {
 		var tool struct {

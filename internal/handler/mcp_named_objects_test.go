@@ -144,13 +144,13 @@ func TestMCPDeletionsNameWhatTheyDelete(t *testing.T) {
 		{"delete_folder", map[string]any{"folder_id": "local-old", "confirm": true},
 			[]mcpNamed{mcpName("folder", "Receipts/Old", " Receipts/Old "), mcpName("account", "Local folders", "Local   folders")}},
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID},
-			[]mcpNamed{mcpName("subject", "Plan for Monday", " Plan  for\r\n Monday ")}},
+			[]mcpNamed{mcpName("subject", "Plan for Monday", " Plan  for\r\n Monday "), mcpNamedAddress("account", "owner@example.com")}},
 		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.noSubjectDraftID},
-			[]mcpNamed{mcpName("subject", "(no subject)", " (no  subject)")}},
+			[]mcpNamed{mcpName("subject", "(no subject)", " (no  subject)"), mcpNamedAddress("account", "owner@example.com")}},
 		{"delete_tag", map[string]any{"tag_id": o.tagID, "confirm": true},
 			[]mcpNamed{mcpName("name", "Invoices 2025", "Invoices  2025"), mcpNamedAddress("account", "me@gmail.example")}},
 		{"delete_identity", map[string]any{"account_id": "victim-account", "identity_id": o.identityID},
-			[]mcpNamed{mcpNamedAddress("email", "sales@example.com")}},
+			[]mcpNamed{mcpNamedAddress("email", "sales@example.com"), mcpNamedAddress("account", "owner@example.com")}},
 		{"delete_signature", map[string]any{"signature_id": o.signatureID},
 			[]mcpNamed{mcpName("name", "Work signature", "\tWork signature")}},
 		{"remove_account", map[string]any{"account_id": "family", "confirm": true},
@@ -344,8 +344,8 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 	}
 	t.Run("another person's", func(t *testing.T) {
 		db, _, call := mcpNamedSession(t, nil, MCPScopeMailOrganize, MCPScopeMailSend, MCPScopeSettings, MCPScopeAccounts)
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "attacker-account", "draft_id": "<secret@example.com>", "subject": "x"}, "no account with that ID", "Not yours")
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<secret@example.com>", "subject": "x"}, "no draft with that ID", "Not yours")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "attacker-account", "draft_id": "<secret@example.com>", "subject": "x", "account": "x"}, "no account with that ID", "Not yours")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<secret@example.com>", "subject": "x", "account": "x"}, "no draft with that ID", "Not yours")
 		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "attacker-inbox", "folder": "x", "account": "x"}, "no folder with that ID", "attacker@")
 		refused(t, db, call, "remove_account", map[string]any{"account_id": "attacker-account", "account": "x", "confirm": true}, "no account with that ID", "attacker@")
 	})
@@ -353,8 +353,8 @@ func TestMCPDeletionsDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 		db, o, call := mcpNamedSession(t, []string{mcpSharedMailboxKey("victim-account", "support@example.com")}, MCPScopeMailOrganize, MCPScopeMailSend)
 		refused(t, db, call, "mark_folder_read", map[string]any{"folder_id": "own-inbox", "folder": "x", "account": "x"}, "this token may reach", "Inbox")
 		refused(t, db, call, "empty_folder", map[string]any{"folder_id": "own-trash", "folder": "x", "account": "x", "confirm": true}, "this token may reach", "Trash")
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x"}, "this token may reach", "Monday")
-		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x"}, "internet_message_id", "Monday")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": o.draftID, "subject": "x", "account": "x"}, "this token may reach", "Monday")
+		refused(t, db, call, "discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "12", "subject": "x", "account": "x"}, "internet_message_id", "Monday")
 	})
 }
 
@@ -380,7 +380,7 @@ func TestMCPLimitedTokenIsToldOnlyTheNamesItIsShown(t *testing.T) {
 		want []string
 	}{
 		{"mark_folder_read", map[string]any{"folder_id": "support-inbox", "folder": "x", "account": "x"}, []string{`"support@example.com/Inbox"`, `"owner@example.com"`}},
-		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<support-draft@example.com>", "subject": "x"}, []string{`"Refund"`}},
+		{"discard_draft", map[string]any{"account_id": "victim-account", "draft_id": "<support-draft@example.com>", "subject": "x", "account": "x"}, []string{`"Refund"`, `"owner@example.com"`}},
 	} {
 		_, isErr, text := call(tc.tool, tc.args)
 		for _, want := range tc.want {

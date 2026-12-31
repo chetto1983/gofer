@@ -85,20 +85,28 @@ first. Each call is logged with the token's name. A client is shown only the
 tools its token's scopes allow.
 
 A deletion also names what it deletes, beside its ID, so that a client that
-shows you the call shows what goes:
+shows you the call shows what goes. So do the tools that change a calendar:
 
 | Tool | Names |
 | --- | --- |
 | `delete_folder`, `empty_folder`, `mark_folder_read` | `folder`, the folder's path, as `list_folders` shows it, and `account`, its account's address, or its name when it has none, as Local folders |
-| `discard_draft` | `subject`, the draft's subject |
+| `discard_draft` | `subject`, the draft's subject, and `account`, its account's address |
 | `delete_tag` | `name`, the tag's name, and `account`, its account's address |
-| `delete_identity` | `email`, the From address |
+| `delete_identity` | `email`, the From address, and `account`, its account's address |
 | `delete_signature` | `name`, the signature's name |
 | `remove_account` | `account`, the account's address, or its name when it has none |
+| `delete_event`, `update_event`, `respond_to_event` | `event`, the event's title as it is now, as `list_events` and `read_event` show it in `summary` |
+| `create_event` | `calendar`, the calendar's name, as `list_calendars` shows it |
 
 The argument is required. When it differs, Gofer refuses the call, changes
 nothing and answers with the real one. Spacing does not count; letter case does,
-except in an address. A draft without a subject is named `(no subject)`.
+except in an address. A draft without a subject is named `(no subject)`, an event
+without a title `Untitled event`, and a calendar without a name
+`Untitled calendar`; the last two are in the language of the request.
+
+`update_event` takes the new title in `summary`, and in `event` the one the event
+has before the change. With `series`, `event` is still the title of the date whose
+ID the call gives, which can differ from the other dates'.
 
 What is nested goes too, so it is named: `delete_tag` takes in `nested` the name
 of every label nested in the Gmail label, and `delete_folder`, when the folder
@@ -233,6 +241,13 @@ you first can let you change them: `send_message` (`subject`, `body`,
 `_meta.message_unless` lists the arguments that, when true, send nothing:
 `draft_only` for `reply_to_message` and `forward_message`.
 
+The same tools say in `_meta.message_kind` what the message is: `new` for
+`send_message`, `reply` for `reply_to_message`, `forward` for `forward_message`,
+`invitation` for `create_event`, `invitation_update` for `update_event` and
+`invitation_answer` for `respond_to_event`. The arguments alone don't tell: a
+forward reads like a reply, and yet sends the whole original with its
+attachments.
+
 Some tools say in `_meta.named_by` which argument names what an ID stands for,
 as an object from the ID's argument to the name's, such as
 `{"message_id":"original_subject"}` for `reply_to_message`. Gofer refuses a call
@@ -241,7 +256,9 @@ first can show the name in place of the ID. For `delete_messages_for_good` both
 are in each entry of `messages`. The tools are `reply_to_message`,
 `forward_message`, `delete_messages_for_good`, `discard_draft`,
 `delete_folder`, `empty_folder`, `mark_folder_read`, `delete_tag`,
-`delete_identity`, `delete_signature` and `remove_account`.
+`delete_identity`, `delete_signature`, `remove_account`, `create_event`,
+`update_event`, `respond_to_event` and `delete_event`. `discard_draft` and
+`delete_identity` name their `account_id` too.
 
 `send_message`, `save_draft` and `reply_to_message` take the text once, as
 `body` or as `html_body`, and refuse a call with both.

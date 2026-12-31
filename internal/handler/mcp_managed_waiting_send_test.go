@@ -40,7 +40,7 @@ func TestManagedMCPDiscardDraftCancelsAWaitingSend(t *testing.T) {
 	if isErr {
 		t.Fatalf("read_message: %s", text)
 	}
-	if _, isErr, text := call("discard_draft", map[string]any{"account_id": mailbox.accountID, "draft_id": message["internet_message_id"], "subject": "Offer"}); isErr {
+	if _, isErr, text := call("discard_draft", map[string]any{"account_id": mailbox.accountID, "draft_id": message["internet_message_id"], "subject": "Offer", "account": "alex@example.org"}); isErr {
 		t.Fatalf("discard_draft: %s", text)
 	}
 	if _, n := sends(); n != 0 {

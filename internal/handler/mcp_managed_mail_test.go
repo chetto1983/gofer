@@ -185,7 +185,7 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		{"delete_messages_for_good", forGood(message, "Lunch"), forGood("987654", "Lunch"), []string{message, "987654"}},
 		{"mark_messages", map[string]any{"message_ids": []string{message}, "read": true, "starred": true}, map[string]any{"message_ids": []string{"987654"}, "read": true, "starred": true}, []string{message, "987654"}},
 		{"reply_to_message", map[string]any{"message_id": message, "original_subject": "Lunch on Friday?", "from": "sam@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, map[string]any{"message_id": "987654", "original_subject": "Lunch on Friday?", "from": "sam@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, []string{message, "987654"}},
-		{"discard_draft", map[string]any{"account_id": theirs.accountID, "draft_id": theirs.draftID, "subject": "Lunch on Friday?"}, map[string]any{"account_id": "no-such-account", "draft_id": "<none@example.com>", "subject": "Lunch on Friday?"}, []string{theirs.accountID, theirs.draftID, "no-such-account", "<none@example.com>"}},
+		{"discard_draft", map[string]any{"account_id": theirs.accountID, "draft_id": theirs.draftID, "subject": "Lunch on Friday?", "account": "me@example.org"}, map[string]any{"account_id": "no-such-account", "draft_id": "<none@example.com>", "subject": "Lunch on Friday?", "account": "me@example.org"}, []string{theirs.accountID, theirs.draftID, "no-such-account", "<none@example.com>"}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			got, want := answer(tc.tool, tc.theirs, tc.ids...), answer(tc.tool, tc.none, tc.ids...)

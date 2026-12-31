@@ -341,15 +341,15 @@ func TestManagedMCPReadsTheOwnersCalendar(t *testing.T) {
 
 func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 	c := newManagedCalendar(t)
-	c.checkSamFindsNothing(t, "update_event", map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}})
+	c.checkSamFindsNothing(t, "update_event", map[string]any{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved", "recipients": []string{"blake@example.com"}})
 	refused := []struct {
 		args map[string]any
 		why  string
 	}{
-		{map[string]any{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"carol@example.com"}}, "recipients must be exactly the addresses this change emails: blake@example.com"},
-		{map[string]any{"event_id": "alex-meeting", "summary": "Planning moved"}, "recipients must be exactly the addresses this change emails: blake@example.com"},
+		{map[string]any{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved", "recipients": []string{"carol@example.com"}}, "recipients must be exactly the addresses this change emails: blake@example.com"},
+		{map[string]any{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved"}, "recipients must be exactly the addresses this change emails: blake@example.com"},
 		// guests is a list: one address as a string is not read as one.
-		{map[string]any{"event_id": "alex-meeting", "guests": "blake@example.com", "recipients": []string{"blake@example.com"}}, "guests"},
+		{map[string]any{"event_id": "alex-meeting", "event": "Planning", "guests": "blake@example.com", "recipients": []string{"blake@example.com"}}, "guests"},
 	}
 	for _, refusal := range refused {
 		if failed, text := managedCalendarCall(t, c.alex, "update_event", refusal.args); !failed || !strings.Contains(text, refusal.why) {
@@ -361,8 +361,8 @@ func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 	}
 	// guests left out keeps the guests; given as a list, it sets them.
 	for _, args := range []map[string]any{
-		{"event_id": "alex-meeting", "summary": "Planning moved", "recipients": []string{"blake@example.com"}},
-		{"event_id": "alex-meeting", "summary": "Planning again", "guests": []string{"blake@example.com"}, "recipients": []string{"blake@example.com"}},
+		{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved", "recipients": []string{"blake@example.com"}},
+		{"event_id": "alex-meeting", "event": "Planning moved", "summary": "Planning again", "guests": []string{"blake@example.com"}, "recipients": []string{"blake@example.com"}},
 	} {
 		if failed, text := managedCalendarCall(t, c.alex, "update_event", args); failed {
 			t.Fatalf("Alex's update_event %v: %s", args, text)
@@ -381,7 +381,7 @@ func TestManagedMCPUpdateEventChangesTheOwnersEvent(t *testing.T) {
 func TestManagedMCPRespondToEventAnswersTheOwnersSeries(t *testing.T) {
 	c := newManagedCalendar(t)
 	answer := func(event string, recipients ...string) map[string]any {
-		return map[string]any{"event_id": event, "series": true, "response": "accepted", "recipients": recipients}
+		return map[string]any{"event_id": event, "event": "Standup", "series": true, "response": "accepted", "recipients": recipients}
 	}
 	c.checkSamFindsNothing(t, "respond_to_event", answer("alex-standup", "host@example.com"))
 	refused := []struct {

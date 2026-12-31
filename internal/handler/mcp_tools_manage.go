@@ -610,14 +610,14 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "identity_id", "email"),
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive, Meta: mcpNamedBy(mcpNamedBy(mcp.Meta{}, "identity_id", "email"), "account_id", "account"),
 		Description: "Delete a From address. One Gofer made for a shared mailbox is not made again."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
-			if err := h.mcpCheckIdentityAddress(ctx, userID, in.AccountID, in.IdentityID, in.Email); err != nil {
+			if err := h.mcpCheckIdentity(ctx, userID, in); err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
 			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/{id}/identities/{identity}", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}})

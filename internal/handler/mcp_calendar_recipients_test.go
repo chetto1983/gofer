@@ -43,7 +43,7 @@ func TestMCPUpdateEventNamesWhoItEmails(t *testing.T) {
 		_, r := mcpCall[mcpChangeOut](t, session, "update_event", args)
 		return r.IsError, mcpResultText(r)
 	}
-	args := map[string]any{"event_id": "edit-event", "guests": []string{"Alex <alex@example.com>"}}
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "guests": []string{"Alex <alex@example.com>"}}
 	mcpRefusedRecipients(t, call, args, "alex@example.com")
 	if writes != 0 {
 		t.Fatalf("a refused change reached the provider %d times", writes)
@@ -74,14 +74,14 @@ func TestMCPDeleteEventNamesWhoItEmails(t *testing.T) {
 	}
 
 	// An event without guests emails nobody, so it needs no recipients.
-	if isErr, text := call(map[string]any{"event_id": "untouched", "confirm": true}); isErr || deletes != 1 {
+	if isErr, text := call(map[string]any{"event_id": "untouched", "event": "Keep me", "confirm": true}); isErr || deletes != 1 {
 		t.Fatalf("delete an event without guests: %s", text)
 	}
 
 	if _, err := h.db.Write().Exec(`UPDATE calendar_events SET etag = '"e1"', response_status = 'organizer', organizer_email = 'one@example.com', attendees_json = '[{"email":"one@example.com","organizer":true},{"email":"alex@example.com"}]' WHERE id = 'edit-event'`); err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]any{"event_id": "edit-event", "confirm": true}
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "confirm": true}
 	mcpRefusedRecipients(t, call, args, "alex@example.com")
 	if deletes != 1 {
 		t.Fatalf("a refused deletion reached the provider")
@@ -115,7 +115,7 @@ func mcpRespondSession(t *testing.T, organizer string) (func(map[string]any) (bo
 
 func TestMCPRespondToEventNamesTheOrganizer(t *testing.T) {
 	call, sent := mcpRespondSession(t, "host@example.com")
-	args := map[string]any{"event_id": "edit-event", "response": "accepted"}
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "response": "accepted"}
 	mcpRefusedRecipients(t, call, args, "host@example.com")
 	if *sent != 0 {
 		t.Fatalf("a refused answer was sent %d times", *sent)
@@ -132,7 +132,7 @@ func TestMCPRespondToEventNamesTheOrganizer(t *testing.T) {
 func TestMCPRespondToEventRefusesAnUnknownOrganizer(t *testing.T) {
 	call, sent := mcpRespondSession(t, "")
 	for _, recipients := range []any{nil, []string{"host@example.com"}} {
-		args := map[string]any{"event_id": "edit-event", "response": "accepted"}
+		args := map[string]any{"event_id": "edit-event", "event": "Original", "response": "accepted"}
 		if recipients != nil {
 			args["recipients"] = recipients
 		}

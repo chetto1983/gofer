@@ -30,7 +30,7 @@ func TestMCPUpdateEventChangesOnlyWhatIsGiven(t *testing.T) {
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarRead, MCPScopeCalendarManage})
 
-	out, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "summary": "Lunch on Friday?", "start": "2026-10-02T12:00", "end": "2026-10-02T13:30"})
+	out, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "event": "Original", "summary": "Lunch on Friday?", "start": "2026-10-02T12:00", "end": "2026-10-02T13:30"})
 	if r.IsError || out.Result["saved"] != true {
 		t.Fatalf("update_event = %+v %s", out, mcpResultText(r))
 	}
@@ -44,7 +44,7 @@ func TestMCPUpdateEventChangesOnlyWhatIsGiven(t *testing.T) {
 	}
 
 	// The next change starts from the saved version, not the first one.
-	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "description": "Bring the notes", "no_reminder": true}); r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "event": "Lunch on Friday?", "description": "Bring the notes", "no_reminder": true}); r.IsError {
 		t.Fatalf("second update: %s", mcpResultText(r))
 	}
 	if sent.Description != "Bring the notes" || sent.Summary != "Lunch on Friday?" || sent.ReminderMinutes != nil || !sent.ReminderSet {
@@ -52,11 +52,11 @@ func TestMCPUpdateEventChangesOnlyWhatIsGiven(t *testing.T) {
 	}
 
 	for name, args := range map[string]map[string]any{
-		"repeat on one event":       {"event_id": "edit-event", "repeat": map[string]any{"frequency": "weekly"}},
-		"all day without the dates": {"event_id": "edit-event", "all_day": true},
-		"a time that isn't one":     {"event_id": "edit-event", "start": "noon"},
-		"another user's event":      {"event_id": "two-event", "summary": "x"},
-		"an event that isn't there": {"event_id": "missing", "summary": "x"},
+		"repeat on one event":       {"event_id": "edit-event", "event": "Lunch on Friday?", "repeat": map[string]any{"frequency": "weekly"}},
+		"all day without the dates": {"event_id": "edit-event", "event": "Lunch on Friday?", "all_day": true},
+		"a time that isn't one":     {"event_id": "edit-event", "event": "Lunch on Friday?", "start": "noon"},
+		"another user's event":      {"event_id": "two-event", "event": "Not yours", "summary": "x"},
+		"an event that isn't there": {"event_id": "missing", "event": "x", "summary": "x"},
 	} {
 		if _, r := mcpCall[mcpChangeOut](t, session, "update_event", args); !r.IsError {
 			t.Errorf("%s: changed", name)
@@ -84,7 +84,7 @@ func TestMCPUpdateEventSeriesKeepsItsRepeat(t *testing.T) {
 	}
 
 	sent, session := series(t)
-	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "series": true, "summary": "Daily check-in"}); r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "event": "Original", "series": true, "summary": "Daily check-in"}); r.IsError {
 		t.Fatalf("series update: %s", mcpResultText(r))
 	}
 	if sent.Summary != "Daily check-in" || sent.Recurrence == nil || sent.Recurrence.Frequency != "daily" {
@@ -92,7 +92,7 @@ func TestMCPUpdateEventSeriesKeepsItsRepeat(t *testing.T) {
 	}
 
 	sent, session = series(t)
-	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "series": true, "repeat": map[string]any{"frequency": "weekly", "count": 4}}); r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "event": "Original", "series": true, "repeat": map[string]any{"frequency": "weekly", "count": 4}}); r.IsError {
 		t.Fatalf("repeat change: %s", mcpResultText(r))
 	}
 	if sent.Summary != "Original series" || sent.Recurrence == nil || sent.Recurrence.Frequency != "weekly" || sent.Recurrence.Count != 4 {
@@ -100,7 +100,7 @@ func TestMCPUpdateEventSeriesKeepsItsRepeat(t *testing.T) {
 	}
 
 	_, session = series(t)
-	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "repeat": map[string]any{"frequency": "weekly"}}); !r.IsError || !strings.Contains(mcpResultText(r), "series") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "update_event", map[string]any{"event_id": "edit-event", "event": "Original", "repeat": map[string]any{"frequency": "weekly"}}); !r.IsError || !strings.Contains(mcpResultText(r), "series") {
 		t.Fatalf("repeat changed on one date: %s", mcpResultText(r))
 	}
 }

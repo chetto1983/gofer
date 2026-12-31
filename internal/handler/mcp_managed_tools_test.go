@@ -116,7 +116,7 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 // tools take the address they send from, recipients (a reply, the ones it
 // answers) and, to answer or forward, the message's subject; mark_messages
 // takes a change; add_account takes a login it does not test; the deletions
-// take the name of what they delete.
+// and the calendar's changes take the name of what they act on.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
 	case "set_shared_mailbox_enabled", "rename_shared_mailbox":
@@ -136,11 +136,15 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	case "remove_account":
 		return map[string]any{"account": settings["address"]}
 	case "discard_draft":
-		return map[string]any{"subject": "Notes for Friday"}
+		return map[string]any{"subject": "Notes for Friday", "account": settings["address"]}
 	case "delete_tag":
 		return map[string]any{"name": "Travel", "account": settings["address"]}
 	case "delete_identity":
-		return map[string]any{"email": "desk@example.org"}
+		return map[string]any{"email": "desk@example.org", "account": settings["address"]}
+	case "create_event":
+		return map[string]any{"calendar": "Personal"}
+	case "update_event", "respond_to_event", "delete_event":
+		return map[string]any{"event": "Dentist"}
 	case "delete_signature":
 		return map[string]any{"name": "Short"}
 	case "add_account":
@@ -163,13 +167,15 @@ var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_mess
 	"save_draft": true, "mark_messages": true, "add_account": true,
 	// A call the name check refused would reach no route.
 	"delete_folder": true, "empty_folder": true, "mark_folder_read": true, "discard_draft": true,
-	"delete_identity": true, "delete_signature": true, "remove_account": true}
+	"delete_identity": true, "delete_signature": true, "remove_account": true,
+	"create_event": true, "respond_to_event": true, "delete_event": true}
 
-// mcpMisnamed is, for each deletion that names what it deletes, one of its
-// naming arguments. Given a wrong value it answers with the real one, which it
+// mcpMisnamed is, for each tool that names what it deletes or changes, one of
+// its naming arguments. Given a wrong value it answers with the real one, which it
 // can only have read from the user's own store, and reaches no route.
 var mcpMisnamed = map[string]string{"delete_folder": "folder", "empty_folder": "folder", "mark_folder_read": "account",
-	"discard_draft": "subject", "delete_identity": "email", "delete_signature": "name", "remove_account": "account"}
+	"discard_draft": "subject", "delete_identity": "email", "delete_signature": "name", "remove_account": "account",
+	"create_event": "calendar", "update_event": "event", "respond_to_event": "event", "delete_event": "event"}
 
 // mcpSeededArgs puts the IDs of what seedMailbox and seedSettings made in
 // the arguments a tool takes by these names, and confirms what asks for it,

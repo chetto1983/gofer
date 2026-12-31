@@ -18,8 +18,9 @@ import (
 // event's own value.
 type mcpUpdateEventIn struct {
 	EventID         string       `json:"event_id"`
+	Event           string       `json:"event" jsonschema:"the title the event has now, before this change, as list_events or read_event shows it in summary; Untitled event for one without a title. A new title goes in summary. The call is refused if it differs"`
 	Series          bool         `json:"series,omitempty" jsonschema:"change every date of a repeating event instead of this one"`
-	Summary         *string      `json:"summary,omitempty"`
+	Summary         *string      `json:"summary,omitempty" jsonschema:"the new title; leave it out to keep the one the event has now"`
 	Start           *string      `json:"start,omitempty" jsonschema:"YYYY-MM-DDTHH:MM in time_zone, or YYYY-MM-DD for an all-day event"`
 	End             *string      `json:"end,omitempty" jsonschema:"YYYY-MM-DDTHH:MM in time_zone, or the last day, YYYY-MM-DD, for an all-day event"`
 	AllDay          *bool        `json:"all_day,omitempty" jsonschema:"changing it needs start and end too"`
@@ -204,14 +205,14 @@ func (h *Handler) mcpEditData(ctx context.Context, userID string, event storage.
 }
 
 func (h *Handler) addMCPCalendarUpdateTool(server *mcp.Server) {
-	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpMessageMeta([]string{"recipients", "guests"}, []string{"summary", "description"}),
+	mcp.AddTool(server, &mcp.Tool{Name: "update_event", Title: "Change an event", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(true), DestructiveHint: boolPtr(false)}, Meta: mcpNamedBy(mcpMessageMeta(mcpMessageInvitationUpdate, []string{"recipients", "guests"}, []string{"summary", "description"}), "event_id", "event"),
 		Description: "Change an event the user organizes: only the fields given change. Guests are told of the change. A changed series is read again from its calendar, so list_events gives its dates' new IDs."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			event, source, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
+			event, source, err := h.mcpNamedCalendarEvent(ctx, userID, in.EventID, in.Event)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
