@@ -240,8 +240,8 @@ whose name is not that of the object with that ID, so a client that asks you
 first can show the name in place of the ID. For `delete_messages_for_good` both
 are in each entry of `messages`. The tools are `reply_to_message`,
 `forward_message`, `delete_messages_for_good`, `discard_draft`,
-`delete_folder`, `empty_folder`, `delete_tag`, `delete_identity`,
-`delete_signature` and `remove_account`.
+`delete_folder`, `empty_folder`, `mark_folder_read`, `delete_tag`,
+`delete_identity`, `delete_signature` and `remove_account`.
 
 `send_message`, `save_draft` and `reply_to_message` take the text once, as
 `body` or as `html_body`, and refuse a call with both.

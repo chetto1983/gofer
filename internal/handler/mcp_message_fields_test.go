@@ -110,6 +110,7 @@ func TestMCPNamedByIsDeclaredInToolsList(t *testing.T) {
 		"delete_messages_for_good": `{"message_id":"subject"}`,
 		"delete_folder":            `{"folder_id":"folder"}`,
 		"empty_folder":             `{"folder_id":"folder"}`,
+		"mark_folder_read":         `{"folder_id":"folder"}`,
 		"delete_tag":               `{"tag_id":"name"}`,
 		"delete_identity":          `{"identity_id":"email"}`,
 		"delete_signature":         `{"signature_id":"name"}`,

@@ -383,7 +383,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	// Which messages were unread does not come back.
-	mcp.AddTool(server, &mcp.Tool{Name: "mark_folder_read", Title: "Mark a folder read", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "mark_folder_read", Title: "Mark a folder read", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "folder_id", "folder"),
 		Description: "Mark every message in a folder read."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
