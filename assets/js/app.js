@@ -14766,7 +14766,21 @@ function handleMailSidebarSyncResult(event) {
     return
   }
 
-  _mailSyncRunID = xhr ? (xhr.getResponseHeader("X-Gofer-Mail-Sync-Run-ID") || "") : ""
+  var runID = xhr ? (xhr.getResponseHeader("X-Gofer-Mail-Sync-Run-ID") || "") : ""
+  var known = _mailSyncState.runs[_mailSyncRunKey({ run_id: runID, mode: mode }, "manual")]
+  if (known && !known.active) {
+    // The sync ended before this answer to the click came: its end is
+    // already shown, and nothing would close a popup opened now.
+    updateMailSyncAggregateFromRuns()
+    _setMailSyncButtonBusy(_mailSyncState.active)
+    if (!_mailSyncState.active) _mailSyncScopedBusyAccountID = ""
+    return
+  }
+  // A background sync that is still going leaves the list, as when the
+  // sync's first event comes before this answer: its events aren't followed
+  // during a manual sync, so its end would be missed.
+  if (!known && !_mailSyncHasActiveManualRun()) resetMailSyncProgressState(runID, "manual")
+  _mailSyncRunID = runID
   if (_mailSyncRunID) _mailSyncState.runID = _mailSyncRunID
   ensureMailSyncRun({ run_id: _mailSyncRunID, mode: mode }, "manual")
   updateMailSyncAggregateFromRuns()
@@ -16956,7 +16970,7 @@ function updateCalendarRecurrenceForm(form, locked) {
     var n = /^\d+$/.test(value) ? Number(value) : NaN
     return isNaN(n) ? goferT(key + ".other", Object.assign({ count: "…" }, params)) : goferTn(key, n, params)
   }
-  form.querySelector("[data-calendar-repeat-unit]").textContent = goferTn("js.calendar.repeat.unit." + unit, interval === "1" ? 1 : 2)
+  form.querySelector("[data-calendar-repeat-unit]").textContent = goferTn("js.calendar.repeat.unit." + unit, Number(interval))
   var summary = counted("js.calendar.repeat.every." + unit, interval)
   var start = form.querySelector('[name="start_date"]').value
   var date = /^\d{4}-\d{2}-\d{2}$/.test(start) ? new Date(start + "T12:00:00Z") : null
