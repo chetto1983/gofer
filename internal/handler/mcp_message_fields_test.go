@@ -106,6 +106,7 @@ func TestMCPMessageFieldsAreDeclaredInToolsList(t *testing.T) {
 // Only a tool that refuses a wrong name may declare one in place of an ID.
 func TestMCPNamedByIsDeclaredInToolsList(t *testing.T) {
 	want := map[string]string{
+		"send_message":             `{"draft_id":"draft"}`,
 		"reply_to_message":         `{"message_id":"original_subject"}`,
 		"forward_message":          `{"message_id":"original_subject"}`,
 		"delete_messages_for_good": `{"message_id":"subject"}`,

@@ -140,7 +140,7 @@ func TestMCPSendLeavesFromTheAddressItNames(t *testing.T) {
 		if isErr {
 			t.Fatalf("save_draft from %q: %s", given, text)
 		}
-		for how, more := range map[string]map[string]any{"now": nil, "later": {"send_at": at}, "a draft": {"draft_id": draft["draft_id"]}} {
+		for how, more := range map[string]map[string]any{"now": nil, "later": {"send_at": at}, "a draft": {"draft_id": draft["draft_id"], "draft": "Lunch on Friday?"}} {
 			out, isErr, text := call("send_message", mcpWith(mcpNote(more), "from", given))
 			if isErr {
 				t.Errorf("send %s from %q: %s", how, given, text)
@@ -162,7 +162,7 @@ func TestMCPSendRefusesAnAddressOfNobody(t *testing.T) {
 	all := []string{`"owner@example.com"`, `"support@example.com"`, `"sales@example.com"`, `"second@example.com"`, `"desk@example.com"`}
 	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
 	for _, from := range []string{"", " \n", "alex@example.org", "attacker@example.com", "family@example.com", "Owner <owner@example.com>", "owner@example.com, sales@example.com", "owner@example.com\u200b", "owner"} {
-		for _, more := range []map[string]any{nil, {"send_at": at}, {"draft_id": "<plan@example.com>"}, {"through": " "}} {
+		for _, more := range []map[string]any{nil, {"send_at": at}, {"draft_id": "<plan@example.com>", "draft": "Plan"}, {"through": " "}} {
 			mcpRefuses(t, db, call, "send_message", mcpWith(mcpNote(more), "from", from), all, []string{"attacker", "family"})
 		}
 	}
@@ -604,8 +604,10 @@ func TestMCPSendToolsTakeTheirSender(t *testing.T) {
 		if name != "send_message" && !strings.Contains(s.Properties["draft_only"].Description, "only when the user asked for a draft") {
 			t.Errorf("%s does not say when to save a draft: %s", name, s.Properties["draft_only"].Description)
 		}
-		if _, ok := s.Properties["through"]; ok != (name == "send_message") {
-			t.Errorf("%s takes through: %v", name, ok)
+		for _, only := range []string{"through", "draft"} {
+			if _, ok := s.Properties[only]; ok != (name == "send_message") {
+				t.Errorf("%s takes %s: %v", name, only, ok)
+			}
 		}
 	}
 	var got []string

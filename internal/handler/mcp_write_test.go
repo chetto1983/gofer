@@ -747,7 +747,7 @@ func TestMCPSendDraftNeedsItsText(t *testing.T) {
 		if isErr {
 			t.Fatal(text)
 		}
-		args := map[string]any{"from": "owner@example.com", "draft_id": draft["draft_id"], "to": to}
+		args := map[string]any{"from": "owner@example.com", "draft_id": draft["draft_id"], "draft": "Lunch", "to": to}
 		for key, value := range more {
 			args[key] = value
 		}
@@ -804,7 +804,7 @@ func TestMCPSendDraftNeedsItsText(t *testing.T) {
 		if isErr {
 			t.Fatal(text)
 		}
-		args := map[string]any{"from": "owner@example.com", "draft_id": draft["draft_id"], "to": to, "subject": "Lunch", "body": "See the menu."}
+		args := map[string]any{"from": "owner@example.com", "draft_id": draft["draft_id"], "draft": "Lunch", "to": to, "subject": "Lunch", "body": "See the menu."}
 		if again {
 			args["attachments"] = menu
 		}

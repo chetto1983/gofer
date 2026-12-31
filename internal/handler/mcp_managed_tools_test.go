@@ -114,7 +114,8 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 // mcpSeededOverrides are the seeded arguments that differ by tool: a
 // shared mailbox's tools take its address, and its From address; the send
 // tools take the address they send from, recipients (a reply, the ones it
-// answers) and, to answer or forward, the message's subject; mark_messages
+// answers) and the subject of the message to answer, of the one to forward or
+// of the draft to send; mark_messages
 // takes a change; add_account takes a login it does not test; the deletions
 // and the calendar's changes take the name of what they act on.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
@@ -124,7 +125,7 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	case "set_shared_identity_enabled":
 		return map[string]any{"identity_id": settings["shared_identity_id"]}
 	case "send_message":
-		return map[string]any{"from": settings["address"], "through": settings["address"], "to": []string{"sam@example.com"}}
+		return map[string]any{"from": settings["address"], "through": settings["address"], "to": []string{"sam@example.com"}, "draft": "Notes for Friday"}
 	case "forward_message":
 		return map[string]any{"from": settings["address"], "original_subject": "Lunch on Friday?", "to": []string{"sam@example.com"}}
 	case "reply_to_message":
@@ -175,7 +176,7 @@ var mcpSeededReachesRoute = map[string]bool{"send_message": true, "reply_to_mess
 // can only have read from the user's own store, and reaches no route.
 var mcpMisnamed = map[string]string{"delete_folder": "folder", "empty_folder": "folder", "mark_folder_read": "account",
 	"discard_draft": "subject", "delete_identity": "email", "delete_signature": "name", "remove_account": "account",
-	"create_event": "calendar", "update_event": "event", "respond_to_event": "event", "delete_event": "event"}
+	"send_message": "draft", "create_event": "calendar", "update_event": "event", "respond_to_event": "event", "delete_event": "event"}
 
 // mcpSeededArgs puts the IDs of what seedMailbox and seedSettings made in
 // the arguments a tool takes by these names, and confirms what asks for it,

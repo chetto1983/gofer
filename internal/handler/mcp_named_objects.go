@@ -81,7 +81,7 @@ type mcpDiscardDraftIn struct {
 // client that only listed it is told where to read that one.
 const mcpDraftIDHint = "draft_id is the one save_draft gave, or the draft's internet_message_id as read_message shows it, not a message's ID"
 
-var errMCPNoDraftToDiscard = errors.New("no draft with that ID in the account: " + mcpDraftIDHint)
+var errMCPNoDraft = errors.New("no draft with that ID in the account: " + mcpDraftIDHint)
 
 // mcpCheckName refuses given unless it names real, what argument says of what.
 func mcpCheckName(argument, what, given, real string) error {
@@ -128,6 +128,30 @@ func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID strin
 	return folders, errors.Join(mcpCheckName("folder", "the folder's path", in.Folder, folders[i].Path), mcpCheckAccountName(account, in.Account))
 }
 
+// mcpDraftSubject is the message ID of the draft draftID in the caller's account
+// accountID, and its subject as it is saved now.
+func (h *Handler) mcpDraftSubject(ctx context.Context, userID, accountID, draftID string) (messageID int64, subject string, err error) {
+	if err := h.mcpCheckDraft(ctx, accountID, draftID); err != nil {
+		return 0, "", fmt.Errorf("%w: %s", err, mcpDraftIDHint)
+	}
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		draft, err := db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
+		if err != nil {
+			return err
+		}
+		if draft == nil {
+			return errMCPNoDraft
+		}
+		messageID = draft.MessageID
+		subject, err = db.MessageSubjectForUser(ctx, messageID, userID)
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errMCPNoDraft
+	}
+	return messageID, mcpShownSubject(subject), err
+}
+
 // mcpCheckDraftName refuses in unless it names the draft of its draft_id and
 // the draft's account, which has to be the caller's.
 func (h *Handler) mcpCheckDraftName(ctx context.Context, userID string, in mcpDiscardDraftIn) error {
@@ -136,31 +160,19 @@ func (h *Handler) mcpCheckDraftName(ctx context.Context, userID string, in mcpDi
 	if err != nil {
 		return err
 	}
-	if err := h.mcpCheckDraft(ctx, account.ID, in.DraftID); err != nil {
-		return fmt.Errorf("%w: %s", err, mcpDraftIDHint)
-	}
-	var stored, send string
-	err = h.withMCPStore(ctx, func(db *storage.DB) error {
-		draft, err := db.GetDraftProviderInfoInternal(ctx, account.ID, in.DraftID)
-		if err != nil {
-			return err
-		}
-		if draft == nil {
-			return errMCPNoDraftToDiscard
-		}
-		if stored, err = db.MessageSubjectForUser(ctx, draft.MessageID, userID); err != nil {
-			return err
-		}
-		send, err = db.MessageSendUnderWay(ctx, draft.MessageID)
-		return err
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return errMCPNoDraftToDiscard
-	}
+	messageID, subject, err := h.mcpDraftSubject(ctx, userID, account.ID, in.DraftID)
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(mcpCheckName("subject", "the draft's subject", in.Subject, mcpShownSubject(stored)), mcpCheckAccountName(account, in.Account)); err != nil {
+	if err := errors.Join(mcpCheckName("subject", "the draft's subject", in.Subject, subject), mcpCheckAccountName(account, in.Account)); err != nil {
+		return err
+	}
+	var send string
+	if err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		send, err = db.MessageSendUnderWay(ctx, messageID)
+		return err
+	}); err != nil {
 		return err
 	}
 	// Discarding would remove the draft and leave the send to go out.
@@ -168,6 +180,22 @@ func (h *Handler) mcpCheckDraftName(ctx context.Context, userID string, in mcpDi
 		return errors.New("nothing was discarded: this message is being sent now, and that cannot be stopped")
 	}
 	return nil
+}
+
+// mcpCheckSentDraft refuses in unless its draft names the draft of its
+// draft_id, in the account that sends. Without a draft_id it names nothing.
+func (h *Handler) mcpCheckSentDraft(ctx context.Context, userID, accountID string, in mcpSendIn) error {
+	if in.DraftID == "" {
+		if in.Draft != "" {
+			return errors.New("draft names the draft in draft_id: leave it out when there is no draft_id")
+		}
+		return nil
+	}
+	_, subject, err := h.mcpDraftSubject(ctx, userID, accountID, in.DraftID)
+	if err != nil {
+		return err
+	}
+	return mcpCheckName("draft", "the draft's subject", in.Draft, subject)
 }
 
 // mcpCheckTag refuses name and account unless they are those of the caller's

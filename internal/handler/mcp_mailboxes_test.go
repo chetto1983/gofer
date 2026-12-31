@@ -163,6 +163,9 @@ func TestMCPLimitedTokenCannotUseOtherMailboxesDrafts(t *testing.T) {
 	}
 	message := map[string]any{"from": "support@example.com", "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours", "draft_id": "<plan@example.com>"}
 	for _, tool := range []string{"save_draft", "send_message"} {
+		if tool == "send_message" {
+			message["draft"] = "Team plan"
+		}
 		if _, isErr, text := call(tool, message); !isErr || !strings.Contains(text, "mailbox") {
 			t.Fatalf("%s over a draft outside the token's mailboxes: %s", tool, text)
 		}
@@ -518,7 +521,9 @@ func TestMCPLimitedTokenDraftMovedToAnotherMailbox(t *testing.T) {
 					t.Fatal(err)
 				}
 				args := map[string]any{"draft_id": "<plan@example.com>"}
-				if tool != "send_message" {
+				if tool == "send_message" {
+					args["draft"] = "Team plan"
+				} else {
 					args["account_id"] = "victim-account"
 				}
 				if tool == "discard_draft" {

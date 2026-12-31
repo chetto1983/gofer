@@ -85,7 +85,8 @@ first. Each call is logged with the token's name. A client is shown only the
 tools its token's scopes allow.
 
 A deletion also names what it deletes, beside its ID, so that a client that
-shows you the call shows what goes. So do the tools that change a calendar:
+shows you the call shows what goes. So do the tools that change a calendar, and
+`send_message` when it sends a draft:
 
 | Tool | Names |
 | --- | --- |
@@ -96,6 +97,7 @@ shows you the call shows what goes. So do the tools that change a calendar:
 | `delete_signature` | `name`, the signature's name |
 | `remove_account` | `account`, the account's address, or its name when it has none |
 | `delete_event`, `update_event`, `respond_to_event` | `event`, the event's title as it is now, as `list_events` and `read_event` show it in `summary` |
+| `send_message` with a `draft_id` | `draft`, the subject of the draft whose place the message takes |
 | `create_event` | `calendar`, the calendar's name, as `list_calendars` shows it, and `account`, its account's address |
 
 The argument is required. When it differs, Gofer refuses the call, changes
@@ -254,7 +256,7 @@ as an object from the ID's argument to the name's, such as
 whose name is not that of the object with that ID, so a client that asks you
 first can show the name in place of the ID. For `delete_messages_for_good` both
 are in each entry of `messages`. The tools are `reply_to_message`,
-`forward_message`, `delete_messages_for_good`, `discard_draft`,
+`forward_message`, `send_message`, `delete_messages_for_good`, `discard_draft`,
 `delete_folder`, `empty_folder`, `mark_folder_read`, `delete_tag`,
 `delete_identity`, `delete_signature`, `remove_account`, `create_event`,
 `update_event`, `respond_to_event` and `delete_event`. `discard_draft` and
@@ -270,7 +272,10 @@ with `send_message`.
 
 `send_message` sends what the call says. With a draft's `draft_id` the message
 goes out in the draft's place, but the draft's own subject, text and
-attachments are not used, so the call must give them again. It is refused
+attachments are not used, so the call must give them again. `draft` then says
+which draft it is, by the subject it is saved with now, while `subject` is the
+one the message goes out with. The draft must be in the account that sends.
+Without a `draft_id`, `draft` is left out. The call is refused
 unless it has a text, or a picture in `html_body`. Attachments left out of the
 call are left out of the message without a warning. `save_draft` with a
 `draft_id` replaces the draft in the same way.

@@ -111,6 +111,7 @@ type mcpSendIn struct {
 	From    string `json:"from" jsonschema:"the address the message leaves from: an account's own or one of its identities, as list_accounts shows them. The call is refused with those that can send if it is none of them"`
 	Through string `json:"through,omitempty" jsonschema:"only for a from that is an address of no account or identity: the address of the account that sends it (list_accounts). It also says which account sends when several have the from address. Some servers refuse such an address, or send from the account's own instead"`
 	mcpContentIn
+	Draft  string `json:"draft,omitempty" jsonschema:"needed with draft_id, else left out: the subject of the draft whose place the message takes, as list_messages or read_message shows it now; (no subject) for a draft without one. The message's own subject goes in subject. The call is refused if it differs"`
 	SendAt string `json:"send_at,omitempty" jsonschema:"send later, at this RFC 3339 time, instead of now; Gofer schedules on five-minute steps, so the minutes are a multiple of 5 and the seconds 0"`
 }
 
@@ -568,7 +569,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpMessageMeta(mcpMessageNew, []string{"to", "cc", "bcc"}, []string{"subject", "body", "html_body"}),
+	mcp.AddTool(server, &mcp.Tool{Name: "send_message", Title: "Send a message", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta(mcpMessageNew, []string{"to", "cc", "bcc"}, []string{"subject", "body", "html_body"}), "draft_id", "draft"),
 		Description: "Write and send a new message, now or at send_at, from the address named in from, an account's or one of its identities' (shared mailboxes' included); list_accounts shows them. Its copy goes to the Sent folder of the mailbox it is sent from."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSendIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -591,12 +592,15 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			if err := h.mcpCheckSentDraft(ctx, userID, accountID, in); err != nil {
+				return nil, mcpSendOut{}, err
+			}
 			out, err := h.mcpCompose(ctx, userID, mcpComposeIn{AccountID: accountID, From: from, mcpContentIn: in.mcpContentIn}, nil, in.SendAt, false)
 			return nil, out, err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "save_draft", Title: "Save a draft", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(false)},
-		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later: send_message then takes its draft_id and the whole message again, attachments included, as it sends what the call says and not what the draft holds. With draft_id, replace that draft."},
+		Description: "Save a message as a draft, in the Drafts folder of the mailbox it is from, to send later: send_message then takes its draft_id, its subject in draft and the whole message again, attachments included, as it sends what the call says and not what the draft holds. With draft_id, replace that draft."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpComposeIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
