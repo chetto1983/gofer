@@ -327,6 +327,7 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 	compose := func(accountID, draftID string) args {
 		return args{"account_id": accountID, "draft_id": draftID, "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours"}
 	}
+	folder := func(id string) args { return args{"folder_id": id, "folder": "x", "account": "x"} }
 	for _, try := range []struct {
 		tool  string
 		none  args
@@ -334,12 +335,12 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 	}{
 		{"read_message", args{"message_id": "999999"}, []args{{"message_id": ticket}, {"message_id": fmt.Sprint(picnic)}}},
 		{"mark_messages", args{"message_ids": []string{"999999"}, "read": true}, []args{{"message_ids": []string{ticket}, "read": true}}},
-		{"reply_to_message", args{"message_id": "999999", "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "On it."}, []args{{"message_id": ticket, "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "On it."}}},
-		{"forward_message", args{"message_id": "999999", "to": []string{"alex@example.org"}}, []args{{"message_id": ticket, "to": []string{"alex@example.org"}}}},
+		{"reply_to_message", args{"message_id": "999999", "original_subject": "Ticket", "from": "owner@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."}, []args{{"message_id": ticket, "original_subject": "Ticket", "from": "owner@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."}}},
+		{"forward_message", args{"message_id": "999999", "original_subject": "Ticket", "from": "owner@example.com", "to": []string{"alex@example.org"}}, []args{{"message_id": ticket, "original_subject": "Ticket", "from": "owner@example.com", "to": []string{"alex@example.org"}}}},
 		{"list_messages", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
 		{"search_messages", args{"folder_ids": []string{"no-such-folder"}}, []args{{"folder_ids": []string{"support-inbox"}}, {"folder_ids": []string{"second-inbox"}}}},
-		{"mark_folder_read", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
-		{"empty_folder", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-trash"}, {"folder_id": "second-inbox"}}},
+		{"mark_folder_read", folder("no-such-folder"), []args{folder("support-inbox"), folder("second-inbox")}},
+		{"empty_folder", folder("no-such-folder"), []args{folder("support-trash"), folder("second-inbox")}},
 		{"discard_draft", args{"account_id": "victim-account", "draft_id": "<none@example.com>", "subject": "x", "account": "x"}, []args{
 			{"account_id": "victim-account", "draft_id": "<refund@example.com>", "subject": "x", "account": "x"}}},
 		{"discard_draft", args{"account_id": "no-such-account", "draft_id": "<none@example.com>", "subject": "x", "account": "x"}, []args{
@@ -351,8 +352,9 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 		{"search_messages", args{"account_id": "no-such-account", "query": "Picnic"}, []args{{"account_id": "second-account", "query": "Picnic"}}},
 	} {
 		_, isErr, want := call(try.tool, try.none)
-		if !isErr || want == "" {
-			t.Fatalf("%s %v isn't refused: %q", try.tool, try.none, want)
+		// A call the schema refuses says nothing of what its IDs name.
+		if !isErr || want == "" || strings.Contains(want, "validating") {
+			t.Fatalf("%s %v isn't refused by the tool: %q", try.tool, try.none, want)
 		}
 		for _, other := range try.other {
 			if _, isErr, got := call(try.tool, other); !isErr || got != want {

@@ -142,7 +142,7 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	case "delete_identity":
 		return map[string]any{"email": "desk@example.org", "account": settings["address"]}
 	case "create_event":
-		return map[string]any{"calendar": "Personal"}
+		return map[string]any{"calendar": "Personal", "account": settings["address"]}
 	case "update_event", "respond_to_event", "delete_event":
 		return map[string]any{"event": "Dentist"}
 	case "delete_signature":

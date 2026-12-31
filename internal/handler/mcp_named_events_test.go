@@ -195,7 +195,8 @@ func TestMCPShownNameIsInTheRequestsLanguage(t *testing.T) {
 	}
 }
 
-// create_event names its calendar: a wrong or missing name invites nobody.
+// create_event names its calendar and the calendar's account: a wrong or missing
+// name invites nobody.
 func TestMCPCreateEventNamesItsCalendar(t *testing.T) {
 	for _, tc := range []struct {
 		stored string
@@ -215,12 +216,47 @@ func TestMCPCreateEventNamesItsCalendar(t *testing.T) {
 				return calendarCreatedRemote(draft), nil
 			}
 			session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-			c := mcpNamedEvent{"create_event", mcpLunchArgs("one-source", tc.name.spaced), h, &created}
+			c := mcpNamedEvent{"create_event", mcpLunchArgs("one-source", tc.name.spaced, " ONE@example.com"), h, &created}
 			mcpRefusedName(t, session, c, tc.name, "the calendar's name")
+			mcpRefusedName(t, session, c, mcpNamedAddress("account", "one@example.com"), "the account's address")
 			if failed, text := managedCalendarCall(t, session, c.tool, c.args); failed || created != 1 {
 				t.Fatalf("the right name, %d created: %s", created, text)
 			}
 		})
+	}
+}
+
+// Two accounts keep a calendar of one name each: the account says which gets
+// the event, and two wrong names are told at once.
+func TestMCPCalendarIsNamedWithItsAccount(t *testing.T) {
+	h := calendarCreateFixture(t)
+	if _, err := h.db.Write().Exec(`INSERT INTO accounts (id, user_id, provider, email_address, email_sync_enabled) VALUES ('club-account', 'one', 'gmail', 'club@example.com', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.ReplaceCalendarSources(t.Context(), "one", "club-account", "gmail", []storage.CalendarSource{{ID: "club-source", RemoteID: "primary", Name: "one", AccessRole: "owner", IsSelected: true}}); err != nil {
+		t.Fatal(err)
+	}
+	var created []string
+	h.calendarCreateEvent = func(_ context.Context, source storage.CalendarSource, draft calendar.EventDraft) (calendar.RemoteEvent, error) {
+		created = append(created, source.ID)
+		return calendarCreatedRemote(draft), nil
+	}
+	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
+	refused := func(args map[string]any, want string) {
+		t.Helper()
+		_, text := managedCalendarCall(t, session, "create_event", args)
+		if effect, message := mcpNotSentEffect(t, "create_event", text); effect != "none" || message != want {
+			t.Errorf("%v: %s, want %s", args, text, want)
+		}
+	}
+	refused(mcpLunchArgs("one-source", "one", "club@example.com"), `account must be the account's address, which is "one@example.com"`)
+	refused(mcpLunchArgs("club-source", "one", "one@example.com"), `account must be the account's address, which is "club@example.com"`)
+	refused(mcpLunchArgs("club-source", "Club", "one@example.com"), `calendar must be the calendar's name, which is "one"`+"\n"+`account must be the account's address, which is "club@example.com"`)
+	if len(created) != 0 {
+		t.Fatalf("a refused call created an event on %v", created)
+	}
+	if failed, text := managedCalendarCall(t, session, "create_event", mcpLunchArgs("club-source", "one", "club@example.com")); failed || len(created) != 1 || created[0] != "club-source" {
+		t.Fatalf("by its own account, on %v: %s", created, text)
 	}
 }
 
@@ -230,11 +266,11 @@ func TestMCPCreateEventNamesItsCalendar(t *testing.T) {
 func TestMCPCalendarChangesDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 	h := mcpCalendarFixture(t)
 	for _, tc := range []struct {
-		whose, eventID, title, calendarID, calendar string
-		mailboxes                                   []string
+		whose, eventID, title, calendarID, calendar, account string
+		mailboxes                                            []string
 	}{
-		{"another person's", "two-event", "Not yours", "two-source", "two", nil},
-		{"a mailbox out of reach", "edit-event", "Original", "one-source", "one", []string{mcpOwnMailboxKey("other-account")}},
+		{"another person's", "two-event", "Not yours", "two-source", "two", "two@example.com", nil},
+		{"a mailbox out of reach", "edit-event", "Original", "one-source", "one", "one@example.com", []string{mcpOwnMailboxKey("other-account")}},
 	} {
 		t.Run(tc.whose, func(t *testing.T) {
 			session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage}, tc.mailboxes...)
@@ -246,7 +282,7 @@ func TestMCPCalendarChangesDoNotNameWhatTheCallerMayNotSee(t *testing.T) {
 				{"update_event", "event_id", "event", tc.eventID, tc.title, map[string]any{"summary": "Dinner"}},
 				{"respond_to_event", "event_id", "event", tc.eventID, tc.title, map[string]any{"response": "accepted"}},
 				{"delete_event", "event_id", "event", tc.eventID, tc.title, map[string]any{"confirm": true}},
-				{"create_event", "calendar_id", "calendar", tc.calendarID, tc.calendar, mcpLunchArgs("", "")},
+				{"create_event", "calendar_id", "calendar", tc.calendarID, tc.calendar, mcpLunchArgs("", "", tc.account)},
 			} {
 				for _, name := range []string{c.name, "x", ""} {
 					args := mcpWith(c.args, c.nameArgument, name)

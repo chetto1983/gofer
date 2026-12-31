@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -28,7 +29,12 @@ func (h *Handler) mcpNamedCalendarEvent(ctx context.Context, userID, eventID, ti
 	return event, source, mcpCheckName("event", "the event's title", title, mcpShownName(ctx, event.Summary, "calendar.untitled_event"))
 }
 
-// mcpCheckCalendarName refuses name unless it is source's.
-func mcpCheckCalendarName(ctx context.Context, source storage.CalendarSource, name string) error {
-	return mcpCheckName("calendar", "the calendar's name", name, mcpShownName(ctx, source.Name, "calendar.untitled_calendar"))
+// mcpCheckCalendarName refuses name and account unless they are those of the
+// caller's calendar source: two accounts can each have a calendar of one name.
+func (h *Handler) mcpCheckCalendarName(ctx context.Context, userID string, source storage.CalendarSource, name, account string) error {
+	owner, err := h.mcpOneAccount(ctx, userID, source.AccountID)
+	if err != nil {
+		return err
+	}
+	return errors.Join(mcpCheckName("calendar", "the calendar's name", name, mcpShownName(ctx, source.Name, "calendar.untitled_calendar")), mcpCheckAccountName(owner, account))
 }

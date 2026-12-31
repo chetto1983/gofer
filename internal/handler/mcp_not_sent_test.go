@@ -84,8 +84,8 @@ func mcpWith(args map[string]any, name string, value any) map[string]any {
 	return changed
 }
 
-func mcpLunchArgs(calendarID, calendar string) map[string]any {
-	return map[string]any{"calendar_id": calendarID, "calendar": calendar, "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+func mcpLunchArgs(calendarID, calendar, account string) map[string]any {
+	return map[string]any{"calendar_id": calendarID, "calendar": calendar, "account": account, "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "guests": []string{"blake@example.com"}}
 }
 
@@ -96,7 +96,7 @@ func TestMCPCreateEventSaysWhenNothingWentOut(t *testing.T) {
 		return calendarCreatedRemote(draft), failure
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage})
-	lunch := mcpLunchArgs("one-source", "one")
+	lunch := mcpLunchArgs("one-source", "one", "one@example.com")
 	mcpEventEffect(t, session, "before the call is read", "create_event", mcpWith(lunch, "guests", "blake@example.com"), "none")
 	mcpEventEffect(t, session, "by the tool", "create_event", mcpWith(lunch, "calendar_id", "nowhere"), "none")
 	mcpEventEffect(t, session, "for its calendar's name", "create_event", mcpWith(lunch, "calendar", "Home"), "none")
@@ -185,7 +185,7 @@ func TestMCPRespondToEventSaysWhenNothingWentOut(t *testing.T) {
 // server that emails the guests itself.
 func TestManagedMCPCalendarSaysWhenNothingWentOut(t *testing.T) {
 	c := newManagedCalendar(t)
-	lunch := mcpLunchArgs(managedCalendarSource, "Work")
+	lunch := mcpLunchArgs(managedCalendarSource, "Work", "alex@example.com")
 	meeting := map[string]any{"event_id": "alex-meeting", "event": "Planning", "summary": "Planning moved", "recipients": []string{"blake@example.com"}}
 	answer := map[string]any{"event_id": "alex-standup", "event": "Standup", "series": true, "response": "accepted", "recipients": []string{"host@example.com"}}
 	eve := []string{"eve@example.org"}

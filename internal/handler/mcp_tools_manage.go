@@ -190,7 +190,13 @@ type mcpSyncContactsIn struct {
 	AccountID string `json:"account_id"`
 }
 
+// mcpFolderAccount is the account of a folder the call may reach. Reach comes
+// first: to a limited token, a folder it may not reach and one that does not
+// exist must answer the same.
 func (h *Handler) mcpFolderAccount(ctx context.Context, userID, folderID string) (string, error) {
+	if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
+		return "", err
+	}
 	var accountID string
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error

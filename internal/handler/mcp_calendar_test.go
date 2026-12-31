@@ -118,7 +118,7 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := mcpCalendarSession(t, h, []string{MCPScopeCalendarRead, MCPScopeCalendarManage})
-	args := map[string]any{"calendar_id": "one-source", "calendar": "one", "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+	args := map[string]any{"calendar_id": "one-source", "calendar": "one", "account": "one@example.com", "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "guests": []string{"Alex <alex@example.com>"}}
 
 	created, r := mcpCall[mcpCreateEventOut](t, session, "create_event", args)
@@ -136,9 +136,9 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 	}
 
 	for _, bad := range []map[string]any{
-		{"calendar_id": "two-source", "calendar": "two", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
-		{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "9 October", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
-		{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "2026-10-09", "end": "2026-10-09", "all_day": true, "time_zone": "Not/AZone"},
+		{"calendar_id": "two-source", "calendar": "two", "account": "two@example.com", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
+		{"calendar_id": "one-source", "calendar": "one", "account": "one@example.com", "summary": "x", "start": "9 October", "end": "2026-10-09T13:30", "time_zone": "Europe/Rome"},
+		{"calendar_id": "one-source", "calendar": "one", "account": "one@example.com", "summary": "x", "start": "2026-10-09", "end": "2026-10-09", "all_day": true, "time_zone": "Not/AZone"},
 	} {
 		if _, r := mcpCall[mcpCreateEventOut](t, session, "create_event", bad); !r.IsError {
 			t.Fatalf("created %v", bad)
@@ -146,7 +146,7 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 	}
 	// The client chooses the request ID, so it is checked before anything
 	// else and the answer says what to do instead.
-	notAUUID := map[string]any{"calendar_id": "one-source", "calendar": "one", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+	notAUUID := map[string]any{"calendar_id": "one-source", "calendar": "one", "account": "one@example.com", "summary": "x", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
 		"time_zone": "Europe/Rome", "request_id": "lunch-friday"}
 	if _, r := mcpCall[mcpCreateEventOut](t, session, "create_event", notAUUID); !r.IsError ||
 		!strings.Contains(mcpResultText(r), "request_id must be a UUID; omit it and one is made") {

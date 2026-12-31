@@ -79,6 +79,7 @@ type mcpRepeatIn struct {
 type mcpCreateEventIn struct {
 	CalendarID      string       `json:"calendar_id" jsonschema:"a writable calendar from list_calendars"`
 	Calendar        string       `json:"calendar" jsonschema:"the calendar's name, as list_calendars shows it; Untitled calendar for one without a name. The call is refused if it differs"`
+	Account         string       `json:"account" jsonschema:"the address of the calendar's account, as list_accounts shows it: two accounts can each have a calendar of one name. The call is refused if it differs"`
 	Summary         string       `json:"summary"`
 	Start           string       `json:"start" jsonschema:"YYYY-MM-DDTHH:MM in time_zone, or YYYY-MM-DD with all_day"`
 	End             string       `json:"end" jsonschema:"YYYY-MM-DDTHH:MM in time_zone, or the last day, YYYY-MM-DD, with all_day"`
@@ -445,7 +446,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if !ok {
 				return nil, mcpCreateEventOut{}, errors.New("no such calendar: find its ID with list_calendars")
 			}
-			if err := mcpCheckCalendarName(ctx, source, in.Calendar); err != nil {
+			if err := h.mcpCheckCalendarName(ctx, userID, source, in.Calendar, in.Account); err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
 			location, err := h.mcpUserLocation(ctx, userID)

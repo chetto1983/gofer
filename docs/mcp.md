@@ -96,7 +96,7 @@ shows you the call shows what goes. So do the tools that change a calendar:
 | `delete_signature` | `name`, the signature's name |
 | `remove_account` | `account`, the account's address, or its name when it has none |
 | `delete_event`, `update_event`, `respond_to_event` | `event`, the event's title as it is now, as `list_events` and `read_event` show it in `summary` |
-| `create_event` | `calendar`, the calendar's name, as `list_calendars` shows it |
+| `create_event` | `calendar`, the calendar's name, as `list_calendars` shows it, and `account`, its account's address |
 
 The argument is required. When it differs, Gofer refuses the call, changes
 nothing and answers with the real one. Spacing does not count; letter case does,

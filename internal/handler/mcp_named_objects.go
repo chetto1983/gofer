@@ -115,9 +115,6 @@ func (h *Handler) mcpCheckFolderName(ctx context.Context, userID, folderID strin
 	if err != nil {
 		return nil, err
 	}
-	if err := h.mcpCheckFolder(ctx, userID, folderID); err != nil {
-		return nil, err
-	}
 	account, err := h.mcpOneAccount(ctx, userID, accountID)
 	if err != nil {
 		return nil, err

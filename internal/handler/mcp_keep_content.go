@@ -236,9 +236,6 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpFolder{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
-				return nil, mcpFolder{}, err
-			}
 			account, err := h.mcpOneAccount(ctx, userID, accountID)
 			if err != nil {
 				return nil, mcpFolder{}, err
