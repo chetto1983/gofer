@@ -324,7 +324,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "folder_id", "folder"),
 		Description: "Delete a folder and its subfolders: to Trash with their mail, or for good with permanent. When they go for good, name every one in subfolders. It also calls off sends still waiting on that mail, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
@@ -362,7 +362,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "folder_id", "folder"),
 		Description: "Delete every message in a Trash folder for good, or move every message in a Spam folder to Trash. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
@@ -520,7 +520,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "tag_id", "name"),
 		Description: "Delete a tag, and the Gmail labels nested under it; their messages stay, without them. Name every nested label in nested. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteTagIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
@@ -610,7 +610,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "identity_id", "email"),
 		Description: "Delete a From address. One Gofer made for a shared mailbox is not made again."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
@@ -685,7 +685,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			return nil, result(out), err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_signature", Title: "Delete a signature", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_signature", Title: "Delete a signature", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "signature_id", "name"),
 		Description: "Delete a signature; accounts and identities using it go without."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteSignatureIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)

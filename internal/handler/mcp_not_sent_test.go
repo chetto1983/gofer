@@ -48,7 +48,7 @@ func TestMCPSendSaysWhenNothingWentOut(t *testing.T) {
 		{"send_message", "by the compose form", map[string]any{"from": "owner@example.com", "to": []string{"not an address"}, "body": "Noon?"}},
 		{"send_message", "by the schedule form", map[string]any{"from": "owner@example.com", "to": to, "body": "Noon?", "send_at": "2020-12-01T10:00:00Z"}},
 		{"reply_to_message", "for a missing argument", map[string]any{"message_id": "1", "body": "Yes"}},
-		{"reply_to_message", "by the tool", map[string]any{"message_id": "999999", "from": "owner@example.com", "recipients": to, "body": "Yes"}},
+		{"reply_to_message", "by the tool", map[string]any{"message_id": "999999", "original_subject": "Lunch", "from": "owner@example.com", "recipients": to, "body": "Yes"}},
 		{"forward_message", "by the tool", map[string]any{"message_id": "999999", "from": "owner@example.com", "original_subject": "Lunch", "to": to}},
 	} {
 		if got, message := effect(c.tool, c.args); got != "none" || message == "" {

@@ -114,9 +114,9 @@ func (f *managedMCPFixture) seedSettings(t *testing.T, session *mcp.ClientSessio
 // mcpSeededOverrides are the seeded arguments that differ by tool: a
 // shared mailbox's tools take its address, and its From address; the send
 // tools take the address they send from, recipients (a reply, the ones it
-// answers) and, to forward, the message's subject; mark_messages takes a
-// change; add_account takes a login it does not test; the deletions take the
-// name of what they delete.
+// answers) and, to answer or forward, the message's subject; mark_messages
+// takes a change; add_account takes a login it does not test; the deletions
+// take the name of what they delete.
 func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	switch tool {
 	case "set_shared_mailbox_enabled", "rename_shared_mailbox":
@@ -128,7 +128,7 @@ func mcpSeededOverrides(tool string, settings map[string]any) map[string]any {
 	case "forward_message":
 		return map[string]any{"from": settings["address"], "original_subject": "Lunch on Friday?", "to": []string{"sam@example.com"}}
 	case "reply_to_message":
-		return map[string]any{"from": settings["address"], "recipients": []string{"alex@example.com"}}
+		return map[string]any{"from": settings["address"], "original_subject": "Lunch on Friday?", "recipients": []string{"alex@example.com"}}
 	case "mark_messages":
 		return map[string]any{"read": true}
 	case "delete_folder", "empty_folder", "mark_folder_read":

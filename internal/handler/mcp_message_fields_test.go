@@ -102,6 +102,64 @@ func TestMCPMessageFieldsAreDeclaredInToolsList(t *testing.T) {
 	}
 }
 
+// Only a tool that refuses a wrong name may declare one in place of an ID.
+func TestMCPNamedByIsDeclaredInToolsList(t *testing.T) {
+	want := map[string]string{
+		"reply_to_message":         `{"message_id":"original_subject"}`,
+		"forward_message":          `{"message_id":"original_subject"}`,
+		"delete_messages_for_good": `{"message_id":"subject"}`,
+		"delete_folder":            `{"folder_id":"folder"}`,
+		"empty_folder":             `{"folder_id":"folder"}`,
+		"delete_tag":               `{"tag_id":"name"}`,
+		"delete_identity":          `{"identity_id":"email"}`,
+		"delete_signature":         `{"signature_id":"name"}`,
+		"remove_account":           `{"account_id":"account"}`,
+		"discard_draft":            `{"draft_id":"subject"}`,
+	}
+	for _, raw := range mcpToolsListJSON(t) {
+		var tool struct {
+			Name string `json:"name"`
+			Meta struct {
+				NamedBy json.RawMessage `json:"named_by"`
+			} `json:"_meta"`
+			InputSchema struct {
+				Properties map[string]struct {
+					Items struct {
+						Properties map[string]json.RawMessage `json:"properties"`
+					} `json:"items"`
+				} `json:"properties"`
+			} `json:"inputSchema"`
+		}
+		if err := json.Unmarshal(raw, &tool); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(tool.Meta.NamedBy); got != want[tool.Name] {
+			t.Errorf("%s declares named_by %s, want %s", tool.Name, got, want[tool.Name])
+		}
+		var pairs map[string]string
+		if tool.Meta.NamedBy != nil {
+			if err := json.Unmarshal(tool.Meta.NamedBy, &pairs); err != nil {
+				t.Errorf("%s named_by = %s: %v", tool.Name, tool.Meta.NamedBy, err)
+			}
+		}
+		for id, name := range pairs {
+			for _, argument := range []string{id, name} {
+				_, taken := tool.InputSchema.Properties[argument]
+				if tool.Name == "delete_messages_for_good" {
+					_, taken = tool.InputSchema.Properties["messages"].Items.Properties[argument]
+				}
+				if !taken {
+					t.Errorf("%s names %q in named_by, which is not in its input schema", tool.Name, argument)
+				}
+			}
+		}
+		delete(want, tool.Name)
+	}
+	for name := range want {
+		t.Errorf("%s is not listed", name)
+	}
+}
+
 // A message's text is given once, as plain text or as HTML: with both, a
 // client that shows or changes one would send the other unseen.
 func TestMCPOneBody(t *testing.T) {
@@ -110,7 +168,7 @@ func TestMCPOneBody(t *testing.T) {
 	tools := map[string]map[string]any{
 		"send_message":     {"from": "owner@example.com", "to": []string{"alex@example.net"}, "subject": "Lunch"},
 		"save_draft":       {"to": []string{"alex@example.net"}, "subject": "Lunch"},
-		"reply_to_message": {"message_id": id, "from": "owner@example.com", "recipients": []string{"alex@example.net"}},
+		"reply_to_message": {"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"alex@example.net"}},
 	}
 	with := func(args map[string]any, body, html string) map[string]any {
 		out := map[string]any{"body": body, "html_body": html}

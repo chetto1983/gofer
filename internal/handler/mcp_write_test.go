@@ -143,7 +143,7 @@ func TestMCPOutlookSharedReplyRequiresItsSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := mcpWritten(t, db)
-	_, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it."})
+	_, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "We are on it."})
 	if !failed || mcpWritten(t, db) != before {
 		t.Fatal("reply to a disabled Outlook mailbox fell back to the personal account")
 	}
@@ -154,7 +154,7 @@ func TestMCPOutlookSharedBlankFrom(t *testing.T) {
 	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
 		t.Fatal(err)
 	}
-	out, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it.", "from": "  "})
+	out, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "We are on it.", "from": "  "})
 	if !failed && out["from"] != "support@example.com" {
 		t.Errorf("blank sender defaulted to personal mail: %v", out["from"])
 	}
@@ -164,7 +164,7 @@ func TestMCPSendAsASharedMailbox(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()
 
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": "support@example.com", "recipients": []string{"customer@example.net"}, "body": "We are on it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "from": "support@example.com", "recipients": []string{"customer@example.net"}, "body": "We are on it."})
 	if isErr {
 		t.Fatalf("reply: %s", text)
 	}
@@ -351,7 +351,7 @@ func TestMCPReplyToASentMessageNamesTheProvidersMessageID(t *testing.T) {
 	if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET message_id_normalized = 'CAx+1=renamed@mail.example.com', "references" = '<earlier@example.net>' WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"sam@example.net"}, "body": "Any news?"}); isErr {
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"sam@example.net"}, "body": "Any news?"}); isErr {
 		t.Fatalf("reply: %s", text)
 	}
 	var raw []byte
@@ -412,7 +412,7 @@ func TestMCPReplyToLocalMail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"sam@example.net"}, "body": "Yes, at noon."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"sam@example.net"}, "body": "Yes, at noon."})
 	if isErr || out["from"] != "owner@example.com" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
@@ -574,12 +574,12 @@ func mcpListTools(t *testing.T, scopes ...string) []*mcp.Tool {
 func TestMCPReplyRecipientsRequired(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	before := mcpWritten(t, db)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": "support@example.com", "body": "Sure."}); !isErr || !strings.Contains(text, "validating") || !strings.Contains(text, "recipients") {
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "from": "support@example.com", "body": "Sure."}); !isErr || !strings.Contains(text, "validating") || !strings.Contains(text, "recipients") {
 		t.Fatalf("reply without recipients: %v %s", isErr, text)
 	}
 	// null passes the schema; the tool refuses it as it does an empty list.
 	for _, recipients := range []any{nil, []string{}} {
-		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": "support@example.com", "recipients": recipients, "body": "Sure."}); !isErr || !strings.Contains(text, "recipients must be exactly the addresses this reply goes to: customer@example.net") {
+		if _, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "from": "support@example.com", "recipients": recipients, "body": "Sure."}); !isErr || !strings.Contains(text, "recipients must be exactly the addresses this reply goes to: customer@example.net") {
 			t.Fatalf("reply with recipients %v: %v %s", recipients, isErr, text)
 		}
 	}
@@ -594,7 +594,7 @@ func TestMCPReplyRecipientsMismatchRefused(t *testing.T) {
 	before := mcpWritten(t, db)
 	// A draft is checked too: sending it later goes to the addresses it holds.
 	for _, draftOnly := range []bool{false, true} {
-		_, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"blake@example.net"}, "body": "Sure.", "draft_only": draftOnly,
+		_, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"blake@example.net"}, "body": "Sure.", "draft_only": draftOnly,
 			"attachments": []map[string]any{{"filename": "menu.txt", "content_base64": "aGVsbG8="}}})
 		if !isErr || !strings.Contains(text, "alex@example.net") {
 			t.Fatalf("draft_only %v: %v %s", draftOnly, isErr, text)
@@ -609,7 +609,7 @@ func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
 	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com", "casey@example.net"}, []string{"dana@example.net"})
 	before := mcpWritten(t, db)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net"}, "body": "Sure."}); !isErr || !strings.Contains(text, "dana@example.net") {
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net"}, "body": "Sure."}); !isErr || !strings.Contains(text, "dana@example.net") {
 		t.Fatalf("reply to all without its Cc: %v %s", isErr, text)
 	}
 	if after := mcpWritten(t, db); after != before {
@@ -617,7 +617,7 @@ func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
 	}
 	// The user's own address is not one the reply goes to, so naming it
 	// changes nothing.
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net", "dana@example.net", "owner@example.com"}, "body": "Sure."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net", "casey@example.net", "dana@example.net", "owner@example.com"}, "body": "Sure."})
 	if isErr {
 		t.Fatalf("reply to all: %s", text)
 	}
@@ -627,10 +627,10 @@ func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
 
 	// A message the user sent is answered to its recipients.
 	sent := mcpSaveMessage(t, db, "<sent@example.com>", "owner@example.com", []string{"blake@example.net"}, nil)
-	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": sent, "from": "owner@example.com", "recipients": []string{"owner@example.com"}, "body": "And?"}); !isErr || !strings.Contains(text, "blake@example.net") {
+	if _, isErr, text := call("reply_to_message", map[string]any{"message_id": sent, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"owner@example.com"}, "body": "And?"}); !isErr || !strings.Contains(text, "blake@example.net") {
 		t.Fatalf("reply to the user's own message, to the user: %v %s", isErr, text)
 	}
-	out, isErr, text = call("reply_to_message", map[string]any{"message_id": sent, "from": "owner@example.com", "recipients": []string{"blake@example.net"}, "body": "And?"})
+	out, isErr, text = call("reply_to_message", map[string]any{"message_id": sent, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"blake@example.net"}, "body": "And?"})
 	if isErr {
 		t.Fatalf("reply to the user's own message: %s", text)
 	}
@@ -642,7 +642,7 @@ func TestMCPReplyRecipientsMatchReplyAll(t *testing.T) {
 func TestMCPReplyRecipientsCompareAddressesOnly(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
 	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"Alex <ALEX@EXAMPLE.NET>", "alex@example.net"}, "body": "Sure."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"Alex <ALEX@EXAMPLE.NET>", "alex@example.net"}, "body": "Sure."})
 	if isErr {
 		t.Fatalf("reply: %s", text)
 	}
@@ -654,7 +654,7 @@ func TestMCPReplyRecipientsCompareAddressesOnly(t *testing.T) {
 func TestMCPReplyRecipientsLeaveOutTheCallersCc(t *testing.T) {
 	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
 	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, []string{"dana@example.net"})
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net"}, "cc": []string{"Dana <dana@example.net>", "eve@example.org"}, "body": "Sure."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "reply_all": true, "recipients": []string{"alex@example.net"}, "cc": []string{"Dana <dana@example.net>", "eve@example.org"}, "body": "Sure."})
 	if isErr {
 		t.Fatalf("reply: %s", text)
 	}
@@ -910,11 +910,11 @@ func TestMCPReplyFromCatchAllAddress(t *testing.T) {
 	mcpSaveTestBodies(t, db)
 	id, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<order@example.net>")
 	order := strconv.FormatInt(id, 10)
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": order, "from": "orders@robin.example", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": order, "original_subject": "Your order", "from": "orders@robin.example", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
 	if isErr || out["from"] != "orders@robin.example" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
-	out, isErr, text = call("reply_to_message", map[string]any{"message_id": order, "from": "owner@example.com", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
+	out, isErr, text = call("reply_to_message", map[string]any{"message_id": order, "original_subject": "Your order", "from": "owner@example.com", "recipients": []string{"store@example.net"}, "body": "Thanks.", "draft_only": true})
 	if isErr || out["from"] != "owner@example.com" {
 		t.Fatalf("reply with a From of its own: %+v %s", out, text)
 	}
@@ -927,7 +927,7 @@ func TestMCPReplyInHTMLKeepsItsAnswerInTheTextPart(t *testing.T) {
 	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
 	const html = `<p>Yes, <b>one o'clock</b> at the usual place.</p><p>Bring the contract.</p>`
 	reply := func(more map[string]any) map[string]any {
-		args := map[string]any{"message_id": id, "from": "owner@example.com", "recipients": []string{"alex@example.net"}, "html_body": html}
+		args := map[string]any{"message_id": id, "original_subject": "Lunch on Friday?", "from": "owner@example.com", "recipients": []string{"alex@example.net"}, "html_body": html}
 		for key, value := range more {
 			args[key] = value
 		}

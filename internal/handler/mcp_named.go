@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
@@ -15,6 +17,21 @@ import (
 // message to delete: a person asked before the call sees the call, and an ID
 // tells them nothing. Gofer compares each name with the real one and refuses
 // the call when they differ.
+
+// mcpNamedByKey maps, in a tool's _meta, the argument that is an object's ID
+// to the one that is its name. The server refuses a call whose name is not that
+// of the object with that ID, so a client that asks a person before the call
+// may show the name in place of the ID. Both may be inside an item of a list,
+// as in delete_messages_for_good's messages.
+const mcpNamedByKey = "named_by"
+
+// mcpNamedBy adds to a tool's _meta that its argument name names the object
+// whose ID is in the argument id. It is only for a tool that refuses a wrong
+// name.
+func mcpNamedBy(meta mcp.Meta, id, name string) mcp.Meta {
+	meta[mcpNamedByKey] = map[string]string{id: name}
+	return meta
+}
 
 // mcpOneSpacing trims a name and makes each run of white space one space:
 // mail folds long subjects over lines, and clients show them on one.

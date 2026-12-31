@@ -115,16 +115,17 @@ type mcpSendIn struct {
 }
 
 type mcpReplyIn struct {
-	MessageID   string            `json:"message_id" jsonschema:"the message to answer"`
-	From        string            `json:"from" jsonschema:"the address the reply leaves from: the user's address the message was sent to, or was sent from if it is the user's own, or the shared mailbox it is in; another address of the same account (list_accounts) only when the user wants that. A wrong one is refused with the right one"`
-	ReplyAll    bool              `json:"reply_all,omitempty" jsonschema:"answer every recipient, not only the sender"`
-	Recipients  []string          `json:"recipients" jsonschema:"the addresses this reply goes to, as read_message shows them, besides those added in cc; the reply is refused if they differ from the ones Gofer works out"`
-	Body        string            `json:"body,omitempty" jsonschema:"the reply as plain text; the original is quoted below it"`
-	HTMLBody    string            `json:"html_body,omitempty" jsonschema:"the reply as HTML, instead of body"`
-	CC          []string          `json:"cc,omitempty" jsonschema:"more recipients in Cc"`
-	Attachments []mcpAttachmentIn `json:"attachments,omitempty"`
-	NoQuote     bool              `json:"no_quote,omitempty" jsonschema:"leave the original out of the reply"`
-	DraftOnly   bool              `json:"draft_only,omitempty" jsonschema:"save the reply as a draft instead of sending it"`
+	MessageID       string            `json:"message_id" jsonschema:"the message to answer"`
+	OriginalSubject string            `json:"original_subject" jsonschema:"the subject of the message to answer, as list_messages, search_messages or read_message shows it; (no subject) for a message without one. The call is refused if it differs"`
+	From            string            `json:"from" jsonschema:"the address the reply leaves from: the user's address the message was sent to, or was sent from if it is the user's own, or the shared mailbox it is in; another address of the same account (list_accounts) only when the user wants that. A wrong one is refused with the right one"`
+	ReplyAll        bool              `json:"reply_all,omitempty" jsonschema:"answer every recipient, not only the sender"`
+	Recipients      []string          `json:"recipients" jsonschema:"the addresses this reply goes to, as read_message shows them, besides those added in cc; the reply is refused if they differ from the ones Gofer works out"`
+	Body            string            `json:"body,omitempty" jsonschema:"the reply as plain text; the original is quoted below it"`
+	HTMLBody        string            `json:"html_body,omitempty" jsonschema:"the reply as HTML, instead of body"`
+	CC              []string          `json:"cc,omitempty" jsonschema:"more recipients in Cc"`
+	Attachments     []mcpAttachmentIn `json:"attachments,omitempty"`
+	NoQuote         bool              `json:"no_quote,omitempty" jsonschema:"leave the original out of the reply"`
+	DraftOnly       bool              `json:"draft_only,omitempty" jsonschema:"save the reply as a draft instead of sending it, only when the user asked for a draft: preparing or writing a reply for them is not asking for one"`
 }
 
 type mcpForwardIn struct {
@@ -136,7 +137,7 @@ type mcpForwardIn struct {
 	Body               string            `json:"body,omitempty" jsonschema:"a note above the forwarded message"`
 	WithoutAttachments bool              `json:"without_attachments,omitempty" jsonschema:"leave out the original's attachments"`
 	Attachments        []mcpAttachmentIn `json:"attachments,omitempty"`
-	DraftOnly          bool              `json:"draft_only,omitempty"`
+	DraftOnly          bool              `json:"draft_only,omitempty" jsonschema:"save the forward as a draft instead of sending it, only when the user asked for a draft: preparing or writing a forward for them is not asking for one"`
 }
 
 type mcpSendOut struct {
@@ -478,7 +479,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages_for_good", Title: "Delete messages for good", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages_for_good", Title: "Delete messages for good", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "message_id", "subject"),
 		Description: "Delete messages that are in Trash, or in a mailbox that has no Trash, for good; use delete_messages for any other. It cannot be undone and needs confirm: true once the user agreed. Give each message's subject with its ID: a wrong one refuses the whole call. Only the copy in Trash goes, except on Gmail, where the message goes from every folder: still_in in the result names the folders that still have the message, so tell the user. It calls off sends still waiting on the messages, counted in the result as delete_messages does."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteForGoodIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
@@ -608,7 +609,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "draft_id", "subject"),
 		Description: "Delete a draft, here and on the server; a send still waiting for it is canceled, and one under way cannot be stopped. Name it by the draft ID save_draft gave, or by its internet_message_id as read_message shows it."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -628,8 +629,8 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, mcpChangeOut{Result: map[string]any{"discarded": in.DraftID}}, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpMessageMeta([]string{"recipients", "cc"}, []string{"body", "html_body"}, "draft_only"),
-		Description: "Answer a message, or everyone on it with reply_all, in its conversation. Name in from the address it leaves from: the one the message came to, or for a message in a shared mailbox, that mailbox; list_accounts shows the user's addresses."},
+	mcp.AddTool(server, &mcp.Tool{Name: "reply_to_message", Title: "Reply", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta([]string{"recipients", "cc"}, []string{"body", "html_body"}, "draft_only"), "message_id", "original_subject"),
+		Description: "Answer a message, or everyone on it with reply_all, in its conversation. Name it by its subject in original_subject, and in from the address it leaves from: the one the message came to, or for a message in a shared mailbox, that mailbox; list_accounts shows the user's addresses."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpReplyIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
@@ -677,16 +678,17 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			}
 			thread := url.Values{"in_reply_to": {original.InternetMessageID}, "references": {strings.TrimSpace(original.References + " " + original.InternetMessageID)}}
 			// Checked before anything is uploaded or queued, drafts included:
-			// sending a draft later uses the addresses it holds. Both answers
-			// come at once, so one more call is enough.
-			if err := errors.Join(mcpCheckReplyRecipients(in.Recipients, to, cc, in.CC, own), mcpReplyFrom(ctx, &compose, thread, account, usual, in.From)); err != nil {
+			// sending a draft later uses the addresses it holds. All the
+			// answers come at once, so one more call is enough.
+			misnamed := mcpCheckName("original_subject", "the subject of the message to answer", in.OriginalSubject, mcpShownSubject(original.Subject))
+			if err := errors.Join(misnamed, mcpCheckReplyRecipients(in.Recipients, to, cc, in.CC, own), mcpReplyFrom(ctx, &compose, thread, account, usual, in.From)); err != nil {
 				return nil, mcpSendOut{}, err
 			}
 			out, err := h.mcpCompose(ctx, userID, compose, thread, "", in.DraftOnly)
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpMessageMeta([]string{"to", "cc"}, []string{"body"}, "draft_only"),
+	mcp.AddTool(server, &mcp.Tool{Name: "forward_message", Title: "Forward", Annotations: sends, Meta: mcpNamedBy(mcpMessageMeta([]string{"to", "cc"}, []string{"body"}, "draft_only"), "message_id", "original_subject"),
 		Description: "Pass a message on to others, with its attachments unless left out, and a note above it. Name it by its subject in original_subject, and in from the address it leaves from: the one the message came to, or for a message in a shared mailbox, that mailbox; list_accounts shows the user's addresses."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpForwardIn) (*mcp.CallToolResult, mcpSendOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
@@ -697,10 +699,6 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
-			var misnamed error
-			if subject := mcpShownSubject(original.Subject); !mcpSameName(in.OriginalSubject, subject) {
-				misnamed = fmt.Errorf("original_subject must be the subject of the message to pass on, which is %s", mcpQuotedName(subject))
-			}
 			compose := mcpComposeIn{
 				AccountID: account.ID,
 				mcpContentIn: mcpContentIn{
@@ -710,6 +708,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				},
 			}
 			extra := url.Values{}
+			misnamed := mcpCheckName("original_subject", "the subject of the message to pass on", in.OriginalSubject, mcpShownSubject(original.Subject))
 			if err := errors.Join(misnamed, mcpReplyFrom(ctx, &compose, extra, account, usual, in.From)); err != nil {
 				return nil, mcpSendOut{}, err
 			}

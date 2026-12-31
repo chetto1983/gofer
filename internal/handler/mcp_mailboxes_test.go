@@ -53,7 +53,7 @@ func TestMCPTokenLimitedToASharedMailbox(t *testing.T) {
 	if _, isErr, text := call("send_message", map[string]any{"from": "owner@example.com", "to": []string{"a@example.net"}, "subject": "x", "body": "y"}); !isErr || !strings.Contains(text, "may not send as owner@example.com") {
 		t.Fatalf("send as an address outside the token's mailboxes: %v %s", isErr, text)
 	}
-	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": "support@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."})
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "from": "support@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."})
 	if isErr || out["from"] != "support@example.com" {
 		t.Fatalf("reply: %+v %s", out, text)
 	}
@@ -140,7 +140,7 @@ func TestMCPLimitedTokenDoesNotDownloadOtherMailboxes(t *testing.T) {
 		args map[string]any
 	}{
 		{"read_message", map[string]any{"message_id": fmt.Sprint(hello)}},
-		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "from": "owner@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."}},
+		{"reply_to_message", map[string]any{"message_id": fmt.Sprint(hello), "original_subject": "Hello there", "from": "owner@example.com", "recipients": []string{"customer@example.net"}, "body": "On it."}},
 		{"forward_message", map[string]any{"message_id": fmt.Sprint(hello), "from": "owner@example.com", "original_subject": "Hello there", "to": []string{"sam@example.net"}, "body": "See below."}},
 	} {
 		if _, isErr, text := call(try.tool, try.args); !isErr || !strings.Contains(text, "mailbox") {
@@ -334,7 +334,7 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 	}{
 		{"read_message", args{"message_id": "999999"}, []args{{"message_id": ticket}, {"message_id": fmt.Sprint(picnic)}}},
 		{"mark_messages", args{"message_ids": []string{"999999"}, "read": true}, []args{{"message_ids": []string{ticket}, "read": true}}},
-		{"reply_to_message", args{"message_id": "999999", "recipients": []string{"customer@example.net"}, "body": "On it."}, []args{{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."}}},
+		{"reply_to_message", args{"message_id": "999999", "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "On it."}, []args{{"message_id": ticket, "original_subject": "Ticket", "recipients": []string{"customer@example.net"}, "body": "On it."}}},
 		{"forward_message", args{"message_id": "999999", "to": []string{"alex@example.org"}}, []args{{"message_id": ticket, "to": []string{"alex@example.org"}}}},
 		{"list_messages", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
 		{"search_messages", args{"folder_ids": []string{"no-such-folder"}}, []args{{"folder_ids": []string{"support-inbox"}}, {"folder_ids": []string{"second-inbox"}}}},
@@ -676,7 +676,7 @@ func TestMCPLimitedTokenMessageInTwoMailboxes(t *testing.T) {
 			if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_recipients SET email = 'support@example.com' WHERE message_id = ? AND kind = 'to'`, ticket); err != nil {
 				t.Fatal(err)
 			}
-			out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "from": from, "recipients": []string{"customer@example.net"}, "body": "On it."})
+			out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "original_subject": "Ticket", "from": from, "recipients": []string{"customer@example.net"}, "body": "On it."})
 			if isErr || out["from"] != from {
 				t.Errorf("reply with a token for %s: %+v %s", mailbox, out, text)
 			}
@@ -807,10 +807,10 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesAddressesApart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			message := ticket
+			message, subject := ticket, "Ticket"
 			if tc.message == "own" {
 				id, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<hello@example.com>")
-				message = fmt.Sprint(id)
+				message, subject = fmt.Sprint(id), "Hello there"
 			}
 			// answer is a refusal, with the address tried taken out of it.
 			answer := func(tool string, args map[string]any, address string) string {
@@ -825,7 +825,7 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesAddressesApart(t *testing.T) {
 				return answer("send_message", map[string]any{"account_id": account, "from": address, "to": []string{"alex@example.org"}, "subject": "Lunch on Friday?", "body": "Noon?"}, address)
 			}
 			reply := func(address string) string {
-				return answer("reply_to_message", map[string]any{"message_id": message, "recipients": []string{"customer@example.net", address}, "body": "On it."}, address)
+				return answer("reply_to_message", map[string]any{"message_id": message, "original_subject": subject, "recipients": []string{"customer@example.net", address}, "body": "On it."}, address)
 			}
 			if got, want := send(tc.other, ""), send(stranger, ""); got != want {
 				t.Errorf("send as %s: %q, want the answer to an unknown address, %q", tc.other, got, want)

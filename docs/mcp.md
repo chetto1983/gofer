@@ -189,9 +189,14 @@ message came to, the one you sent it from, or the shared mailbox it is in. When
 address at a catch-all domain, which `list_accounts` does not show. Another
 address of the message's own account can be named instead. Any other is refused,
 and the answer says which address Gofer would use. `draft_only` changes nothing
-here. `forward_message` also needs `original_subject`, the subject of the
-message it passes on. Spacing does not count, letter case does, and a message
-without a subject is named `(no subject)`.
+here. `reply_to_message` and `forward_message` also need `original_subject`, the
+subject of the message they answer or pass on, and are refused with the real one
+when it differs. Spacing does not count, letter case does, and a message without
+a subject is named `(no subject)`.
+
+`draft_only` saves the reply or the forward as a draft instead of sending it. It
+is for when the user asked for a draft: to prepare or write a message for them
+is not to ask for one.
 
 Mail sent or saved from a shared mailbox's address goes to that mailbox's Sent
 or Drafts, as in Gofer.
@@ -227,6 +232,16 @@ you first can let you change them: `send_message` (`subject`, `body`,
 `respond_to_event` lists none: its message has no text of its own.
 `_meta.message_unless` lists the arguments that, when true, send nothing:
 `draft_only` for `reply_to_message` and `forward_message`.
+
+Some tools say in `_meta.named_by` which argument names what an ID stands for,
+as an object from the ID's argument to the name's, such as
+`{"message_id":"original_subject"}` for `reply_to_message`. Gofer refuses a call
+whose name is not that of the object with that ID, so a client that asks you
+first can show the name in place of the ID. For `delete_messages_for_good` both
+are in each entry of `messages`. The tools are `reply_to_message`,
+`forward_message`, `delete_messages_for_good`, `discard_draft`,
+`delete_folder`, `empty_folder`, `delete_tag`, `delete_identity`,
+`delete_signature` and `remove_account`.
 
 `send_message`, `save_draft` and `reply_to_message` take the text once, as
 `body` or as `html_body`, and refuse a call with both.

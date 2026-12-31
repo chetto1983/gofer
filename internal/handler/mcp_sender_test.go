@@ -287,7 +287,7 @@ func TestMCPSendRefusesAnIdentityPutAside(t *testing.T) {
 // mcpAnswers are the calls that answer and pass on a message, without a from.
 func mcpAnswers(id, recipient, subject string) map[string]map[string]any {
 	return map[string]map[string]any{
-		"reply_to_message": {"message_id": id, "recipients": []string{recipient}, "body": "Sure."},
+		"reply_to_message": {"message_id": id, "original_subject": subject, "recipients": []string{recipient}, "body": "Sure."},
 		"forward_message":  {"message_id": id, "to": []string{"sam@example.net"}, "original_subject": subject, "body": "See below."},
 	}
 }
@@ -377,10 +377,13 @@ func TestMCPReplyFromAnotherAddress(t *testing.T) {
 		mcpRefuses(t, db, call, tool, mcpWith(args, "from", nil), []string{"/properties/from", `has type "null", want "string"`}, nil)
 	}
 
-	// Two wrong values are both told at once, so the next call can be right.
+	// All the wrong values are told at once, so the next call can be right.
 	for tool, args := range mcpAnswers(order, "eve@example.org", "Another") {
-		real := map[string]string{"reply_to_message": "store@example.net", "forward_message": `"Lunch on Friday?"`}[tool]
-		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "alex@example.org"), []string{real, `leaves from "orders@robin.example"`}, nil)
+		want := []string{`"Lunch on Friday?"`, `leaves from "orders@robin.example"`}
+		if tool == "reply_to_message" {
+			want = append(want, "store@example.net")
+		}
+		mcpRefuses(t, db, call, tool, mcpWith(args, "from", "alex@example.org"), want, nil)
 	}
 
 	// Mail kept in Local folders is answered from an account that can send
@@ -403,44 +406,48 @@ func TestMCPReplyFromAnotherAddress(t *testing.T) {
 	}
 }
 
-// A forward names the subject of the message it passes on, which the person
-// asked about it could not see otherwise.
-func TestMCPForwardNamesTheOriginalSubject(t *testing.T) {
+// A reply and a forward name the subject of the message they answer or pass
+// on, which the person asked about the call could not see otherwise.
+func TestMCPAnswersNameTheOriginalSubject(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()
 	// A message without a subject is named in English, as the tools show it.
 	if err := db.SetUISettings(ctx, "owner", map[string]string{"language": "it"}); err != nil {
 		t.Fatal(err)
 	}
-	forward := func(subject any) map[string]any {
-		return map[string]any{"message_id": ticket, "from": "support@example.com", "original_subject": subject, "to": []string{"sam@example.net"}, "body": "See below."}
-	}
+	prefixes := map[string]string{"reply_to_message": "Re: ", "forward_message": "Fwd: "}
 	for _, c := range []struct {
-		stored        string
-		right, wrong  []string
-		real, subject string
+		stored       string
+		right, wrong []string
+		real         string
 	}{
-		{"Ticket", []string{"Ticket", " Ticket\n"}, []string{"", "ticket", "Fwd: Ticket", "Hello there", "(no subject)", "Ticket\u200b"}, `"Ticket"`, "Fwd: Ticket"},
-		{"Offer,  \"revised\"", []string{`Offer, "revised"`}, []string{"Offer, revised"}, `"Offer, \"revised\""`, `Fwd: Offer,  "revised"`},
-		{"", []string{"(no subject)"}, []string{"", "(nessun oggetto)"}, `"(no subject)"`, "Fwd: "},
+		{"Ticket", []string{"Ticket", " Ticket\n"}, []string{"", "ticket", "Re: Ticket", "Fwd: Ticket", "Hello there", "(no subject)", "Ticket\u200b"}, `"Ticket"`},
+		{"Offer,  \"revised\"", []string{`Offer, "revised"`}, []string{"Offer, revised"}, `"Offer, \"revised\""`},
+		{"", []string{"(no subject)"}, []string{"", "(nessun oggetto)"}, `"(no subject)"`},
 	} {
 		if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET subject = ? WHERE id = ?`, c.stored, ticket); err != nil {
 			t.Fatal(err)
 		}
-		for _, subject := range c.wrong {
-			mcpRefuses(t, db, call, "forward_message", forward(subject), []string{"original_subject", c.real}, nil)
-			mcpRefuses(t, db, call, "forward_message", mcpWith(forward(subject), "draft_only", true), []string{"original_subject", c.real}, nil)
-		}
-		for _, subject := range c.right {
-			out, isErr, text := call("forward_message", forward(subject))
-			if isErr || out["subject"] != c.subject {
-				t.Errorf("forward of %q named %q: %v %s", c.stored, subject, out, text)
+		for tool, args := range mcpAnswers(ticket, "customer@example.net", "") {
+			args["from"] = "support@example.com"
+			for _, subject := range c.wrong {
+				named := mcpWith(args, "original_subject", subject)
+				mcpRefuses(t, db, call, tool, named, []string{"original_subject", c.real}, nil)
+				mcpRefuses(t, db, call, tool, mcpWith(named, "draft_only", true), []string{"original_subject", c.real}, nil)
+			}
+			for _, subject := range c.right {
+				out, isErr, text := call(tool, mcpWith(args, "original_subject", subject))
+				if isErr || out["subject"] != prefixes[tool]+c.stored {
+					t.Errorf("%s of %q named %q: %v %s", tool, c.stored, subject, out, text)
+				}
 			}
 		}
 	}
-	missing := forward("")
-	delete(missing, "original_subject")
-	mcpRefuses(t, db, call, "forward_message", missing, []string{"missing properties", `"original_subject"`}, nil)
+	for tool, args := range mcpAnswers(ticket, "customer@example.net", "") {
+		args["from"] = "support@example.com"
+		delete(args, "original_subject")
+		mcpRefuses(t, db, call, tool, args, []string{"missing properties", `"original_subject"`}, nil)
+	}
 }
 
 // A token limited to some mailboxes sends only as those, and its refusals name
@@ -581,7 +588,7 @@ func TestMCPSendToolsTakeTheirSender(t *testing.T) {
 		}
 		schemas[tool.Name], descriptions[tool.Name] = tool.InputSchema, tool.Description
 	}
-	for name, required := range map[string][]string{"send_message": {"from"}, "reply_to_message": {"from", "message_id", "recipients"}, "forward_message": {"from", "message_id", "original_subject", "to"}} {
+	for name, required := range map[string][]string{"send_message": {"from"}, "reply_to_message": {"from", "message_id", "original_subject", "recipients"}, "forward_message": {"from", "message_id", "original_subject", "to"}} {
 		s := schemas[name]
 		slices.Sort(s.Required)
 		if !slices.Equal(s.Required, required) {
@@ -592,6 +599,10 @@ func TestMCPSendToolsTakeTheirSender(t *testing.T) {
 		}
 		if !strings.Contains(s.Properties["from"].Description, "list_accounts") {
 			t.Errorf("%s does not say where the addresses are: %s", name, s.Properties["from"].Description)
+		}
+		// Asked to prepare an answer, a model would save a draft of it.
+		if name != "send_message" && !strings.Contains(s.Properties["draft_only"].Description, "only when the user asked for a draft") {
+			t.Errorf("%s does not say when to save a draft: %s", name, s.Properties["draft_only"].Description)
 		}
 		if _, ok := s.Properties["through"]; ok != (name == "send_message") {
 			t.Errorf("%s takes through: %v", name, ok)

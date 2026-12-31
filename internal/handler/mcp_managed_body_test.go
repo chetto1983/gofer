@@ -26,7 +26,7 @@ func TestManagedMCPReplyRefusesABodyItCantRead(t *testing.T) {
 		}
 		return os.Remove(path)
 	})
-	_, result := mcpCall[mcpSendOut](t, alex, "reply_to_message", map[string]any{"message_id": mailbox.messageIDs[0], "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true})
+	_, result := mcpCall[mcpSendOut](t, alex, "reply_to_message", map[string]any{"message_id": mailbox.messageIDs[0], "original_subject": "Lunch on Friday?", "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true})
 	if text := mcpResultText(result); !result.IsError || !strings.Contains(text, "read text body") {
 		t.Fatalf("reply to a message whose body is gone: %v %s", result.IsError, text)
 	}
@@ -52,7 +52,7 @@ func TestManagedMCPForwardCarriesAShortMessagesText(t *testing.T) {
 	})
 	calls := map[string]map[string]any{
 		"forward_message":  {"message_id": mailbox.messageIDs[1], "from": "me@example.org", "original_subject": "Room for Tuesday", "to": []string{"sam@example.com"}, "body": "FYI"},
-		"reply_to_message": {"message_id": mailbox.messageIDs[1], "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Thanks."},
+		"reply_to_message": {"message_id": mailbox.messageIDs[1], "original_subject": "Room for Tuesday", "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Thanks."},
 	}
 	for tool, args := range calls {
 		out, result := mcpCall[mcpSendOut](t, alex, tool, args)
@@ -78,7 +78,7 @@ func TestManagedMCPReadsPinTheUsersFiles(t *testing.T) {
 	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?")
 	calls := map[string]map[string]any{
 		"read_message":     {"message_id": mailbox.messageIDs[0]},
-		"reply_to_message": {"message_id": mailbox.messageIDs[0], "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
+		"reply_to_message": {"message_id": mailbox.messageIDs[0], "original_subject": "Lunch on Friday?", "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
 	}
 	release, err := f.h.ownedMailbox.blobStore.BeginUserFileRemoval(t.Context(), managedMCPAlex)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestManagedMCPReadSaysWhenTheBodyCantBeDownloaded(t *testing.T) {
 	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report")
 	calls := map[string]map[string]any{
 		"read_message":     {"message_id": mailbox.messageIDs[1]},
-		"reply_to_message": {"message_id": mailbox.messageIDs[1], "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
+		"reply_to_message": {"message_id": mailbox.messageIDs[1], "original_subject": "Re: the report", "from": "me@example.org", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true},
 	}
 	for tool, args := range calls {
 		if _, result := mcpCall[map[string]any](t, alex, tool, args); !result.IsError || !strings.Contains(mcpResultText(result), "couldn't be downloaded") {

@@ -747,7 +747,7 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 			return nil, out, nil
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "remove_account", Title: "Remove an account", Annotations: destructive,
+	mcp.AddTool(server, &mcp.Tool{Name: "remove_account", Title: "Remove an account", Annotations: destructive, Meta: mcpNamedBy(mcp.Meta{}, "account_id", "account"),
 		Description: "Remove an account from Gofer with all it keeps here (its mail on the server stays). Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteAccountIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
