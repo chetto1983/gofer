@@ -64,8 +64,6 @@ func mcpNamedEvents(t *testing.T, title string, series bool) []mcpNamedEvent {
 	if series {
 		var master calendar.RemoteEvent
 		remove, master = calendarSeriesFixture(t)
-		// Gofer deletes a series at the version it holds for the date.
-		master.ETag = `"occurrence-v1"`
 		remove.calendarReadSeries = func(context.Context, storage.CalendarSource, string) (calendar.RemoteEvent, error) {
 			deleted++
 			return master, nil
