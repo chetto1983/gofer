@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -130,7 +131,8 @@ func mailCalendarTime(prop *ical.Prop, fallback *time.Location) (*time.Time, str
 
 // Display parsing does not authenticate mail or apply attendee changes. It also
 // accepts Exchange REPLY data without ORGANIZER, unlike the mutation parser.
-func mailCalendarEvents(raw []byte, accountEmail string, location *time.Location) (events []mailCalendarEvent) {
+// own are the addresses an event can invite the user at, the account's first.
+func mailCalendarEvents(raw []byte, own []string, location *time.Location) (events []mailCalendarEvent) {
 	defer func() {
 		if recover() != nil {
 			events = nil
@@ -237,12 +239,13 @@ func mailCalendarEvents(raw []byte, accountEmail string, location *time.Location
 				continue
 			}
 			seen[key] = true
+			item.Invited = calendarComponentInvitedAs(event.Component, own) != ""
 			for _, attendee := range props["ATTENDEE"] {
 				address := calendarReplyAddress(attendee.Value)
 				if address == "" {
 					continue
 				}
-				if strings.EqualFold(address, accountEmail) {
+				if len(own) > 0 && strings.EqualFold(address, own[0]) {
 					item.Invited = true
 				}
 				if item.Method == "REPLY" && item.Reply == "" {
@@ -279,21 +282,46 @@ func mailCalendarEvents(raw []byte, accountEmail string, location *time.Location
 	return events
 }
 
+// mailInvitationAddresses are the addresses of an account that an emailed
+// invitation can be for, each list with the account's own first.
+type mailInvitationAddresses struct {
+	all []string
+	// personal leaves out shared mailboxes. Their invitations are for
+	// everyone who reads them, so Gofer never adds those to somebody's
+	// calendar by itself.
+	personal []string
+}
+
+func newMailInvitationAddresses(account string, identities []models.Identity) mailInvitationAddresses {
+	addresses := mailInvitationAddresses{all: []string{account}, personal: []string{account}}
+	for _, identity := range identities {
+		if !identity.Usable() {
+			continue
+		}
+		addresses.all = append(addresses.all, identity.Email)
+		if identity.SharedMailbox == "" {
+			addresses.personal = append(addresses.personal, identity.Email)
+		}
+	}
+	return addresses
+}
+
 func (h *Handler) readMailCalendarEvents(ctx context.Context, emailID string) ([]mailCalendarEvent, string, error) {
 	items, accountID, _, _, err := h.readMailCalendarMessage(ctx, emailID)
 	return items, accountID, err
 }
 
 // readMailCalendarMessage returns an email's calendar events, account, raw
-// message and the account's address.
-func (h *Handler) readMailCalendarMessage(ctx context.Context, emailID string) ([]mailCalendarEvent, string, []byte, string, error) {
+// message and the addresses it can invite the user at.
+func (h *Handler) readMailCalendarMessage(ctx context.Context, emailID string) ([]mailCalendarEvent, string, []byte, mailInvitationAddresses, error) {
+	var own mailInvitationAddresses
 	email, err := h.db.GetEmailByIDForUser(ctx, emailID, h.userID(ctx))
 	if err != nil || email == nil {
-		return nil, "", nil, "", fmt.Errorf("email unavailable")
+		return nil, "", nil, own, fmt.Errorf("email unavailable")
 	}
 	info, err := h.db.GetMessageStorageInfoForUser(ctx, mustMailID(emailID), h.userID(ctx))
 	if err != nil || info == nil {
-		return nil, "", nil, "", fmt.Errorf("email unavailable")
+		return nil, "", nil, own, fmt.Errorf("email unavailable")
 	}
 	var raw []byte
 	if info.RawPath != "" {
@@ -309,11 +337,11 @@ func (h *Handler) readMailCalendarMessage(ctx context.Context, emailID string) (
 	if raw == nil {
 		fetchInfo, err := h.db.GetMessageFetchInfoForUser(ctx, mustMailID(emailID), h.userID(ctx))
 		if err != nil || fetchInfo == nil {
-			return nil, email.AccountID, nil, "", err
+			return nil, email.AccountID, nil, own, err
 		}
 		raw, err = h.fetchBodyRemote(ctx, mustMailID(emailID), fetchInfo)
 		if err != nil {
-			return nil, email.AccountID, nil, "", err
+			return nil, email.AccountID, nil, own, err
 		}
 		if len(raw) <= message.CalendarIncomingMaxSize && h.blobStore != nil {
 			if path, err := h.blobStore.StoreRaw(ctx, email.AccountID, mustMailID(emailID), raw); err == nil {
@@ -323,11 +351,16 @@ func (h *Handler) readMailCalendarMessage(ctx context.Context, emailID string) (
 	}
 	var address string
 	_ = h.db.Read().QueryRowContext(ctx, `SELECT email_address FROM accounts WHERE id=? AND user_id=? AND is_deleting=0`, email.AccountID, h.userID(ctx)).Scan(&address)
+	identities, err := h.db.ListAccountIdentities(ctx, h.userID(ctx), email.AccountID)
+	if err != nil {
+		return nil, email.AccountID, nil, own, fmt.Errorf("load identities: %w", err)
+	}
+	own = newMailInvitationAddresses(address, identities)
 	location := time.UTC
 	if zone, err := time.LoadLocation(h.db.GetUISettings(ctx, h.userID(ctx))["timezone"]); err == nil {
 		location = zone
 	}
-	return mailCalendarEvents(raw, address, location), email.AccountID, raw, address, nil
+	return mailCalendarEvents(raw, own.all, location), email.AccountID, raw, own, nil
 }
 
 func (h *Handler) matchMailCalendarEvent(ctx context.Context, accountID string, item mailCalendarEvent) (storage.CalendarEvent, bool) {
@@ -352,7 +385,7 @@ func (h *Handler) handleMailCalendarFooter(w http.ResponseWriter, r *http.Reques
 func (h *Handler) renderMailCalendarFooter(ctx context.Context, w http.ResponseWriter, emailID string, refresh bool, uid, note string) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	items, accountID, _, address, err := h.readMailCalendarMessage(ctx, emailID)
+	items, accountID, _, own, err := h.readMailCalendarMessage(ctx, emailID)
 	if err != nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -378,9 +411,14 @@ func (h *Handler) renderMailCalendarFooter(ctx context.Context, w http.ResponseW
 			return err == nil
 		})
 		candidates, _ := h.db.ListMailCalendarEvents(ctx, h.userID(ctx), accountID, item.UID)
-		mailCalendarInvitationCard(ctx, &card, item, candidates, sources, accountID, address, location)
+		mailCalendarInvitationCard(ctx, &card, item, candidates, sources, accountID, own.all[0], location)
+		if item.Method == "REPLY" {
+			if _, reason, err := h.db.UnverifiedCalendarIncomingMessage(ctx, h.userID(ctx), mustMailID(emailID)); err == nil {
+				card.Invitation = mailCalendarResponseOffer(ctx, item.UID, reason)
+			}
+		}
 		if note != "" && item.UID == uid {
-			card.Note, card.Invitation = note, nil
+			card.Note, card.Invitation = serverText(ctx, note), nil
 		}
 		cards = append(cards, card)
 	}
@@ -401,6 +439,30 @@ func mailCalendarInvitationCard(ctx context.Context, card *views.MailCalendarEve
 	}
 }
 
+// mailCalendarResponseOffer lets the user apply a guest's response that Gofer
+// left out for reason, because it couldn't verify who sent it.
+func mailCalendarResponseOffer(ctx context.Context, uid, reason string) *views.MailCalendarInvitation {
+	return &views.MailCalendarInvitation{Label: i18n.T(ctx, "server.msg.response_apply"), UID: uid, Response: true,
+		Note: calendarIncomingUnverifiedText(ctx, reason) + " " + i18n.T(ctx, "server.msg.response_apply_note")}
+}
+
+// handleMailCalendarResponse applies the guest's response in an email whose
+// sender Gofer couldn't verify, then shows the card.
+func (h *Handler) handleMailCalendarResponse(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.the_request_could_not_be_read"), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), calendarSourceTimeout)
+	defer cancel()
+	emailID, uid := r.PathValue("id"), r.PostForm.Get("uid")
+	if err := h.applyUnverifiedCalendarReply(ctx, mustMailID(emailID)); err != nil {
+		h.renderMailCalendarFooter(ctx, w, emailID, false, uid, calendarIncomingFailure(ctx, err))
+		return
+	}
+	h.renderMailCalendarFooter(ctx, w, emailID, false, uid, i18n.T(ctx, "server.msg.response_applied"))
+}
+
 // handleMailCalendarInvitation adds an email's invitation to a CalDAV
 // calendar, or updates or removes the event it is for, then shows the card.
 func (h *Handler) handleMailCalendarInvitation(w http.ResponseWriter, r *http.Request) {
@@ -413,13 +475,13 @@ func (h *Handler) handleMailCalendarInvitation(w http.ResponseWriter, r *http.Re
 	defer cancel()
 	emailID := r.PathValue("id")
 	fail := func(message string) { h.renderMailCalendarFooter(ctx, w, emailID, false, uid, message) }
-	_, accountID, raw, address, err := h.readMailCalendarMessage(ctx, emailID)
+	_, accountID, raw, own, err := h.readMailCalendarMessage(ctx, emailID)
 	if err != nil || uid == "" || len(uid) > 1024 {
 		fail("The invitation could not be read.")
 		return
 	}
 	// Asked for, a forwarded invitation can be added too.
-	invitation, err := readMailInvitation(raw, uid, address, true)
+	invitation, err := readMailInvitation(raw, uid, own.all, true)
 	if err == nil {
 		err = h.applyMailInvitation(ctx, accountID, invitation, uid, sourceID)
 	}

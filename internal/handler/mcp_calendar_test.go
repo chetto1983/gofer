@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -208,5 +209,89 @@ func TestMCPCalendarAnswersInvitations(t *testing.T) {
 				t.Fatal("accepted an unknown answer")
 			}
 		})
+	}
+}
+
+func TestMCPCreateEventInvitesFromAnAddressTheTokenMaySendAs(t *testing.T) {
+	h := mcpCalendarFixture(t)
+	if _, err := h.db.Write().Exec(`UPDATE calendar_sources SET provider='caldav' WHERE id='one-source'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.Write().Exec(`INSERT INTO account_identities(id,account_id,name,email) VALUES('team','one-account','Sales team','team@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.MergeUISettings(t.Context(), "one", map[string]string{sharedmailbox.KeyAutoIdentities: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.db.ApplySharedMailboxDiscovery(t.Context(), "one-account", []string{"support@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var from []string
+	h.calendarCreateEvent = func(_ context.Context, _ storage.CalendarSource, draft calendar.EventDraft) (calendar.RemoteEvent, error) {
+		from = append(from, draft.From)
+		return calendarCreatedRemote(draft), nil
+	}
+	args := map[string]any{"calendar_id": "one-source", "calendar": "one", "account": "one@example.com", "summary": "Lunch on Friday?", "start": "2026-10-09T12:30", "end": "2026-10-09T13:30",
+		"time_zone": "Europe/Rome", "guests": []string{"alex@example.com"}}
+	create := func(session *mcp.ClientSession, address string) *mcp.CallToolResult {
+		args["from"] = address
+		_, r := mcpCall[mcpCreateEventOut](t, session, "create_event", args)
+		return r
+	}
+	scopes := []string{MCPScopeCalendarRead, MCPScopeCalendarManage}
+	whole := mcpCalendarSession(t, h, scopes)
+	for _, address := range []string{"Team@example.com", "support@example.com"} {
+		if r := create(whole, address); r.IsError {
+			t.Fatalf("from %s: %s", address, mcpResultText(r))
+		}
+	}
+	limited := mcpCalendarSession(t, h, scopes, mcpOwnMailboxKey("one-account"))
+	if r := create(limited, "team@example.com"); r.IsError {
+		t.Fatalf("limited token, own identity: %s", mcpResultText(r))
+	}
+	if r := create(limited, "support@example.com"); !r.IsError || !strings.Contains(mcpResultText(r), "may not send as") {
+		t.Fatalf("limited token invited from a shared mailbox it can't reach: %s", mcpResultText(r))
+	}
+	if strings.Join(from, " ") != "team@example.com support@example.com team@example.com" {
+		t.Fatalf("invited from %v", from)
+	}
+}
+
+// An answer is emailed from the address that is invited, so a token without
+// that shared mailbox can't give it.
+func TestMCPRespondToEventNeedsTheInvitedMailbox(t *testing.T) {
+	h := calendarResponseFixture(t, false)
+	if _, err := h.db.Write().Exec(`UPDATE calendar_sources SET provider='caldav' WHERE id='one-source'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.MergeUISettings(t.Context(), "one", map[string]string{sharedmailbox.KeyAutoIdentities: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.db.ApplySharedMailboxDiscovery(t.Context(), "one-account", []string{"support@example.com"}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.Write().Exec(`INSERT INTO account_identities(id,account_id,email) VALUES('team','one-account','team@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	send := h.calendarSendResponse
+	h.calendarSendResponse = func(ctx context.Context, source storage.CalendarSource, event storage.CalendarEvent, target calendarResponseTarget, response string) (calendarResponseResult, error) {
+		sent++
+		return send(ctx, source, event, target, response)
+	}
+	limited := mcpCalendarSession(t, h, []string{MCPScopeCalendarManage}, mcpOwnMailboxKey("one-account"))
+	args := map[string]any{"event_id": "edit-event", "event": "Original", "response": "accepted", "recipients": []string{"host@example.com"}}
+	for _, invited := range []string{"support@example.com", "team@example.com"} {
+		if _, err := h.db.Write().Exec(`UPDATE calendar_events SET organizer_email='host@example.com',attendees_json=? WHERE id='edit-event'`, `[{"email":"`+invited+`"}]`); err != nil {
+			t.Fatal(err)
+		}
+		_, r := mcpCall[mcpChangeOut](t, limited, "respond_to_event", args)
+		if invited == "support@example.com" {
+			if !r.IsError || sent != 0 || !strings.Contains(mcpResultText(r), "may not send as support@example.com") {
+				t.Fatalf("answered for a mailbox the token can't reach, sent %d: %s", sent, mcpResultText(r))
+			}
+		} else if r.IsError || sent != 1 {
+			t.Fatalf("answer from the account's alias, sent %d: %s", sent, mcpResultText(r))
+		}
 	}
 }

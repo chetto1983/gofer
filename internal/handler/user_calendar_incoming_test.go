@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -28,12 +29,28 @@ type ownedIncomingFixture struct {
 	reads, writes                    int
 	missingRead, reject, ignoreWrite bool
 	beforeRead, afterWrite           func()
+	series, reportFails              bool   // The meeting repeats; see repeat.
+	date                             string // The RECURRENCE-ID a reply names.
 }
 
 func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 	t.Helper()
 	f := &ownedIncomingFixture{etag: `"v1"`, organizer: "alice@example.com"}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.series && r.Method == "PROPFIND" && r.URL.Path == "/alice/cal/" {
+			w.WriteHeader(405) // This server keeps no change mark.
+			return
+		}
+		if f.series && r.Method == "REPORT" && r.URL.Path == "/alice/cal/" {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.reportFails {
+				w.WriteHeader(503)
+				return
+			}
+			writeIncomingSeriesReport(t, w, f.body, "/alice/cal/event.ics", f.etag)
+			return
+		}
 		if r.URL.Path != "/alice/cal/event.ics" {
 			t.Error("foreign provider resource", r.URL.Path)
 			w.WriteHeader(404)
@@ -150,7 +167,7 @@ func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 
 func (f *ownedIncomingFixture) seed(t *testing.T, status string, stamp time.Time, signed bool) storage.CalendarIncomingMessage {
 	t.Helper()
-	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\nDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
+	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\n%sDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, incomingReplyDate(f.date), stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
 	raw := []byte("From: guest@example.com\r\nTo: alice@example.com\r\nContent-Type: text/calendar; method=REPLY\r\n\r\n" + body)
 	if signed {
 		key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{24}, ed25519.SeedSize))
@@ -442,5 +459,58 @@ func TestUserCalendarIncomingJoinsShutdownDuringAuthentication(t *testing.T) {
 	}
 	if f.reads != 0 || f.writes != 0 {
 		t.Fatal("shutdown authentication dispatched provider")
+	}
+}
+
+func (f *ownedIncomingFixture) responseCard(method, owner string, id int64) *httptest.ResponseRecorder {
+	path := fmt.Sprintf("/api/mail/%d/calendar", id)
+	handle := f.h.handleUserMailCalendarFooter
+	if method == "POST" {
+		path, handle = path+"/response", f.h.handleUserMailCalendarResponse
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(""))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetPathValue("id", fmt.Sprint(id))
+	w := httptest.NewRecorder()
+	handle(w, r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: owner})))
+	return w
+}
+
+func TestUserCalendarIncomingUnverifiedResponseIsAppliedWhenAsked(t *testing.T) {
+	f := ownedIncomingCalendarFixture(t)
+	c := f.seed(t, "ACCEPTED", time.Now().Add(-time.Hour), false)
+	if f.responseCard("POST", "alice", c.ID); f.writes != 0 {
+		t.Fatal("applied before Gofer looked at who sent it")
+	}
+	if err := f.h.processUserCalendarIncoming(t.Context(), c); err == nil || f.writes != 0 {
+		t.Fatal("unsigned response applied by itself", err)
+	}
+	offered := func() bool {
+		t.Helper()
+		w := f.responseCard("GET", "alice", c.ID)
+		if w.Code != 200 {
+			t.Fatal("no card", w.Code)
+		}
+		return strings.Contains(w.Body.String(), fmt.Sprintf(`hx-post="/api/mail/%d/calendar/response"`, c.ID)) && strings.Contains(w.Body.String(), "sign this email")
+	}
+	if !offered() {
+		t.Fatal("the email doesn't offer to apply the response")
+	}
+	if f.responseCard("POST", "bob", c.ID); f.writes != 0 {
+		t.Fatal("applied by someone else")
+	}
+	f.reject = true
+	if f.responseCard("POST", "alice", c.ID); f.outcome(t, c.ID) != "ignored" || !offered() {
+		t.Fatal("a failed attempt can't be repeated")
+	}
+	f.reject = false
+	if f.responseCard("POST", "alice", c.ID); f.writes != 1 || f.outcome(t, c.ID) != "complete" || offered() {
+		t.Fatalf("not applied: %d writes, %s", f.writes, f.outcome(t, c.ID))
+	}
+	if event := f.event(t, "alice"); !strings.Contains(event.AttendeesJSON, `"status":"ACCEPTED"`) || strings.Contains(event.Summary, "Malicious") {
+		t.Fatalf("event after applying: %+v", event)
+	}
+	if f.responseCard("POST", "alice", c.ID); f.writes != 1 {
+		t.Fatal("applied twice")
 	}
 }
